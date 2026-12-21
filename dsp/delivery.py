@@ -50,7 +50,7 @@ def _emit_waypoints(buildings: list[Building], belt: Machine, path: _Path) -> in
     return emit_belt(buildings, belt, points)
 
 
-def _depot(buildings: list[Building], x: int, y: int, item: int) -> None:
+def depot_distributor(buildings: list[Building], x: int, y: int, item: int) -> None:
     """Mount a distributor on a filtered Mk.I depot. Demand only from bots."""
     base = len(buildings)
     filters = (0, 9) + (0,) * 8 + (item,) * 30 + (0,) * 70
@@ -62,15 +62,17 @@ def _depot(buildings: list[Building], x: int, y: int, item: int) -> None:
                               params=(0, 2, 30000, 0) + (0,) * 124))
 
 
-def _transfer(buildings: list[Building], sorter: Machine, src: int, dst: int,
-              item: int, slot: int = -1) -> None:
-    """One-cell transfer between belts or from an east/south depot socket."""
+def transfer(buildings: list[Building], sorter: Machine, src: int, dst: int,
+             item: int, slot: int = -1) -> None:
+    """One-cell transfer between belts or from a cardinal Mk.I depot socket."""
     a, b = buildings[src], buildings[dst]
     x, y = a.x, a.y
-    if slot == 4:
-        x += 1 / 1.257894  # socket is one metre from the depot centre
-    elif slot == 7:
-        y -= 1 / 1.257894
+    if slot != -1:
+        if slot not in (1, 4, 7, 10):
+            raise ValueError("expected a central depot socket")
+        dx, dy = ((0, 1), (1, 0), (0, -1), (-1, 0))[slot // 3]
+        x += dx / 1.257894  # sockets sit one metre from the depot centre
+        y += dy / 1.257894
     yaw = degrees(atan2(b.x - x, b.y - y)) % 360
     buildings.append(Building(sorter.id, sorter.model, x, y, 0, yaw, b.x, b.y, 0, yaw,
                               input=src, output=dst, input_from_slot=slot, output_to_slot=-1,
@@ -105,7 +107,7 @@ class Delivery:
         source_idx = len(buildings)
         if self._source is not None:
             if spray.delivery == "box":
-                _depot(buildings, *self._source, spray.item)
+                depot_distributor(buildings, *self._source, spray.item)
             else:
                 hub = MACHINES[_HUB[spray.delivery]]
                 settings = station_params(spray.delivery, [spray.item], [], {10: spray.item},
@@ -118,8 +120,8 @@ class Delivery:
             # A reused primary station has already been configured by the host.
             entry.input, entry.input_from_slot = (source_idx, 10) if self._source else (0, 2)
         elif spray.delivery == "box":
-            _transfer(buildings, self._sorter, source_idx, first, spray.item,
-                      4 if spray.self_spray else 7)
+            transfer(buildings, self._sorter, source_idx, first, spray.item,
+                     4 if spray.self_spray else 7)
         if self._loop:
             # Divert downstream, sprayed canisters onto a return ramp to the
             # coater's upper input. Once this short buffer fills, the remaining
@@ -129,7 +131,7 @@ class Delivery:
                           if buildings[i].x == pickup_x and buildings[i].y == _Y)
             buildings.append(coater(pickup_x - 3, _Y, 90))
             branch = _emit_waypoints(buildings, self._belt, self._loop)
-            _transfer(buildings, self._sorter, pickup, branch, spray.item)
+            transfer(buildings, self._sorter, pickup, branch, spray.item)
 
 
 def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,

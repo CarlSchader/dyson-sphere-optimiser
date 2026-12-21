@@ -12,6 +12,7 @@ from .catalog import MACHINES
 from .codec import MAX_BUILDINGS, Building, bounds
 from .delivery import spray_port
 from .stations import STATION_PITCH
+from .warpers import WARPER, warper_port
 
 if TYPE_CHECKING:
     from .optimizer import Module
@@ -55,7 +56,8 @@ def pack(modules: Iterable[Module], limit: int | None) -> list[Building]:
         hubs = [b for b in row.buildings if b.item in (2103, 2104)]
         # The host emits production hubs first; an auxiliary spray hub can be
         # either kind. Its presence alone does not connect a belt-only factory.
-        if (not hubs or any(not port.startswith("spray belt input ") for port in row.ports)
+        service_ports = ("spray belt input ", "warper belt input ")
+        if (not hubs or any(not port.startswith(service_ports) for port in row.ports)
                 or (station is not None and station != hubs[0].item)):
             raise ValueError("combined blueprint requires all ILS or all PLS production rows")
         station = hubs[0].item
@@ -117,7 +119,7 @@ def pack(modules: Iterable[Module], limit: int | None) -> list[Building]:
 
 
 def packed_ports(modules: Iterable[Module], limit: int | None) -> tuple[str, ...]:
-    """Locate open proliferator belts relative to the combined selection's SW cell."""
+    """Locate open service belts relative to the combined selection's SW cell."""
     modules = tuple(modules)
     if not any(m.row.ports for m in modules):
         return ()
@@ -126,9 +128,13 @@ def packed_ports(modules: Iterable[Module], limit: int | None) -> tuple[str, ...
     # Check actual edges rather than parsing row descriptions. In particular a
     # distributor-fed belt has no input link, but does have an incoming sorter.
     targets = {b.output for b in buildings}
-    return tuple(
-        spray_port(round(b.x) - x0, round(b.y) - y0, b.params[0])
-        for i, b in enumerate(buildings)
-        if 2000 < b.item < 2010 and b.params and b.params[0] in (1141, 1142, 1143)
-        and b.input == -1 and i not in targets
-    )
+    ports = []
+    for i, b in enumerate(buildings):
+        if not 2000 < b.item < 2010 or not b.params or b.input != -1 or i in targets:
+            continue
+        x, y = round(b.x) - x0, round(b.y) - y0
+        if b.params[0] == WARPER:
+            ports.append(warper_port(x, y, b.yaw))
+        elif b.params[0] in (1141, 1142, 1143):
+            ports.append(spray_port(x, y, b.params[0]))
+    return tuple(ports)
