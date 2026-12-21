@@ -138,12 +138,23 @@ class Line:
             raise ValueError("invalid line orientation or belt bundle")
         for u, v in self.towers:
             buildings.append(Building(_POLE.id, _POLE.model, x + direction * u, y + direction * v))
-        kind, n = self._machine.kind, len(self.items)
+        self.append_bank(buildings, x, y, direction, belt_indices, len(self.lab_layers) or self.count)
+
+    @property
+    def banks(self) -> _Banks:
+        n = len(self.items)
+        if len(set(self.items)) != n:
+            return _SPLIT
+        return _SINGLE.get((self._machine.kind, n), _BANKS[n])
+
+    def append_bank(self, buildings: list[Building], x: int, y: int, direction: int,
+                    belt_indices: tuple[dict[int, int], ...], bases: int) -> None:
+        """Stamp only a straight run's machines and arms, leaving power to the host."""
+        kind = self._machine.kind
         pitch = _PITCH[kind]
         yaw = (layout._FRAMES[kind].yaw + (0 if direction == 1 else 180)) % 360
-        split = len(set(self.items)) != n
-        banks = _SPLIT if split else _SINGLE.get((kind, n), _BANKS[n])
-        for i in range(len(self.lab_layers) or self.count):
+        banks = self.banks
+        for i in range(bases):
             u, v, sockets = _center(i, banks, pitch)
             mx, my = x + direction * u, y + direction * v
             machine = len(buildings)
