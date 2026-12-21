@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from fractions import Fraction
 
-from ._data import ITEMS, RECIPE_DATA, TECH_DATA
+from ._data import ITEMS, RECIPE_DATA, SPEED_ONLY, TECH_DATA
 
 
 @dataclass(frozen=True)
@@ -26,10 +26,11 @@ class Recipe:
     inputs: dict[int, int]
     outputs: dict[int, int]
     name: str = ""
+    productive: bool = True  # native flag: can apply the extra-products effect
 
 
 RECIPES = {
-    i: Recipe(i, kind, Fraction(ticks, 60), consumed, produced, name)
+    i: Recipe(i, kind, Fraction(ticks, 60), consumed, produced, name, i not in SPEED_ONLY)
     for i, (kind, ticks, consumed, produced, name) in RECIPE_DATA.items()
 }
 
@@ -63,6 +64,14 @@ MACHINES = {
         Machine(2902, 455, "lab", Fraction(3), 1920),
     )
 }
+
+# Optional spray infrastructure. Their crafting recipes carry the research gate;
+# keep them separate from production machine / equipment tier choices.
+AUX_MACHINES = {m.id: m for m in (
+    Machine(2101, 51, "box", Fraction(0), 0),
+    Machine(2107, 371, "distributor", Fraction(0), 18),  # standby, excludes bot charging
+    Machine(2313, 120, "coater", Fraction(0), 90),
+)}
 
 STATION_SLOTS = {"pls": 4, "ils": 5}
 STATION_STORAGE = {"pls": 5000, "ils": 10000}

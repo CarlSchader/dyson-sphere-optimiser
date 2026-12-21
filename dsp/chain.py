@@ -9,12 +9,24 @@ from fractions import Fraction
 from graphlib import CycleError, TopologicalSorter
 
 from .catalog import ITEMS, MACHINES, RECIPES, Recipe, Research
+from .proliferation import SPRAY_ITEMS, Spray, validate_spray
 
 
 @dataclass(frozen=True)
 class Stage:
     recipe: Recipe
-    cycles: Fraction
+    cycles: Fraction  # base input batches/min, not bonus batches
+    spray: Spray | None = None
+
+    @property
+    def outputs(self) -> dict[int, Fraction]:
+        factor = self.spray.yield_factor if self.spray else Fraction(1)
+        return {i: n * factor for i, n in self.recipe.outputs.items()}
+
+    @property
+    def spray_rate(self) -> Fraction:
+        """External proliferator items/min consumed by this stage, including self-spray."""
+        return self.spray.per_cycle(self.recipe) * self.cycles if self.spray else Fraction(0)
 
 
 @dataclass(frozen=True)
@@ -22,6 +34,7 @@ class Plan:
     stages: tuple[Stage, ...]  # suppliers before consumers
     imports: dict[int, Fraction]
     surplus: dict[int, Fraction]  # excess co-products, not the requested export
+    recipe_ids: tuple[int, ...] = ()  # includes suppliers idled by co-products in this policy
 
 
 # Positive list: a missing, unsupported or locked recipe is NOT a raw resource.
@@ -58,7 +71,7 @@ def _choose(item: int, override: int | None, research: Research, kinds: set[str]
 def _select(
     product: int, depth: int | None, imports: frozenset[int],
     overrides: Mapping[int, int], research: Research,
-) -> dict[int, Recipe]:
+) -> tuple[dict[int, Recipe], set[int]]:
     """Choose one primary supplier per item at its shortest distance from the target."""
     kinds = {MACHINES[i].kind for i in research.machines}
     # Hydrogen is the common secondary output of all split recipes. Choosing a
@@ -86,9 +99,7 @@ def _select(
 
     for i in overrides.keys() - selected.keys():
         raise ValueError(f"Recipe override for {ITEMS[i]} is not used at this depth")
-    for i in imports - seen:
-        raise ValueError(f"{ITEMS[i]} is not an input at this depth")
-    return selected
+    return selected, seen
 
 
 def _order(selected: dict[int, Recipe]) -> tuple[int, ...]:
@@ -116,6 +127,41 @@ def _order(selected: dict[int, Recipe]) -> tuple[int, ...]:
         raise ValueError(f"Recipe dependency cycle: {exc.args[1]}; change recipes or imports") from None
 
 
+def _depth(inputs: str | int) -> int | None:
+    if inputs == "direct":
+        return 1
+    if inputs == "raw":
+        return None
+    if type(inputs) is int and inputs > 0:
+        return inputs
+    raise ValueError("inputs must be 'direct', 'raw', or a positive integer depth")
+
+
+def _validate_graph_args(product, research, imports, optional_imports, recipes):
+    if not isinstance(research, Research):
+        raise ValueError("Expected a Research profile")
+    if recipes is not None and not isinstance(recipes, Mapping):
+        raise ValueError("recipes must map product IDs to recipe IDs")
+    overrides = recipes or {}
+    try:
+        imports, optional_imports = frozenset(imports), frozenset(optional_imports)
+    except TypeError:
+        raise ValueError("imports must contain item IDs") from None
+    for item in (product, *imports, *optional_imports, *overrides):
+        if type(item) is not int or item not in ITEMS:
+            raise ValueError(f"Unknown item ID: {item!r}")
+    # One may cap the EXTERNAL spray stream on a proliferator factory. This
+    # never replaces the requested output with an import: the root is made.
+    if product in imports or (product in optional_imports and product not in SPRAY_ITEMS):
+        raise ValueError("Cannot import the requested product")
+    optional_imports -= {product}
+    for item, rid in overrides.items():
+        if type(rid) is not int or rid not in RECIPES or item not in RECIPES[rid].outputs:
+            raise ValueError(f"Invalid recipe {rid!r} for {ITEMS[item]}")
+
+    return imports, optional_imports, overrides
+
+
 def plan(
     product: int,
     rate: Fraction,
@@ -123,60 +169,62 @@ def plan(
     *,
     inputs: str | int = "direct",
     imports: frozenset[int] = frozenset(),
+    optional_imports: frozenset[int] = frozenset(),
     recipes: dict[int, int] | None = None,
+    sprays: Mapping[int, Spray] | None = None,
 ) -> Plan:
     """Expand one, N, or all production levels, netting all internal transfers.
 
-    A depth is a limit on which items are manufactured, not on individual paths:
-    once an item is in scope, its supplier serves *all* internal demand. Explicit
-    imports stop expansion at an item regardless of its position in the graph.
+    Once an item is in scope, its stage supplies *all* internal consumers.
+    Explicit imports stop expansion everywhere. Optional imports do the same if
+    used, without requiring each candidate graph to consume them (supply caps).
+    Spray is delivered externally, even if the same item is also manufactured.
     """
-    if inputs == "direct":
-        depth = 1
-    elif inputs == "raw":
-        depth = None
-    elif type(inputs) is int and inputs > 0:
-        depth = inputs
-    else:
-        raise ValueError("inputs must be 'direct', 'raw', or a positive integer depth")
     if not (type(rate) is int or isinstance(rate, Fraction)) or rate <= 0:
         raise ValueError("Production rate must be a positive integer or Fraction")
-    if not isinstance(research, Research):
-        raise ValueError("Expected a Research profile")
-    if recipes is not None and not isinstance(recipes, Mapping):
-        raise ValueError("recipes must map product IDs to recipe IDs")
-    overrides = recipes or {}
-    try:
-        imports = frozenset(imports)
-    except TypeError:
-        raise ValueError("imports must contain item IDs") from None
-    for item in (product, *imports, *overrides):
-        if type(item) is not int or item not in ITEMS:
-            raise ValueError(f"Unknown item ID: {item!r}")
-    if product in imports:
-        raise ValueError("Cannot import the requested product")
-    for item, rid in overrides.items():
-        if type(rid) is not int or rid not in RECIPES or item not in RECIPES[rid].outputs:
-            raise ValueError(f"Invalid recipe {rid!r} for {ITEMS[item]}")
+    imports, optional_imports, overrides = _validate_graph_args(
+        product, research, imports, optional_imports, recipes,
+    )
+    selected, seen = _select(product, _depth(inputs), imports | optional_imports, overrides, research)
+    order = _order(selected)
+    if sprays is not None and not isinstance(sprays, Mapping):
+        raise ValueError("sprays must map recipe IDs to Spray policies")
+    policies = sprays or {}
+    for rid, spray in policies.items():
+        if type(rid) is not int or rid not in order:
+            raise ValueError(f"Recipe {rid!r} is not in this production graph")
+        validate_spray(RECIPES[rid], spray, research)
 
-    selected = _select(product, depth, imports, overrides, research)
     stages = []
+    spray_imports = defaultdict(Fraction)
     need = defaultdict(Fraction, {product: Fraction(rate)})
-    for rid in reversed(_order(selected)):
+    for rid in reversed(order):
         recipe = RECIPES[rid]
+        spray = policies.get(rid)
         # Co-products share the same cycles. Take the largest shortfall, not
         # the sum, and credit every output, including incidental by-products.
         cycles = max(need[i] / n for i, n in recipe.outputs.items() if selected.get(i) == recipe)
         if cycles <= 0:
             continue
-        stages.append(Stage(recipe, cycles))
+        if spray:
+            cycles /= spray.yield_factor
+        stage = Stage(recipe, cycles, spray)
+        stages.append(stage)
+        if spray:
+            spray_imports[spray.item] += stage.spray_rate
         for i, n in recipe.inputs.items():
             need[i] += n * cycles
-        for i, n in recipe.outputs.items():
+        for i, n in stage.outputs.items():
             need[i] -= n * cycles
 
+    for i in imports - seen - spray_imports.keys():
+        raise ValueError(f"{ITEMS[i]} is not an input at this depth")
+    external = {i: amount for i, amount in need.items() if amount > 0}
+    for i, amount in spray_imports.items():
+        external[i] = external.get(i, 0) + amount
     return Plan(
         tuple(reversed(stages)),
-        {i: amount for i, amount in need.items() if amount > 0},
+        external,
         {i: -amount for i, amount in need.items() if amount < 0},
+        order,
     )

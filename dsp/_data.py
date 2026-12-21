@@ -344,6 +344,12 @@ RECIPE_DATA = {
     162: ("assembler", 360, {1209: 1, 5201: 12}, {1211: 1}, "Dark Fog Lens"),
 }
 
+# Native RecipeProto.productive=false. Such recipes allow speedup, not extra output.
+SPEED_ONLY = frozenset({
+    13, 40, 44, 46, 47, 58, 73, 74, 88, 89, 90, 92, 95, 111, 116, 121,
+    124, 131, 153, 154, 155, 156, 160,
+})
+
 # Crafting technology: (native ID when known, name, first preset, recipe IDs).
 TECH_DATA = (
     (1001, "Electromagnetism", "early", (7, 8, 48)),
