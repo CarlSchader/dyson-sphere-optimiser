@@ -5,6 +5,7 @@ from dsp.catalog import MACHINES, RECIPES
 from dsp.delivery import delivery
 from dsp.layout import row
 from dsp.proliferation import Spray
+from dsp.upgrades import Upgrades
 
 
 def belts(buildings, start):
@@ -71,6 +72,31 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(maximum(1, 'belt', True), 90 * 13)  # return sorter cycles
         self.assertEqual(maximum(3, 'pls', True), 1800)
         self.assertEqual(maximum(3, 'box', True), 90)  # one extractor, not two
+
+    def test_stack_height_and_arm_limits_follow_the_spray_source(self):
+        def feed(kind, upgrades, sorter=2011, feedback=False):
+            return delivery(Spray(1, 'speed', kind, feedback), MACHINES[2003], MACHINES[sorter],
+                            station='pls', stations=(5,), reuse=False, buses=((14, -2, 2),),
+                            towers=((11, 0),), width=27, upgrades=upgrades)
+
+        for level in range(4):
+            upgrades = Upgrades(station_stacking=level)
+            for kind in ('ils', 'pls'):
+                line = feed(kind, upgrades)
+                bs = []
+                line.append_to(bs)
+                hub, = [b for b in bs if b.item in (2103, 2104)]
+                self.assertEqual(hub.params[328], level + 1)
+                self.assertEqual(line.max_rate, 1800 * (level + 1))
+                self.assertEqual(feed(kind, upgrades, feedback=True).max_rate,
+                                 90 * (level + 1) * 13)
+            self.assertEqual(feed('belt', upgrades, feedback=True).max_rate, 90 * 13)
+            self.assertEqual(feed('box', upgrades).max_rate, 90)
+        # Only the pile sorter creates stacks when unloading a depot; level 5
+        # remains extractor-limited, even on a 4-high Mk.III belt.
+        self.assertEqual(feed('box', Upgrades(pile_sorter=5), 2014).max_rate, 1600)
+        self.assertEqual(feed('box', Upgrades(pile_sorter=6), 2014, True).max_rate, 7200)
+        self.assertEqual(feed('belt', Upgrades(pile_sorter=6), 2014).max_rate, 1800)
 
     def test_dedicated_spray_hub_on_a_stationless_row(self):
         for kind, item in [('pls', 2103), ('ils', 2104)]:

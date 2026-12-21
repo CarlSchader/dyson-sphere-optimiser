@@ -42,6 +42,18 @@ class StationTests(unittest.TestCase):
         self.assertEqual(p[220:224], (2, 0, 0, 0))
         self.assertEqual(p[320], 200000)
 
+    def test_station_wide_output_stack_word(self):
+        for kind in ('ils', 'pls'):
+            args = kind, [1001, 1002], [1101], {0: 1002, 2: 1001, 7: 0}
+            original = station_params(*args)
+            self.assertEqual(original[328], 0)  # native research-dependent setting
+            for height in range(5):
+                fixed = station_params(*args, output_stack=height)
+                self.assertEqual(fixed, original[:328] + (height,) + original[329:])
+            for invalid in (-1, 5, 1.5, True, '2'):
+                with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, 'output_stack'):
+                    station_params(*args, output_stack=invalid)
+
     def test_invalid_configuration(self):
         for args in [
             ('none', [], [], {}), ('pls', [1001, 1002, 1003, 1004], [1005], {}),

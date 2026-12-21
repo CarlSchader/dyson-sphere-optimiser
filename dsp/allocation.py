@@ -36,6 +36,7 @@ class Tile:
     recipe_ids: tuple[int, ...]
     variant: int | None = None
     shared: Candidate | None = None
+    lab_layers: tuple[int, ...] = ()  # count is horizontal bases; capacity includes every layer
 
     def run(self, demand: Fraction, objective: str) -> Choice:
         n = math.ceil(demand / self.capacity)

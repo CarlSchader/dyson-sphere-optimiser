@@ -14,8 +14,12 @@
 - [x] Verify small routing and layout optima, improvements over rows, material balance, direct transfers and physical placement offline. See `tests/test_spatial.py`, `tests/test_shared.py`, [spatial bounds](docs/spatial.md) and [shared bounds](docs/shared.md).
 - [ ] **Unrestricted global optimality remains open.** Current search returns the best candidate found, not a proof: one primary recipe per item, bounded graph/mode evaluations, finite placement and routing beams, shared groups of 2–3 stages and up to four machines. Search arbitrary recipe mixtures, layouts and routes and establish matching lower bounds or an exhaustive certificate before claiming global optimality.
 
-## 3. Research-level stacking
+## 3. Per-save research profiles
 
-- [ ] **Sorter stacking:** implement the current game's per-level pile sorter behavior and distinguish ordinary sorters and obsolete upgrades. Check actual arm types, reaches and endpoints, and verify pickup, discharge and direct-transfer rates against research and belt bottlenecks.
-- [ ] **Station stacking:** support researched output stack limits on real ILS/PLS belts. Decode emitted station settings and verify rates on station-fed lanes without granting unsupported stacking to machine outputs or manual inputs.
-- [ ] **Vertical labs:** implement research-limited lab towers with physical elevations, links, recipe and mode settings and ground-only sorters. Decode and inspect stacks, check spacing, and verify aggregate production against shared arm, belt and spray limits while counting every lab for power, budget and paste limits.
+- [x] Export and reload validated JSON (`--export-research`, `--research-file`, `dsp/profiles.py`). `tests/test_cli.py` checks technology and upgrade overrides, facility limits, invalid input and byte-identical blueprints after a round trip. See [profiles](docs/profiles.md).
+
+## 4. Research-level stacking
+
+- [x] **Sorter stacking:** `dsp/upgrades.py` distinguishes current Pile Sorter levels from ordinary sorters and obsolete upgrades. Directional pickup, discharge and direct rates use actual reaches; `tests/test_upgrades.py` and shared/spatial tests cover transport bottlenecks. Some rates are conservative estimates, not in-game measurements by this project.
+- [x] **Station stacking:** configure ILS/PLS outgoing cargo per research, independently of machine outputs and exposed belt inputs. `tests/test_stations.py` and `tests/test_upgrade_search.py` check station parameters, actual rate limits and coater power.
+- [x] **Vertical labs:** `dsp/layout.py` and `dsp/_row_rates.py` build and evaluate linked, balanced towers within research. `tests/test_layout.py` and `tests/test_upgrade_search.py` check elevations, recipe and mode settings, ground-only arms, uneven heights, shared belt capacity, layer power and placement limits. Offline decoding and geometry checks only.

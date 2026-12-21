@@ -20,6 +20,7 @@ from .codec import Building
 from .delivery import delivery
 from .proliferation import Spray
 from .stations import STATION_PITCH, station_params
+from .upgrades import Upgrades
 from .wiring import belt_path, coater
 
 _HUB = {"pls": 2103, "ils": 2104}
@@ -146,33 +147,41 @@ def _shapes(lanes: int, pitch: int, count: int, station: str, coated: bool) -> t
     return tuple(shapes)
 
 
-def _supply(shape, items, recipe, belt, sorter, station, spray):
+def _supply(shape, items, recipe, belt, sorter, station, spray, upgrades):
     ys = [path[0][1] for item, path in zip(items, shape.sketch.paths) if item in recipe.inputs]
     bus = shape.shift - 3
     reuse = (station == spray.delivery and spray.item not in recipe.outputs
              and len(set(items) | {spray.item}) <= STATION_SLOTS[station])
     source = delivery(spray, belt, sorter, station=station, stations=(5,) if station in _HUB else (),
                       reuse=reuse, buses=((bus, min(ys), max(ys)),), towers=shape.towers,
-                      width=shape.width)
+                      width=shape.width, upgrades=upgrades)
     return source, reuse
 
 
 @lru_cache(maxsize=4096)
-def _rates(spans, amounts, machine_rate, sorter_speed):
+def _rates(spans, amounts, machine_rate, sorter, station, upgrades):
     """One machine's cycle rate for each permutation of items onto lanes."""
-    return tuple(min(machine_rate, sorter_speed / max(q * r for q, r in zip(order, spans)))
-                 for order in permutations(amounts))
+    # The final material is the output. Each assignment must move its item
+    # quantity AND direction to the new arm, not just permute the quantities.
+    lanes = []
+    for reach in spans:
+        pickup = upgrades.sorter_rate(sorter, reach, station, True)
+        discharge = upgrades.sorter_rate(sorter, reach, station, False)
+        lanes.append((*(pickup / q for q in amounts[:-1]), discharge / amounts[-1]))
+    return tuple(min(machine_rate, *(lane[j] for lane, j in zip(lanes, order)))
+                 for order in permutations(range(len(amounts))))
 
 
 @lru_cache(maxsize=4096)
-def _allocations(groups, amounts, machine_rate, sorter_speed):
+def _allocations(groups, amounts, machine_rate, sorter, station, upgrades):
     """Sum the local maxima, *not* the worst machine's rate times the count.
 
     All permutations have identical hardware except that assigning the output
     to the southernmost lane shortens the single transverse spray belt. Keep
     that assignment too if the maximum-capacity assignment costs more.
     """
-    rates = [(_rates(spans, amounts, machine_rate, sorter_speed), n) for spans, n in groups]
+    rates = [(_rates(spans, amounts, machine_rate, sorter, station, upgrades), n)
+             for spans, n in groups]
     best = {}
     output = len(amounts) - 1
     for i, order in enumerate(permutations(range(len(amounts)))):
@@ -185,7 +194,7 @@ def _allocations(groups, amounts, machine_rate, sorter_speed):
     return best[True], best[False]
 
 
-def _plans(recipe, machine, belt, sorter, station, count, spray):
+def _plans(recipe, machine, belt, sorter, station, count, spray, upgrades):
     if (type(count) is not int or not 1 <= count <= MAX_COUNT or recipe.kind not in _PITCH
             or machine.kind != recipe.kind or belt.kind != "belt" or sorter.kind != "sorter"
             or station not in ("none", "pls", "ils") or len(recipe.inputs) not in (1, 2, 3)
@@ -199,11 +208,13 @@ def _plans(recipe, machine, belt, sorter, station, count, spray):
     n = len(materials)
     speed = machine.speed * spray.speed_factor if spray else machine.speed
     machine_rate = speed / recipe.seconds
-    # Each item has exactly one shared belt regardless of machine count.
-    belt_cap = belt.speed / max(quantities)
+    # Only station-fed lanes receive the station stack multiplier. The
+    # machine output has one shared belt fed by the actual unloading sorters.
+    belt_cap = min(upgrades.belt_rate(belt, sorter, station, True) / max(quantities[:-1]),
+                   upgrades.belt_rate(belt, sorter, station, False) / quantities[-1])
     plans = []
     for shape in _shapes(n, _PITCH[recipe.kind], count, station, spray is not None):
-        choices = _allocations(shape.groups, quantities, machine_rate, sorter.speed)
+        choices = _allocations(shape.groups, quantities, machine_rate, sorter, station, upgrades)
         if not spray:
             choices = choices[-1:]
         for local_rate, order in choices:
@@ -216,7 +227,7 @@ def _plans(recipe, machine, belt, sorter, station, count, spray):
             width, height = shape.width, shape.top - shape.bottom
             source, reuse = None, False
             if spray:
-                source, reuse = _supply(shape, items, recipe, belt, sorter, station, spray)
+                source, reuse = _supply(shape, items, recipe, belt, sorter, station, spray, upgrades)
                 rate = min(rate, source.max_rate / spray.per_cycle(recipe))
                 counts[2313] = len(recipe.inputs)
                 for item, amount in source.counts.items():
@@ -230,9 +241,10 @@ def _plans(recipe, machine, belt, sorter, station, count, spray):
 
 
 def candidates(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
-               station: str, count: int, *, spray: Spray | None = None) -> tuple[layout.Estimate, ...]:
+               station: str, count: int, *, spray: Spray | None = None,
+               upgrades: Upgrades = Upgrades()) -> tuple[layout.Estimate, ...]:
     """Additional repeatable tiles. Unsupported cases contribute no alternatives."""
-    return tuple(p[0] for p in _plans(recipe, machine, belt, sorter, station, count, spray))
+    return tuple(p[0] for p in _plans(recipe, machine, belt, sorter, station, count, spray, upgrades))
 
 
 def _arm(sorter: Machine, pose: Pose, arm: Arm, shift, machine, machine_idx, belt_idx, demand, item):
@@ -257,9 +269,10 @@ def _arm(sorter: Machine, pose: Pose, arm: Arm, shift, machine, machine_idx, bel
 
 
 def row(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
-        station: str, count: int, variant: int, *, spray: Spray | None = None) -> layout.Row:
+        station: str, count: int, variant: int, *, spray: Spray | None = None,
+        upgrades: Upgrades = Upgrades()) -> layout.Row:
     """Materialize the variant with the same index returned by candidates()."""
-    plans = _plans(recipe, machine, belt, sorter, station, count, spray)
+    plans = _plans(recipe, machine, belt, sorter, station, count, spray, upgrades)
     if type(variant) is not int or not 0 <= variant < len(plans):
         raise ValueError("invalid spatial variant")
     score, shape, items, source, reuse = plans[variant]
@@ -277,7 +290,8 @@ def row(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
             if spray.item not in requested:
                 requested.append(spray.item)
             bindings[2] = spray.item
-        params = station_params(station, requested, list(recipe.outputs), bindings)
+        params = station_params(station, requested, list(recipe.outputs), bindings,
+                                output_stack=upgrades.station_stack)
         buildings.append(Building(st.id, st.model, 5, 0, params=params))
     for x, y in shape.towers:
         buildings.append(Building(2201, MACHINES[2201].model, x, y))

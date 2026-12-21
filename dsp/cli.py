@@ -2,12 +2,15 @@
 
 import argparse
 from collections.abc import Sequence
+from pathlib import Path
 
 from .catalog import (
-    AUX_MACHINES, ITEMS, MACHINES, MASS_LIMITS, RECIPES, RESEARCH, TECH_IDS, TECHNOLOGIES, item_id,
+    AUX_MACHINES, ITEMS, MACHINES, MASS_LIMITS, RECIPES, RESEARCH, TECH_IDS, TECHNOLOGIES,
+    UPGRADE_TITLES, item_id,
 )
 from .codec import bounds
-from .optimizer import OBJECTIVES, STATIONS, Result, generate
+from .optimizer import OBJECTIVES, STATIONS, Result, generate, resolve_research
+from .profiles import dumps_research, loads_research
 from .search import DEFAULT_SEARCH_BUDGET, DELIVERIES, SEARCH_METHODS, SPRAY_MODES
 
 
@@ -49,12 +52,18 @@ def _parser() -> argparse.ArgumentParser:
     spray.add_argument("--self-spray", action="store_true", help="coat the incoming proliferator too")
 
     tech = p.add_argument_group("research and equipment")
-    tech.add_argument("--research", choices=RESEARCH, default="late", help="default: late")
+    base = tech.add_mutually_exclusive_group()
+    base.add_argument("--research", choices=RESEARCH, default="late", help="default: late")
+    base.add_argument("--research-file", type=Path, metavar="PATH", help="load a JSON research profile")
     for verb in ("unlock", "lock"):
         tech.add_argument(f"--{verb}-tech", metavar="TECH", action="append", default=[],
                           help=f"{verb} individual technology by name or ID (repeatable)")
     tech.add_argument("--mass-construction", choices=MASS_LIMITS, type=int,
                       help="override per-paste facility limit with this research level")
+    tech.add_argument("--pile-sorter-level", type=int, choices=range(7), help="Pile Sorter Upgrade level")
+    tech.add_argument("--station-stacking", type=int, choices=range(4), help="station output stack upgrade level")
+    tech.add_argument("--vertical-construction", type=int, choices=range(7), help="lab tower upgrade level")
+    tech.add_argument("--max-lab-height", type=int, metavar="N", help="cap tower height within research; 1 for flat labs")
     tech.add_argument("--use", metavar="ITEM", action="append", default=[],
                       help="force a production machine, sorter or belt (one per kind)")
     tech.add_argument("--cap", metavar="ITEM", action="append", default=[],
@@ -65,8 +74,11 @@ def _parser() -> argparse.ArgumentParser:
                         help="report, one string per line, or both (default)")
     output.add_argument("--combine", action="store_true",
                         help="pack all station rows into one paste; fails if too large")
-    output.add_argument("--list", choices=("items", "recipes", "equipment", "techs"),
-                        help="show names and IDs instead of generating blueprints")
+    query = output.add_mutually_exclusive_group()
+    query.add_argument("--list", choices=("items", "recipes", "equipment", "techs"),
+                       help="show names and IDs instead of generating blueprints")
+    query.add_argument("--export-research", action="store_true",
+                       help="print only the resolved JSON profile (omit the product)")
     return p
 
 
@@ -101,8 +113,8 @@ def _listing(kind, research):
             print(i, recipe.name, f"({recipe.kind}, {state}{eligibility}):",
                   _items(recipe.inputs), "->", _items(recipe.outputs))
     else:
-        ids = {name: i for i, name in TECH_IDS.items()}
-        for name in sorted(TECHNOLOGIES):
+        ids = {name: i for i, name in (TECH_IDS | UPGRADE_TITLES).items()}
+        for name in sorted(TECHNOLOGIES.keys() | ids.keys()):
             print(ids.get(name, "-"), name)
 
 
@@ -151,8 +163,11 @@ def _flows(stage) -> str:
 def report(result: Result, combined: bool = False) -> str:
     """Quantities and flows are totals across all stamp repetitions."""
     mode = result.station.upper() if result.station != "none" else "belt-only"
+    u = result.research.upgrades
     lines = [
         f"Output: {ITEMS[result.product]} {result.rate}/min | {result.optimize} | {mode}",
+        f"Upgrades: Pile Sorter L{u.pile_sorter}, station stacking L{u.station_stacking}, "
+        f"Vertical Construction L{u.vertical_construction} (lab height cap {result.max_lab_height})",
         f"External inputs: {_rates(result.plan.imports)}",
         f"Surplus to remove: {_rates(result.plan.surplus)}",
         f"Total: {result.buildings} buildings, {result.footprint} grid cells, "
@@ -179,6 +194,11 @@ def report(result: Result, combined: bool = False) -> str:
                 f"{cycles} cycles/min required, {m.row.capacity * m.repeat} capacity",
                 f"   {_flows(m.stage)}",
             ])
+        if m.lab_layers:
+            lines.append(f"   Lab heights: {', '.join(map(str, m.lab_layers))}; sorters on ground labs only")
+        incoming = u.lane_stack(m.sorter, result.station, True)
+        outgoing = u.lane_stack(m.sorter, result.station, False)
+        lines.append(f"   Belt limits: input stacks {incoming}, output stacks {outgoing} items")
         if not combined and m.row.ports:
             x, y, _, _ = bounds(m.row.buildings)
             if x or y:
@@ -209,8 +229,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     try:
-        research = RESEARCH[args.research].with_technologies(*args.unlock_tech)
-        research = research.without_technologies(*args.lock_tech)
+        research = (loads_research(args.research_file.read_text(encoding="utf-8"))
+                    if args.research_file else RESEARCH[args.research])
+        research = research.with_technologies(*args.unlock_tech).without_technologies(*args.lock_tech)
+        research = resolve_research(research, mass_construction=args.mass_construction,
+                                    pile_sorter_level=args.pile_sorter_level, station_stacking=args.station_stacking,
+                                    vertical_construction=args.vertical_construction)
+        if args.export_research:
+            if args.product:
+                parser.error("omit the product when using --export-research")
+            print(dumps_research(research))
+            return 0
         if args.list:
             _listing(args.list, research)
             return 0
@@ -221,7 +250,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.product, args.rate, research=research, inputs=depth, station=args.station,
             optimize=args.optimize, budget=args.budget, imports=args.imports,
             supply=_mapping(args.supply, "--supply", str), recipes=_mapping(args.recipe, "--recipe", int),
-            use=args.use, caps=args.cap, mass_construction=args.mass_construction,
+            use=args.use, caps=args.cap, max_lab_height=args.max_lab_height,
             proliferator=args.proliferator, spray_mode=args.spray_mode, spray_delivery=args.spray_delivery,
             spray_recipes=args.spray_recipes, self_spray=args.self_spray,
             search=args.search, search_budget=args.search_budget,
@@ -238,6 +267,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if args.format == "both":
                     print("\nCombined blueprint:" if args.combine else f"\nBlueprint {i}:")
                 print(text)
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         parser.error(str(exc))
     return 0

@@ -83,14 +83,25 @@ between `rows` and `joint` to compare. Counts include all repeats.
 
 For each retained placement, the solver tries **every permutation of items
 onto belts**. A machine is limited by its crafting speed and each local
-sorter's speed divided by its reach and transfer quantity. The solver adds
-those individual cycle rates, then caps the sum by each shared belt and
-spray delivery. Thus one machine can work faster than another. For example,
+sorter's direction- and reach-specific transfer rate divided by the item's
+quantity per craft. The solver adds those individual cycle rates, then caps
+the sum by each shared belt and spray delivery. Thus one machine can work
+faster than another. For example,
 under `--station ils --optimize throughput --budget 20 --use 2315 --use 2011`
 a spatial Iron Ingot stamp supports 135/min: one smelter's long arm limits
 it to 45/min while the terminal smelter supports 90/min. No belt gets its
 capacity counted twice. As with rows, this assumes steady supply, removal
 and power, not an in-game priority controller or congestion simulation.
+
+The [research settings](research.md) apply to each physical transfer. The
+stamp sets the outgoing station stack size explicitly, including one at
+level zero. A larger station stack helps only ingredients actually arriving
+from that station. Hand-connected input belts are modeled as single items;
+output stack size depends on the sorter unloading the machine, not the
+station receiving the goods. For example, eight plane smelters making
+Energetic Graphite with Mk.I belts and Mk.III sorters are limited to 180
+crafts/min by single-height coal. Two-high PLS output reaches 360 crafts/min;
+raising the PLS to four-high cannot raise the 360/min graphite belt limit.
 
 Sprayed variants reserve five straight cells per coater before the first
 split in the routes. All four delivery methods and optional self-feed use

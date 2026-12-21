@@ -6,17 +6,20 @@ hanazuki/dsp-blueprints and direvus/dyson-sphere-program-blueprints (MIT).
 Coordinates are grid cells, not metres. +Y is north, yaw is clockwise.
 """
 
-from dataclasses import dataclass
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from functools import lru_cache
 from math import atan2, degrees
 from typing import NamedTuple
 
+from ._row_rates import Limits, transport
 from .catalog import ITEMS, MACHINES, STATION_SLOTS, Machine, Recipe
 from .codec import Building
-from .delivery import delivery
+from .delivery import Delivery, delivery
 from .proliferation import Spray, validate_spray
 from .stations import STATION_PITCH, station_params
+from .upgrades import Upgrades
 from .wiring import Point, belt_path, coater, emit_belt as emit_belt
 
 MAX_COUNT = 40
@@ -227,7 +230,7 @@ def _bus_x(shape: _Geometry, end: int) -> int:
     return shape.stations[end] + (-_BUS_OFFSET if end else _BUS_OFFSET)
 
 
-def _supply(shape, recipe, items, station, belt, sorter, spray):
+def _supply(shape, recipe, items, station, belt, sorter, spray, upgrades):
     # All feeds leaving the same station cross a single elevated spray belt.
     buses = []
     for end in range(max(1, len(shape.stations))):
@@ -239,11 +242,21 @@ def _supply(shape, recipe, items, station, belt, sorter, spray):
     reuse = (station == spray.delivery and spray.item not in recipe.outputs
              and len(west | {spray.item}) <= STATION_SLOTS[station])
     source = delivery(spray, belt, sorter, station=station, stations=shape.stations,
-                      reuse=reuse, buses=tuple(buses), towers=shape.towers, width=shape.width)
+                      reuse=reuse, buses=tuple(buses), towers=shape.towers, width=shape.width,
+                      upgrades=upgrades)
     return source, reuse
 
 
-def _plan(recipe, machine, belt, sorter, station, count, spray):
+class _Design(NamedTuple):
+    score: Estimate
+    shape: _Geometry
+    items: tuple[int, ...]
+    source: Delivery | None
+    reuse: bool
+    limits: Limits
+
+
+def _plan(recipe, machine, belt, sorter, station, count, spray, upgrades, lab_layers) -> _Design:
     if type(count) is not int or not 1 <= count <= MAX_COUNT:
         raise ValueError(f"row size must be between 1 and {MAX_COUNT}")
     if station != "none" and station not in _STATION_ID:
@@ -252,50 +265,79 @@ def _plan(recipe, machine, belt, sorter, station, count, spray):
         raise ValueError(f"no {machine.kind} layout for a {recipe.kind} recipe")
     if belt.kind != "belt" or sorter.kind != "sorter":
         raise ValueError("a belt and sorter tier are required")
+    if not isinstance(upgrades, Upgrades):
+        raise ValueError("expected an Upgrades profile")
+    if lab_layers is not None:
+        if recipe.kind != "lab" or not isinstance(lab_layers, tuple) or len(lab_layers) != count:
+            raise ValueError("lab_layers needs one height per lab base")
+        if any(type(h) is not int or not 1 <= h <= upgrades.lab_cap for h in lab_layers):
+            raise ValueError(f"lab heights must be between 1 and {upgrades.lab_cap}")
     amounts = loads(recipe, spray)
     if not recipe.inputs or not recipe.outputs or recipe.seconds <= 0 or min(amounts.values()) <= 0:
         raise ValueError("rows require positive input, output and cycle quantities")
-    # Put the largest transfers on the shortest arms. There is one shared
-    # belt per material, but a dedicated sorter per machine and material.
-    if len(amounts) <= 6:
-        items = sorted(amounts, key=amounts.get, reverse=True)
-    elif recipe.kind == "lab" and len(recipe.inputs) == 6 and len(recipe.outputs) == 1:
+    end_outputs = len(amounts) > 6
+    if end_outputs:
+        if recipe.kind != "lab" or len(recipe.inputs) != 6 or len(recipe.outputs) != 1:
+            raise ValueError("more than six belts requires a six-input matrix lab")
         if count > 2:
             raise ValueError("six-input labs require an exposed end: at most two per row")
-        items = sorted(recipe.inputs, key=amounts.get, reverse=True) + list(recipe.outputs) * count
-    else:
-        raise ValueError("more than six belts requires a six-input matrix lab")
     shape = _geometry(recipe.kind, len(amounts), station, count, spray is not None)
-    sorter_load = max(amounts[item] * lane.reach for item, lane in zip(items, shape.lanes))
-    speed = machine.speed if spray is None else machine.speed * spray.speed_factor
-    rate = min(speed * count / recipe.seconds,
-               sorter.speed * count / sorter_load,
-               belt.speed / max(amounts.values())) * 60
-    counts = {machine.id: count, sorter.id: count * len(amounts), _TOWER.id: len(shape.towers),
+    items, per_base, shared = transport(
+        tuple(recipe.inputs.items()), tuple((i, amounts[i]) for i in recipe.outputs),
+        tuple(lane.reach for lane in shape.lanes), end_outputs, station, belt, sorter, upgrades,
+    )
+    installed = sum(lab_layers) if lab_layers is not None else count
+    counts = {machine.id: installed, sorter.id: count * len(amounts), _TOWER.id: len(shape.towers),
               belt.id: sum(len(lane.lead) + len(lane.run) for lane in shape.lanes)}
     if shape.stations:
         counts[_STATION_ID[station]] = len(shape.stations)
     width, height = shape.width, shape.height
     source, reuse = None, False
     if spray is not None:
-        source, reuse = _supply(shape, recipe, items, station, belt, sorter, spray)
-        rate = min(rate, source.max_rate / spray.per_cycle(recipe))
+        source, reuse = _supply(shape, recipe, items, station, belt, sorter, spray, upgrades)
+        shared = min(shared, source.max_rate / spray.per_cycle(recipe))
         counts[2313] = len(recipe.inputs)
         for item, n in source.counts.items():
             counts[item] = counts.get(item, 0) + n
         width, height = source.right - source.left, source.top - source.bottom
-    return Estimate(width, height, rate, counts), shape, items, source, reuse
+    speed = machine.speed if spray is None else machine.speed * spray.speed_factor
+    limits = Limits(60 * speed / recipe.seconds, per_base, shared)
+    score = Estimate(width, height, limits.capacity(count, lab_layers), counts)
+    return _Design(score, shape, items, source, reuse, limits)
 
 
 def estimate(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
-             station: str, count: int, *, spray: Spray | None = None) -> Estimate:
-    """Score a placement without constructing individual production lines."""
-    return _plan(recipe, machine, belt, sorter, station, count, spray)[0]
+             station: str, count: int, *, spray: Spray | None = None, upgrades: Upgrades = Upgrades(),
+             lab_layers: tuple[int, ...] | None = None) -> Estimate:
+    """Score a placement. Count is horizontal bases; omitted heights mean one level."""
+    return _plan(recipe, machine, belt, sorter, station, count, spray, upgrades, lab_layers).score
 
 
 def capacity(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
-             station: str, count: int, *, spray: Spray | None = None) -> Fraction:
-    return estimate(recipe, machine, belt, sorter, station, count, spray=spray).capacity
+             station: str, count: int, *, spray: Spray | None = None, upgrades: Upgrades = Upgrades(),
+             lab_layers: tuple[int, ...] | None = None) -> Fraction:
+    return estimate(recipe, machine, belt, sorter, station, count, spray=spray,
+                    upgrades=upgrades, lab_layers=lab_layers).capacity
+
+
+def lab_options(
+    recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine, station: str, count: int,
+    *, spray: Spray | None = None, upgrades: Upgrades = Upgrades(), max_lab_height: int | None = None,
+) -> Iterator[tuple[tuple[int, ...], Estimate]]:
+    """Yield balanced stacks and scores, excluding totals dominated by fewer bases."""
+    if not isinstance(upgrades, Upgrades):
+        raise ValueError("expected an Upgrades profile")
+    if machine.kind != "lab":
+        raise ValueError("lab options require a matrix lab")
+    cap = upgrades.lab_cap if max_lab_height is None else max_lab_height
+    if type(cap) is not int or not 1 <= cap <= upgrades.lab_cap:
+        raise ValueError(f"maximum lab height must be between 1 and {upgrades.lab_cap}")
+    if len(recipe.inputs) == 6 and count > 2:
+        return
+    design = _plan(recipe, machine, belt, sorter, station, count, spray, upgrades, None)
+    for layers, rate in design.limits.stacks(count, cap):
+        bill = design.score.counts | {machine.id: sum(layers)}
+        yield layers, replace(design.score, capacity=rate, counts=bill)
 
 
 def _belt(buildings, belt, lane, item, demand):
@@ -331,9 +373,12 @@ def _arm(sorter, lane, machine, indices, x, y, demand, item):
 
 
 def row(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
-        station: str, count: int, *, spray: Spray | None = None) -> Row:
-    """Materialize a repeatable row, with labelled edges if stationless."""
-    score, shape, items, source, reuse = _plan(recipe, machine, belt, sorter, station, count, spray)
+        station: str, count: int, *, spray: Spray | None = None, upgrades: Upgrades = Upgrades(),
+        lab_layers: tuple[int, ...] | None = None) -> Row:
+    """Materialize a row. Each optional lab height includes the ground lab."""
+    score, shape, items, source, reuse, _ = _plan(
+        recipe, machine, belt, sorter, station, count, spray, upgrades, lab_layers,
+    )
     left, bottom = (source.left, source.bottom) if source else (0, 0)
     buildings = []
     ports = []
@@ -347,13 +392,21 @@ def row(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
             if spray.item not in demand:
                 demand.append(spray.item)
             bindings[2] = spray.item
-        settings = station_params(station, demand, supply, bindings)
+        settings = station_params(station, demand, supply, bindings, output_stack=upgrades.station_stack)
         buildings.append(Building(hub.id, hub.model, x, shape.y, params=settings))
     for x, y in shape.towers:
         buildings.append(Building(_TOWER.id, _TOWER.model, x, y))
     first = len(buildings)
     for x in shape.machines:
         buildings.append(facility(recipe, machine, x, shape.y, _FRAMES[machine.kind].yaw, spray))
+    # The 4 m vertical lab joint is three blueprint layers. Upper labs only
+    # reference the lab beneath; keep the ground indices contiguous for arms.
+    if lab_layers is not None:
+        for base, height in enumerate(lab_layers, first):
+            below = base
+            for level in range(1, height):
+                buildings.append(replace(buildings[base], z=3 * level, input=below))
+                below = len(buildings) - 1
     for item, lane in zip(items, shape.lanes):
         demand = item in recipe.inputs
         indices, edge = _belt(buildings, belt, lane, item, demand)

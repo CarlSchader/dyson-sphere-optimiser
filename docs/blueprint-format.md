@@ -34,6 +34,25 @@ Modules exchange cargo via stations; a shared module may also transfer items
 internally via belts or sorters. Connect each module's power network to your
 grid; combining does not build inter-module power lines.
 
+## Cargo piles and lab towers
+
+The generated ILS and PLS records explicitly select the modeled outgoing cargo
+height, including on separate spray stations. Station parameter 328 is `1`–`4`
+for fixed height (`0` in the low-level encoder means *Use Tech Limit*). This
+setting applies to all outputs, **not** items being put onto belts by the
+machines. Feeding a stationless row with a piled belt is not assumed. Sorter
+records contain only reach and filter information, not a stacking override;
+the save's research and the direction of travel determine actual transfer
+rates. Match your save to the [research settings](research.md).
+
+Each lab in a tower is a separate facility. The upper records share the
+base's position, yaw, recipe and acceleration setting, with a vertical step
+of three blueprint levels (four metres). Each links down to the lab just
+below it via slots 15 and 14; only the ground lab has external sorters.
+Taller towers can therefore be limited by a single set of arms even when the
+belts could carry more. The layers count individually toward the paste limit
+and power bill.
+
 ## Proliferator hookups
 
 A spray coater attaches by position, not by a link in the coater record. Its
@@ -49,8 +68,9 @@ is external even when the production plan starts from raw materials:
   station types; the largest type determines the clearance at module edges.
 - **Box:** a Logistics Distributor on a filtered Depot Mk.I requests the item
   from other distributors, not the player. Provide logistics bots and an
-  in-range supplying distributor. One ground sorter unloads the depot. Its
-  rate is included in the capacity limit; bot travel and charging are not.
+  in-range supplying distributor. One ground sorter unloads the depot; only a
+  researched Pile Sorter can create piles here. Its rate and the receiving
+  belt limit the feed; bot travel and charging are not modeled.
 - **Belt:** connect from the north to each labeled ground inlet. On separate
   modules the report uses the reserved tile's southwest origin. With
   `--combine`, inlet coordinates instead refer to the combined blueprint's
@@ -62,8 +82,13 @@ it diverts some sprayed items onto a short return belt feeding the coater's
 upper socket; excess continues to the ingredient coaters. Supply ordinary
 proliferator and let this loop fill before starting cargo. The modeled steady
 rate accounts for the return sorter and the charge spent coating each item,
-not the initial buffer fill. A connection to the player's wider station or
-bot network can draw from any matching provider; isolate it if necessary.
+not the initial buffer fill. A returned canister supplies its full sprayed
+charge count; one charge per incoming canister is reserved for this loop.
+The self-coater sees the spray source's stack height, which can differ from
+that of a station-fed ingredient coater. The same height determines the
+capacity of the belt carrying the spray. A connection to the player's wider
+station or bot network can draw from any matching provider; isolate it if
+necessary.
 
 ## Optional independent check
 

@@ -77,11 +77,26 @@ reach one; a direct arm at this pitch has reach two. For example, one Mk.I
 sorter on a direct iron-to-steel link carries 45 ingots/min, limiting a single
 pair to 15 steel/min even with faster smelters.
 
+[Research levels](research.md) apply to the source of each transfer:
+
+- Only belts leaving a PLS or ILS get its configured stack height. Exposed
+  inputs assume single cargo. A direct sorter does **not** pick up a belt
+  stack, even when both machines are next to a fully upgraded station.
+- A machine output belt can stack only with an appropriately upgraded pile
+  sorter. The solver checks both directional arm capacity and belt capacity.
+  For example, three belts per craft from a 3x assembler can exceed the
+  360 items/min of a single-height Mk.I output belt. A two-high output line
+  can carry the full 540/min if both the gear and ingot inputs keep up.
+- Coaters charge working power for the actual cargo stack, not the height of
+  the spray supply. A self-coater uses the canister stack, which may come from
+  a separate station, an exposed belt or a different sorter on a depot.
+
 For a fixed routed group the capacity is the minimum of independent limits.
 For power, the solver considers each attainable rate breakpoint and picks
-the cheapest eligible machine/sorter pair per stage at that rate. Faster
-sorters use identical space and suffice for the other objectives. The group
-search keeps non-dominated belt/area choices. It stops after the bounded
+the cheapest eligible machine/sorter pair per stage at that rate. For the
+other objectives, the sorter with the highest limiting transfer rate suffices
+because all sorter tiers have identical geometry. The group search keeps
+non-dominated belt/area choices. It stops after the bounded
 embeddings, hub choices and routing orders above. Recipe and spray policy
 budgets apply separately.
 

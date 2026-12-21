@@ -14,6 +14,7 @@ from .catalog import AUX_MACHINES, ITEMS, MACHINES, Machine
 from .codec import Building
 from .proliferation import Spray
 from .stations import STATION_PITCH, station_params
+from .upgrades import Upgrades
 from .wiring import Point, coater, emit_belt
 
 _HUB = {"ils": 2104, "pls": 2103}
@@ -90,6 +91,7 @@ class Delivery:
     _spray: Spray
     _belt: Machine
     _sorter: Machine
+    _source_stack: int
     _source: tuple[int, int] | None
     _main: _Path
     _loop: _Path
@@ -106,7 +108,8 @@ class Delivery:
                 _depot(buildings, *self._source, spray.item)
             else:
                 hub = MACHINES[_HUB[spray.delivery]]
-                settings = station_params(spray.delivery, [spray.item], [], {10: spray.item})
+                settings = station_params(spray.delivery, [spray.item], [], {10: spray.item},
+                                          output_stack=self._source_stack)
                 buildings.append(Building(hub.id, hub.model, *self._source, params=settings))
         first = _emit_waypoints(buildings, self._belt, self._main)
         entry = buildings[first]
@@ -131,7 +134,7 @@ class Delivery:
 
 def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
              stations: tuple[int, ...], reuse: bool, buses: tuple[tuple[int, int, int], ...],
-             towers: tuple[tuple[int, int], ...], width: int) -> Delivery:
+             towers: tuple[tuple[int, int], ...], width: int, upgrades: Upgrades = Upgrades()) -> Delivery:
     """Route the feed to one or two (bus x, southern cargo y, northern cargo y) strips.
 
     When reusing, the first host station is building 0 with port 2 assigned
@@ -143,7 +146,10 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
     kind = spray.delivery
     pitch = max(STATION_PITCH.get(station, 0), STATION_PITCH.get(kind, 0))
     counts = {}
-    capacity = belt.speed
+    # A spray line has its own source. The host production station's stack
+    # setting never multiplies a separate exposed belt or depot supply.
+    stack = upgrades.spray_stack(sorter, kind)
+    capacity = belt.speed * stack
     source = None
     loop = ()
     extra_towers = []
@@ -168,7 +174,7 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
         if kind == "box":
             source = (x - 12, _Y) if spray.self_spray else (x, 13)
             counts.update({2101: 1, 2107: 1, sorter.id: 1})
-            capacity = min(capacity, sorter.speed)
+            capacity = min(capacity, upgrades.sorter_rate(sorter, 1, 'none', False))
         if spray.self_spray:
             path = [(x - 10, _Y, 0)]
             if kind == "belt":
@@ -185,7 +191,7 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
         counts[2313] = 1
         counts[sorter.id] = counts.get(sorter.id, 0) + 1
         # One returned canister supplies gross_uses traversals of this coater.
-        capacity = min(capacity, sorter.speed * spray.gross_uses)
+        capacity = min(capacity, upgrades.return_rate(sorter, 1, stack) * spray.gross_uses)
     if len(buses) == 1:
         path.append((x, low - 1, 1))
     else:
@@ -225,4 +231,4 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
         px, py, _ = main[0]
         ports = (spray_port(px - left, py - bottom, spray.item),)
     return Delivery(left, right, bottom, top, counts, capacity * 60, ports,
-                    spray, belt, sorter, source, main, loop, tuple(extra_towers))
+                    spray, belt, sorter, stack, source, main, loop, tuple(extra_towers))

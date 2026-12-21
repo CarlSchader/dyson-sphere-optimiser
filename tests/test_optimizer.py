@@ -74,7 +74,7 @@ class GenerationTests(unittest.TestCase):
             generate("Gear", research=replace(RESEARCH["all"], limit=1))
 
     def test_white_science_repeats_small_specialized_rows(self):
-        result = generate("Universe Matrix", 60, research="all")
+        result = generate("Universe Matrix", 60, research="all", max_lab_height=1)
         module, = result.modules
         self.assertEqual((module.count, module.repeat), (2, 3))
         self.assertGreaterEqual(module.row.capacity * module.repeat, module.stage.cycles)

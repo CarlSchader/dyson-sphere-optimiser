@@ -1,10 +1,13 @@
 from collections import Counter, defaultdict
 from fractions import Fraction
+from itertools import product
 from math import atan2, degrees, hypot
 import unittest
 
 from dsp.catalog import MACHINES, RECIPES
-from dsp.layout import MAX_COUNT, capacity, estimate, row
+from dsp.layout import MAX_COUNT, capacity, estimate, lab_options, row
+from dsp.proliferation import Spray
+from dsp.upgrades import Upgrades
 
 
 def args(recipe, station="ils", count=1):
@@ -26,6 +29,18 @@ class LayoutTests(unittest.TestCase):
                                   MACHINES[2011], "none", 1), 30)
         self.assertEqual(capacity(*args(39)), Fraction(3))
         self.assertEqual(capacity(*args(1, count=40)), 1800)
+
+    def test_cargo_stacks_depend_on_which_end_feeds_the_lane(self):
+        # Two coal per graphite. A station can stack the coal, but only a
+        # researched pile sorter can stack graphite onto its output belt.
+        recipe, machine, belt = RECIPES[17], MACHINES[2315], MACHINES[2001]
+        level = Upgrades(station_stacking=3, pile_sorter=1)
+        for station, sorter, expected in (("none", 2014, 180), ("ils", 2013, 360), ("pls", 2014, 600)):
+            tile = row(recipe, machine, belt, MACHINES[sorter], station, 10, upgrades=level)
+            self.assertEqual(tile.capacity, expected)
+            for b in tile.buildings:
+                if b.item in (2103, 2104):
+                    self.assertEqual(b.params[328], 4)
 
     def test_estimates_match_the_actual_bill(self):
         for recipe in RECIPES.values():
@@ -194,3 +209,93 @@ class LayoutTests(unittest.TestCase):
                         (RECIPES[50], *args(1)[1:])):
             with self.assertRaises(ValueError):
                 row(*invalid)
+
+
+class LabStackTests(unittest.TestCase):
+    def test_vertical_links_modes_and_ground_only_sorters(self):
+        heights = (15, 6)
+        for lab in (2901, 2902):
+            settings = dict(lab_layers=heights, upgrades=Upgrades(6, 3, 6),
+                            spray=Spray(3, "speed", "ils", True))
+            inputs = RECIPES[9], MACHINES[lab], MACHINES[2003], MACHINES[2014], "ils", 2
+            tile = row(*inputs, **settings)
+            score = estimate(*inputs, **settings)
+            self.assertEqual(score.counts, Counter(b.item for b in tile.buildings))
+            self.assertEqual(score.capacity, tile.capacity)
+            self.assertEqual(tile.counts[lab], 21)
+            self.assertEqual(tile.counts[2014], 7)  # six production arms and one self-feed
+            towers = defaultdict(list)
+            for idx, b in enumerate(tile.buildings):
+                if b.item == lab:
+                    towers[b.x, b.y].append(idx)
+                if b.item == 2014:
+                    for target in (b.input, b.output):
+                        if tile.buildings[target].item == lab:
+                            self.assertEqual(tile.buildings[target].z, 0)
+            self.assertEqual(tuple(map(len, towers.values())), heights)
+            for tower in towers.values():
+                for level, idx in enumerate(tower):
+                    b = tile.buildings[idx]
+                    self.assertEqual((b.recipe, b.params, b.z), (9, (1, 1), 3 * level))
+                    self.assertEqual((b.input, b.output), (tower[level - 1] if level else -1, -1))
+                    self.assertEqual((b.input_from_slot, b.output_from_slot), (15, 15))
+                    self.assertEqual((b.input_to_slot, b.output_to_slot), (14, 14))
+
+    def test_arm_limit_is_local_to_each_tower(self):
+        inputs = RECIPES[9], MACHINES[2901], MACHINES[2001], MACHINES[2011]
+        level = Upgrades(station_stacking=3, vertical_construction=6)
+        # Plain inputs: one Mk.I arm at reach two limits one tower to 45.
+        # Four-high station inputs can instead use that arm, leaving the
+        # shortest arm for the unstacked output (90). A second tower with
+        # only two labs adds 40, not another 90 or spare capacity for tower 1.
+        for station, expected in (("none", 85), ("ils", 130)):
+            self.assertEqual(capacity(*inputs, station, 2, upgrades=level, lab_layers=(5, 2)), expected)
+        tile = row(*inputs, "pls", 1, upgrades=level, lab_layers=(15,))
+        arm, = [b for b in tile.buildings if b.item == 2011 and b.filter_id == 6001]
+        self.assertEqual((tile.capacity, arm.params), (90, (1,)))
+
+    def test_universe_matrix_has_one_output_belt_per_base(self):
+        # Each tower independently fills one unstacked Mk.I output belt.
+        level = Upgrades(station_stacking=3, vertical_construction=6)
+        inputs = RECIPES[75], MACHINES[2902], MACHINES[2001], MACHINES[2013], "ils", 2
+        tile = row(*inputs, upgrades=level, lab_layers=(15, 15), spray=Spray(3, "speed", "ils"))
+        self.assertEqual(tile.capacity, 720)
+        self.assertEqual(tile.counts[2902], 30)
+        self.assertEqual(tile.counts[2013], 14)
+        self.assertEqual(tile.counts[2313], 6)
+
+    def test_balanced_options_cover_exhaustive_small_height_choices(self):
+        # Every omitted distribution must be dominated by an emitted one,
+        # including across the reach limit where a partial final tower helps.
+        for recipe, model, level in ((9, 2901, Upgrades()), (18, 2901, Upgrades(1, 2, 1)),
+                                     (75, 2902, Upgrades(0, 3, 1))):
+            cap = min(4, level.lab_cap)
+            setup = RECIPES[recipe], MACHINES[model], MACHINES[2001], MACHINES[2011], "pls"
+            candidates = []
+            for count in (1, 2, 3):
+                options = list(lab_options(*setup, count, upgrades=level, max_lab_height=cap))
+                if recipe == 75 and count == 3:
+                    self.assertEqual(options, [])
+                    continue
+                for layers, score in options:
+                    self.assertEqual(len(layers), count)
+                    self.assertLessEqual(max(layers) - min(layers), 1)
+                    self.assertLessEqual(max(layers), cap)
+                    actual = estimate(*setup, count, upgrades=level, lab_layers=layers)
+                    self.assertEqual(score, actual)
+                    candidates.append(score)
+                for layers in product(range(1, cap + 1), repeat=count):
+                    brute = estimate(*setup, count, upgrades=level, lab_layers=layers)
+                    self.assertTrue(any(s.capacity >= brute.capacity and
+                                        s.width * s.height <= brute.width * brute.height and
+                                        Counter(s.counts) <= Counter(brute.counts)
+                                        for s in candidates), (recipe, layers))
+
+    def test_height_validation(self):
+        for layers in ((0,), (4,), (True,), (1, 1), [2]):
+            with self.subTest(layers=layers), self.assertRaises(ValueError):
+                row(*args(9), lab_layers=layers)
+        with self.assertRaises(ValueError):
+            estimate(*args(1), lab_layers=(1,))
+        with self.assertRaises(ValueError):
+            list(lab_options(*args(9), max_lab_height=4))

@@ -39,7 +39,9 @@ class SpraySearchTests(unittest.TestCase):
         machines = MACHINES | AUX_MACHINES
         power = sum(machines[i].kw * n * (Fraction(5, 2) if machines[i].kind == "smelter" else 1)
                     for i, n in result.counts.items())
-        self.assertEqual(result.power_kw, power)
+        # The late-game pile sorter unloads four-high from the box. Only the
+        # self-coater sees these stacks; the ingredient is a manual belt.
+        self.assertEqual(result.power_kw, power + 3 * 90)
 
     def test_auto_matches_all_nine_two_stage_mode_assignments(self):
         # Fix equipment, then independently exhaust spray modes and stamp lengths.
@@ -51,7 +53,8 @@ class SpraySearchTests(unittest.TestCase):
             cost = 0
             for stage, machine in zip(trial.stages, (2315, 2305), strict=True):
                 estimates = (estimate(stage.recipe, MACHINES[machine], MACHINES[2003], MACHINES[2014],
-                                      "ils", n, spray=stage.spray) for n in range(1, MAX_COUNT + 1))
+                                      "ils", n, spray=stage.spray, upgrades=RESEARCH["late"].upgrades)
+                             for n in range(1, MAX_COUNT + 1))
                 cost += min(math.ceil(stage.cycles / row.capacity) * sum(row.counts.values())
                             for row in estimates)
             totals.append(cost)

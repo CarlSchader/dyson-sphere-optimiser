@@ -8,11 +8,12 @@ from math import hypot
 import struct
 import unittest
 
-from dsp.catalog import MACHINES, RECIPES, RESEARCH
+from dsp.catalog import AUX_MACHINES, MACHINES, RECIPES, RESEARCH
 from dsp.chain import plan
 from dsp.codec import Building, encode
 from dsp.proliferation import Spray
 from dsp.shared import candidates, subplans
+from dsp.upgrades import Upgrades
 
 
 LATE = RESEARCH["late"]
@@ -21,9 +22,9 @@ for key in sorted(LATE.machines):
     EQUIPMENT[MACHINES[key].kind].append(MACHINES[key])
 
 
-def factory(item, station="ils", *, equipment=EQUIPMENT, objective="buildings", sprays=None):
+def factory(item, station="ils", *, equipment=EQUIPMENT, objective="buildings", sprays=None, **options):
     unit = plan(item, 1, LATE, inputs="raw", sprays=sprays)
-    return list(candidates(unit, equipment, MACHINES[2003], station, objective=objective))
+    return list(candidates(unit, equipment, MACHINES[2003], station, objective=objective, **options))
 
 
 def decoded(row):
@@ -161,6 +162,64 @@ class SharedTests(unittest.TestCase):
                     self.assertIn((b.x - 1, b.y, 1), nodes)
                     for dx in range(-2, 3):
                         self.assertIn((b.x + dx, b.y, 0), nodes)
+
+    def test_station_upgrade_only_affects_actual_incoming_belts(self):
+        stone = plan(1105, 1, LATE, inputs="raw", recipes={1003: 34})
+        gear = plan(1201, 1, LATE, inputs="raw")
+        conveyor = plan(2001, 1, LATE, inputs="raw", imports=frozenset({1101}))
+        yellow = dict(EQUIPMENT, sorter=[MACHINES[2011]])
+        for level, station in product(range(4), ("none", "pls", "ils")):
+            options = Upgrades(station_stacking=level)
+            for unit, expected in ((stone, 6 if level and station != "none" else Fraction(9, 2)),
+                                   (gear, 45), (conveyor, 90)):
+                # Stone smelting requires 20 stone per final silicon. Gear is
+                # direct-arm limited; the conveyor is output-arm limited.
+                stamps = candidates(unit, yellow, MACHINES[2003], station, upgrades=options)
+                c = next(c for c in stamps if all(p.count == 1 for p in c.stages))
+                self.assertEqual(c.row.capacity, expected)
+                hubs = [b for b in decoded(c.row) if b.item in (2103, 2104)]
+                self.assertEqual([b.params[328] for b in hubs], [] if station == "none" else [1 + level])
+
+    def test_pile_discharge_sets_its_own_output_belt_limit(self):
+        # Three belts per craft at 3x, enough iron and gears. A plain yellow
+        # discharge line fits only 360/min even when the inputs are stacked.
+        unit = plan(2001, 1, LATE, inputs="raw", imports=frozenset({1101}))
+        machines = dict(assembler=[MACHINES[2318]], sorter=[MACHINES[2014]])
+        for level, expected in ((0, 360), (6, 540)):
+            options = Upgrades(pile_sorter=level, station_stacking=3)
+            stamps = candidates(unit, machines, MACHINES[2001], "ils", upgrades=options)
+            c = next(c for c in stamps if all(p.count == 1 for p in c.stages))
+            self.assertEqual(c.row.capacity, expected)
+
+    def test_direct_pile_transfer_is_not_a_belt_discharge(self):
+        # Overclock the test machines to isolate the reach-two transfer cap.
+        fast = dict(assembler=[replace(MACHINES[2305], speed=Fraction(10))],
+                    smelter=[replace(MACHINES[2315], speed=Fraction(10))], sorter=[MACHINES[2014]])
+        for level, expected in ((0, 400), (5, 400), (6, 600)):
+            stamps = factory(1201, equipment=fast, upgrades=Upgrades(level, 3))
+            pair = next(c for c in stamps if all(p.count == 1 for p in c.stages))
+            self.assertEqual(pair.row.capacity, expected)
+
+    def test_coater_draw_uses_each_physical_source(self):
+        options = Upgrades(pile_sorter=5, station_stacking=3)
+        equipment = dict(EQUIPMENT, assembler=[MACHINES[2318]])
+        mixed = False
+        for station, source in product(("none", "pls"), ("ils", "box", "belt")):
+            spray = Spray(3, "extra", source, True)
+            unit = plan(1142, 1, RESEARCH["all"], inputs="raw", imports={1112}, sprays={106: spray})
+            stamps = list(candidates(unit, equipment, MACHINES[2003], station,
+                                     objective="power", upgrades=options))
+            self.assertTrue(stamps)
+            for c in stamps:
+                bs = c.row.buildings
+                base = sum((MACHINES.get(b.item) or AUX_MACHINES[b.item]).kw for b in bs if b.item != 2313)
+                extra = sum(MACHINES[b.item].kw * Fraction(3, 2) for b in bs if b.recipe == 106)
+                ingredient = (4 if station == "pls" else 1) * c.stages[0].count
+                pile_box = any(b.item == 2014 and bs[b.input].item == 2101 for b in bs)
+                self_feed = 4 if source == "ils" or pile_box else 1
+                self.assertEqual(c.power_kw, base + extra + 90 * (ingredient + self_feed))
+                mixed |= source == "box" and not pile_box and 2014 in c.row.counts
+        self.assertTrue(mixed)  # pile sorter on production; ordinary arm on the box
 
     def test_subplans_never_hide_a_supplier_needed_elsewhere(self):
         raw = plan(1303, 1, LATE, inputs="raw")

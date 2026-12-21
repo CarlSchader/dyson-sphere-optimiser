@@ -79,8 +79,9 @@ python -m dsp 'Circuit Board' --rate 240 --use 'Assembler 2' --cap 'Sorter 2' --
 ```
 
 - Repeat `--unlock-tech` or `--lock-tech` by technology name or ID to change
-  individual unlocks, not whole prerequisite trees. Locks apply last.
-  `--mass-construction 1` through `6` sets the building limit **per paste**.
+  individual unlocks, not whole prerequisite trees. Locks follow unlocks;
+  explicit numeric level overrides apply last. `--mass-construction 1` through
+  `6` sets the building limit **per paste**.
 - `--use` forces an unlocked production machine, belt or sorter; `--cap` limits
   the maximum speed in its class without unlocking it. Use at most one
   restriction per class. Other classes are still optimized.
@@ -89,6 +90,48 @@ python -m dsp 'Circuit Board' --rate 240 --use 'Assembler 2' --cap 'Sorter 2' --
   **You must connect these belts**, including any exposed intermediates.
   Follow the report: spatial layouts expose both inputs and outputs on the
   west, while shared layouts can use multiple sides.
+
+### Research profiles and physical stacking
+
+Save the research for one game as JSON, then reuse it instead of `--research`:
+
+```sh
+python -m dsp --research mid --unlock-tech 1605 --vertical-construction 1 --export-research > save.json
+python -m dsp 'Electromagnetic Matrix' --rate 140 --research-file save.json --format report
+```
+
+This builds seven labs in two towers, four and three high. `--export-research`
+prints just the resolved equipment, recipes, facility limit and upgrade levels;
+search preferences such as `--use`, `--cap` and `--max-lab-height` are not saved.
+You can also write a compact `save.json` by hand. This resolves to the same
+research as the export above:
+
+```json
+{"version": 1, "base": "mid", "unlock": [1605], "upgrades": {"vertical_construction": 1}}
+```
+
+See [profile format and overrides](docs/profiles.md). These JSON files are not
+native game saves.
+
+```sh
+python -m dsp 'Iron Ingot' --rate 1200 --use 'Belt 1' --pile-sorter-level 5 --station-stacking 3 --format report
+python -m dsp 'Universe Matrix' --rate 60 --research all --use 'Matrix Lab' --vertical-construction 6 --max-lab-height 15 --format report
+```
+
+- `--pile-sorter-level 0..6` sets pickup and unload capabilities, not the
+  equipment unlock. Ordinary Mk.I–III sorters can take existing belt stacks
+  but do not form stacks from machine outputs. The obsolete Mk.III stacking
+  upgrade is not modeled. Some pile sorter rates are conservative estimates;
+  see [research data and assumptions](docs/research.md).
+- `--station-stacking 0..3` sets actual station outputs to 1–4 items per cargo.
+  Exposed incoming belts are counted as singles. Output belts depend on the
+  machine's sorter, not station research. Direct transfers have no station
+  boost. Coater power reflects the stack being sprayed, not just belt count.
+- `--vertical-construction 0..6` permits towers of 3, 5, 7, 9, 11, 13 or 15
+  labs. `--max-lab-height 1` forces flat labs; larger caps must fit research.
+  The search compares balanced tower heights and counts every layer for
+  construction and power. Only the base has sorters, so tall stacks can be
+  limited by arm reach, belt capacity or proliferator supply.
 
 ## Proliferation
 
@@ -161,11 +204,11 @@ python -m dsp Processor --rate 30 --inputs raw --search joint --combine
 python -m dsp Graphene --rate 240 --search joint --proliferator 3 --search-budget 32 --format report
 ```
 
-- `--search rows` (default) compares machine tiers and repeatable rows of 1–40
-  machines. Universe Matrix needs six inputs and uses one or two labs per row
-  with dedicated output belts (`--research all`). The fastest allowed belt draws
-  no power. The fastest allowed sorter maximizes capacity at unchanged size;
-  power optimization also considers slower sorters.
+- `--search rows` (default) compares equipment tiers and repeatable rows of
+  1–40 machines or lab towers. Universe Matrix needs six inputs and uses one
+  or two towers per row with dedicated output belts (`--research all`).
+  The fastest allowed belt draws no power. Sorter comparisons account for both
+  directions and actual reach; power optimization includes all allowed tiers.
 - `--search joint` keeps those options and also searches alternative recipes,
   machine placements, orientations and belt routes. It can serve multiple
   machines from the same line, and transfer intermediates directly between
@@ -207,8 +250,8 @@ python -m dsp Graphene --rate 240 --search joint --proliferator 3 --search-budge
   storage as needed. Add drones, vessels and warpers where appropriate.
 - Rates assume sustained supply, output removal, enough power and adequate
   logistics capacity. They are planning targets, not in-game throttles. The
-  model uses unstacked belts and one machine layer; it does not simulate
-  vessel travel, drone loading, bot range, charging or terrain.
+  model does not simulate vessel travel, drone loading, bot range, charging
+  or terrain. Stack heights are limits; actual loads depend on ongoing flow.
 - Extraction and charging full accumulators are external. Stochastic
   fractionation and feedback oil recipes need different layouts and are not
   generated. Locked or unsupported requests fail with an explanation.
@@ -232,6 +275,11 @@ print(factory.combined_blueprint())  # alternative: one paste for a small statio
 
 `generate` also accepts `imports=[...]`, `recipes={item: recipe_id}`,
 `supply={item: rate}`, `budget=...`, `use=[...]` and `mass_construction=...`.
+Override research with `pile_sorter_level=...`, `station_stacking=...` and
+`vertical_construction=...`; `max_lab_height=...` only restricts this search.
+`module.lab_layers` gives tower heights, `module.count` includes all labs per
+stamp. Use `dsp.dumps_research` and `dsp.loads_research` for JSON profiles.
+
 Use `proliferator=3`, `spray_mode="auto"`, `spray_recipes=[50]`,
 `spray_delivery="box"`, `self_spray=True`, `search="joint"` and
 `search_budget=64` for the corresponding CLI controls. Inspect `factory.search`

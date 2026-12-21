@@ -10,16 +10,20 @@ _DEMAND = 2
 
 
 def station_params(
-    kind: str, demand: list[int], supply: list[int], ports: dict[int, int]
+    kind: str, demand: list[int], supply: list[int], ports: dict[int, int], *, output_stack: int = 0
 ) -> tuple[int, ...]:
     """Build the 2048 signed parameter words for a PLS or ILS.
 
     Port numbers are zero-based, counterclockwise from the north face's
     rightmost socket at yaw zero. A value of 0 means a belt *into* the
     station; otherwise it is the item to put on that outgoing belt.
+    output_stack is station-wide: 0 follows game research, 1..4 fixes the
+    outgoing cargo height. It does not pile cargo entering the station.
     """
     if kind not in STATION_SLOTS:
         raise ValueError(f"unknown logistics station: {kind}")
+    if type(output_stack) is not int or not 0 <= output_stack <= 4:
+        raise ValueError("station output_stack must be 0 (technology limit) or 1 to 4")
     items = [*demand, *supply]
     if len(items) > STATION_SLOTS[kind]:
         raise ValueError(f"{kind.upper()} has only {STATION_SLOTS[kind]} storage slots")
@@ -52,4 +56,5 @@ def station_params(
     # range, orbital collectors, warpers required past 12 AU, 10%/100% loads.
     charge = 1_000_000 if kind == "ils" else 200_000
     params[320:328] = charge, -100_000_000, 240_000_000, 1, 480_000, 1, 10, 100
+    params[328] = output_stack
     return tuple(params)

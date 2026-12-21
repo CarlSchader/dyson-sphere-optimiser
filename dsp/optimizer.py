@@ -15,6 +15,7 @@ from .catalog import AUX_MACHINES, ITEMS, MACHINES, MASS_LIMITS, RESEARCH, Machi
 from .chain import Plan, Stage
 from .codec import encode
 from .search import DEFAULT_SEARCH_BUDGET, SearchInfo, SprayPolicy, unit_plans
+from .upgrades import Upgrades
 
 if TYPE_CHECKING:
     from .shared import Part
@@ -45,6 +46,7 @@ class Module:
     power_kw: int | Fraction  # per stamp
     design: str  # row, spatial or shared
     parts: tuple[Part, ...] = ()
+    lab_layers: tuple[int, ...] = ()  # height at each horizontal base; count includes every layer
 
     @property
     def stage(self) -> Stage:
@@ -68,6 +70,7 @@ class Result:
     modules: tuple[Module, ...]
     policy: SprayPolicy
     search: SearchInfo
+    max_lab_height: int
 
     @property
     def counts(self) -> Counter[int]:
@@ -146,6 +149,24 @@ def _by_id(values: Mapping | None) -> dict:
     return result
 
 
+def resolve_research(research: str | Research, *, mass_construction: int | None = None,
+                     pile_sorter_level: int | None = None, station_stacking: int | None = None,
+                     vertical_construction: int | None = None) -> Research:
+    """Resolve a preset or profile and apply explicit level overrides last."""
+    if isinstance(research, str):
+        if research not in RESEARCH:
+            raise ValueError(f"unknown research preset {research!r}")
+        research = RESEARCH[research]
+    if not isinstance(research, Research):
+        raise ValueError("research must be a preset name or Research instance")
+    if mass_construction is not None:
+        if type(mass_construction) is not int or mass_construction not in MASS_LIMITS:
+            raise ValueError("invalid mass construction level")
+        research = replace(research, limit=MASS_LIMITS[mass_construction])
+    return research.with_upgrades(pile_sorter=pile_sorter_level, station_stacking=station_stacking,
+                                  vertical_construction=vertical_construction)
+
+
 def _equipment(research: Research, use, caps) -> dict[str, list[Machine]]:
     allowed = set(research.machines)
     restricted = set()
@@ -184,43 +205,63 @@ class _Layouts:
     limit: int | None
     objective: str
     info: SearchInfo
+    upgrades: Upgrades
+    max_lab_height: int
     cache: dict[tuple, Family] = field(default_factory=dict)
+
+    def _sorters(self, stage: Stage) -> list[Machine]:
+        """Only prune when another sorter matches or beats every relevant rate."""
+        available = self.equipment["sorter"]
+        if self.objective == "power":
+            return available
+        selected = {}
+        u = self.upgrades
+        for sorter in sorted(available, key=lambda s: s.speed, reverse=True):
+            limits = [u.sorter_rate(sorter, r, self.station, d) for d in (True, False) for r in (1, 2, 3)]
+            limits.extend(u.belt_rate(self.belt, sorter, self.station, d) for d in (True, False))
+            if stage.spray:
+                stack = u.spray_stack(sorter, stage.spray.delivery)
+                limits.extend((stack, u.return_rate(sorter, 1, stack)))
+            if not any(all(a >= b for a, b in zip(other, limits)) for other in selected.values()):
+                selected[sorter] = limits
+        return list(selected)
+
+    def _estimates(self, stage, machine, sorter, count):
+        args = stage.recipe, machine, self.belt, sorter, self.station, count
+        kwargs = dict(spray=stage.spray, upgrades=self.upgrades)
+        if stage.recipe.kind == "lab":
+            for layers, estimate in layout.lab_options(*args, **kwargs, max_lab_height=self.max_lab_height):
+                yield None, layers, estimate
+            return
+        yield None, (), layout.estimate(*args, **kwargs)
+        if self.info.method == "joint":
+            from . import spatial
+
+            if count <= spatial.MAX_COUNT:
+                for variant, estimate in enumerate(spatial.candidates(*args, **kwargs)):
+                    yield variant, (), estimate
 
     def single(self, stage: Stage) -> Family:
         recipe, spray = stage.recipe, stage.spray
         if recipe.kind not in self.equipment:
             raise ValueError(f"{recipe.name}: no unlocked {recipe.kind} available")
-        # Faster sorters have the same geometry and cannot lower capacity.
-        # Lower tiers can still win on power, even if more machines are needed.
-        sorters = self.equipment["sorter"]
-        if self.objective != "power":
-            sorters = [max(sorters, key=lambda m: m.speed)]
-        if self.info.method == "joint":
-            from . import spatial
-
+        sorters = self._sorters(stage)
         tiles = []
         problem = None
         for machine in self.equipment[recipe.kind]:
             for sorter in sorters:
                 for count in range(1, layout.MAX_COUNT + 1):
-                    args = recipe, machine, self.belt, sorter, self.station, count
-                    estimates = []
-                    try:
-                        estimates.append((None, layout.estimate(*args, spray=spray)))
-                    except ValueError as exc:
-                        problem = problem or str(exc)
-                    if self.info.method == "joint" and count <= spatial.MAX_COUNT:
-                        estimates.extend(enumerate(spatial.candidates(*args, spray=spray)))
-                    for variant, row in estimates:
+                    for variant, layers, row in self._estimates(stage, machine, sorter, count):
                         size = sum(row.counts.values())
                         if self.limit is not None and size > self.limit:
                             problem = f"module exceeds the {self.limit}-building research limit"
                             continue
                         power = sum(_EQUIPMENT[i].kw * n for i, n in row.counts.items())
                         if spray:
-                            power += machine.kw * count * (spray.power_factor - 1)
+                            power += machine.kw * row.counts[machine.id] * (spray.power_factor - 1)
+                            power += self.upgrades.spray_power_extra(row.counts, self.station, spray, sorter=sorter)
                         tiles.append(Tile(machine, sorter, count, row.capacity, size, row.width * row.height,
-                                          power, (recipe.id,), variant))
+                                          power, (recipe.id,), variant, lab_layers=layers))
                         if variant is None:
                             self.info.rows += 1
                         else:
@@ -234,7 +275,7 @@ class _Layouts:
 
         tiles = []
         for candidate in shared.candidates(group, self.equipment, self.belt, self.station,
-                                           objective=self.objective):
+                                           objective=self.objective, upgrades=self.upgrades):
             row = candidate.row
             size = sum(row.counts.values())
             if self.limit is None or size <= self.limit:
@@ -311,7 +352,7 @@ def _select(plans: Iterable[Plan], requested: Fraction | None, supplies: dict[in
     return best
 
 
-def _build(product: int, rate: Fraction, solution: Choice, unit: Plan, belt: Machine, station: str):
+def _build(product: int, rate: Fraction, solution: Choice, unit: Plan, layouts: _Layouts):
     # All stage and external rates scale linearly with the final product.
     actual = replace(unit, stages=tuple(replace(s, cycles=s.cycles * rate) for s in unit.stages),
                      imports={i: n * rate for i, n in unit.imports.items()},
@@ -324,24 +365,26 @@ def _build(product: int, rate: Fraction, solution: Choice, unit: Plan, belt: Mac
     for tile, repeat in sorted(solution.runs, key=lambda run: order[run[0].recipe_ids[-1]]):
         stages = tuple(by_id[rid] for rid in tile.recipe_ids)
         stage = stages[-1]
-        args = stage.recipe, tile.machine, belt, tile.sorter, station, tile.count
+        args = stage.recipe, tile.machine, layouts.belt, tile.sorter, layouts.station, tile.count
         parts = ()
         if tile.shared is not None:
             row, design, parts = tile.shared.row, "shared", tile.shared.stages
         elif tile.variant is not None:
             from . import spatial
 
-            row = spatial.row(*args, tile.variant, spray=stage.spray)
+            row = spatial.row(*args, tile.variant, spray=stage.spray, upgrades=layouts.upgrades)
             design = "spatial"
         else:
-            row = layout.row(*args, spray=stage.spray)
+            row = layout.row(*args, spray=stage.spray, upgrades=layouts.upgrades,
+                             lab_layers=tile.lab_layers or None)
             design = "row"
         if len(row.buildings) != tile.buildings or row.capacity != tile.capacity:
             raise ValueError(f"{design} placement differs from its estimated cost or capacity")
         outputs = stage.recipe.outputs
         icon = product if product in outputs else next(iter(outputs))
-        modules.append(Module(stages, tile.machine, belt, tile.sorter, tile.count, repeat, row, icon,
-                              tile.power, design, parts))
+        installed = sum(tile.lab_layers) if tile.lab_layers else tile.count
+        modules.append(Module(stages, tile.machine, layouts.belt, tile.sorter, installed, repeat, row, icon,
+                              tile.power, design, parts, tile.lab_layers))
     return actual, tuple(modules)
 
 
@@ -360,6 +403,10 @@ def generate(
     use: Iterable[Item] | Item = (),
     caps: Iterable[Item] | Item = (),
     mass_construction: int | None = None,
+    pile_sorter_level: int | None = None,
+    station_stacking: int | None = None,
+    vertical_construction: int | None = None,
+    max_lab_height: int | None = None,
     proliferator: int = 0,
     spray_mode: str = "auto",
     spray_delivery: str = "auto",
@@ -376,6 +423,8 @@ def generate(
     building over all placements. For optimize='throughput', omit `rate` and
     provide at least one supply or budget constraint. `use` forces equipment
     and `caps` sets maximum speeds by kind, both within current research.
+    Upgrade levels override the research profile without unlocking equipment.
+    `max_lab_height` may lower its lab cap (1 forces single-layer labs).
 
     `proliferator` 1–3 allows spraying all recipes or the selected recipe IDs.
     `spray_mode` is extra, speed or auto (including no spray per stage).
@@ -387,16 +436,14 @@ def generate(
         raise ValueError(f"invalid objective or station: {optimize!r}, {station!r}")
     if budget is not None and (type(budget) is not int or budget <= 0 or budget.bit_length() > 256):
         raise ValueError("building budget must be a positive integer of at most 256 bits")
-    if isinstance(research, str):
-        if research not in RESEARCH:
-            raise ValueError(f"unknown research preset {research!r}")
-        research = RESEARCH[research]
-    if not isinstance(research, Research):
-        raise ValueError("research must be a preset name or Research instance")
-    if mass_construction is not None:
-        if type(mass_construction) is not int or mass_construction not in MASS_LIMITS:
-            raise ValueError("invalid mass construction level")
-        research = replace(research, limit=MASS_LIMITS[mass_construction])
+    research = resolve_research(research, mass_construction=mass_construction,
+                                pile_sorter_level=pile_sorter_level, station_stacking=station_stacking,
+                                vertical_construction=vertical_construction)
+    height_limit = research.upgrades.lab_cap
+    if max_lab_height is None:
+        max_lab_height = height_limit
+    if type(max_lab_height) is not int or not 1 <= max_lab_height <= height_limit:
+        raise ValueError(f"maximum lab height must be between 1 and {height_limit}")
 
     equipment = _equipment(research, use, caps)
     if station == "auto":
@@ -419,7 +466,8 @@ def generate(
     info = SearchInfo(search, search_budget)
     plans = unit_plans(product, research, inputs, frozenset(_ids(imports)), supplies,
                        _by_id(recipes), policy, info)
-    layouts = _Layouts(equipment, belt, station, research.limit, optimize, info)
+    layouts = _Layouts(equipment, belt, station, research.limit, optimize, info,
+                       research.upgrades, max_lab_height)
     rate, choice, unit = _select(plans, requested, supplies, budget, layouts)
-    actual, modules = _build(product, rate, choice, unit, belt, station)
-    return Result(product, rate, research, station, optimize, actual, modules, policy, info)
+    actual, modules = _build(product, rate, choice, unit, layouts)
+    return Result(product, rate, research, station, optimize, actual, modules, policy, info, max_lab_height)

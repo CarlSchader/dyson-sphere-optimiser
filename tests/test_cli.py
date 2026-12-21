@@ -1,8 +1,11 @@
 import io
+import json
 import subprocess
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from dsp.cli import main
 
@@ -94,6 +97,45 @@ class CommandTests(unittest.TestCase):
         self.assertIn("plans remain untested", limited)
         self.assertIn("No spraying selected", limited)
 
+    def test_stack_levels_and_physical_lab_heights(self):
+        report = self.run_cli("Blue Matrix", "--rate", "140", "--vertical-construction", "1",
+                              "--max-lab-height", "5", "--pile-sorter-level", "4",
+                              "--station-stacking", "2", "--format", "report")
+        self.assertIn("Pile Sorter L4", report)
+        self.assertIn("station stacking L2", report)
+        self.assertIn("Vertical Construction L1", report)
+        self.assertIn("Lab heights: 4, 3", report)
+        self.assertIn("input stacks 3, output stacks 3", report)
+
+    def test_profile_round_trip_preserves_blueprints(self):
+        from dsp.profiles import loads_research
+
+        profile_args = ("--research", "mid", "--unlock-tech", "1605", "--lock-tech", "1202",
+                        "--mass-construction", "2", "--station-stacking", "2",
+                        "--vertical-construction", "1", "--pile-sorter-level", "4")
+        text = self.run_cli(*profile_args, "--export-research")
+        self.assertIsInstance(json.loads(text), dict)
+        research = loads_research(text)
+        self.assertIn(2104, research.machines)
+        self.assertNotIn(2304, research.machines)
+        self.assertEqual(research.limit, 300)
+        self.assertEqual(research.upgrades.station_stacking, 2)
+        self.assertEqual(research.upgrades.pile_sorter, 4)
+        self.assertEqual(research.upgrades.vertical_construction, 1)
+        with TemporaryDirectory() as directory:
+            path = Path(directory, "save.json")
+            path.write_text(text, encoding="utf-8")
+            args = ("Blue Matrix", "--rate", "140", "--format", "blueprints")
+            self.assertEqual(self.run_cli(*args, "--research-file", str(path)),
+                             self.run_cli(*args, *profile_args))
+            changed = self.run_cli("--research-file", str(path), "--station-stacking", "0",
+                                   "--export-research")
+            self.assertEqual(loads_research(changed).upgrades.station_stacking, 0)
+            path.write_text("{bad json", encoding="utf-8")
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as failure:
+                main(("--research-file", str(path), "--export-research"))
+            self.assertEqual(failure.exception.code, 2)
+
     def test_discovery(self):
         self.assertIn("1301 Circuit Board", self.run_cli("--list", "items"))
         self.assertIn("50 Circuit Board", self.run_cli("--list", "recipes"))
@@ -109,7 +151,10 @@ class CommandTests(unittest.TestCase):
                      ("Gear", "--station", "none", "--combine"),
                      ("Gear", "--self-spray"), ("Gear", "--search-budget", "0"),
                      ("Gear", "--proliferator", "3", "--spray-recipe", "1"),
-                     ("Gear", "--proliferator", "2", "--spray-delivery", "bad")]:
+                     ("Gear", "--proliferator", "2", "--spray-delivery", "bad"),
+                     ("Gear", "--export-research"), ("Gear", "--station-stacking", "4"),
+                     ("Gear", "--research-file", "absent.json", "--research", "mid"),
+                     ("--export-research", "--research-file", "absent.json")]:
             out, err = io.StringIO(), io.StringIO()
             with self.subTest(args=args), redirect_stderr(err), redirect_stdout(out):
                 with self.assertRaises(SystemExit) as failure:

@@ -12,6 +12,7 @@ from dsp._routing import shortest
 from dsp.catalog import MACHINES, RECIPES
 from dsp.codec import Building, encode
 from dsp.proliferation import Spray
+from dsp.upgrades import Upgrades
 
 
 def args(recipe, station, count, belt=2003, sorter=2013):
@@ -158,7 +159,48 @@ class SpatialTests(unittest.TestCase):
                     self.assertEqual(tile.capacity, scores[i].capacity)
                     self.check_routes(bs, tile, *inputs)
 
-    def check_routes(self, bs, tile, recipe, machine, belt, sorter, station, count):
+    def test_station_stacks_require_real_infeed(self):
+        for station in ("none", "pls", "ils"):
+            for level in range(4):
+                upgrades = Upgrades(station_stacking=level)
+                stacked = station != "none" and level > 0
+                # Two coal per craft. For a single plane smelter, the Mk.I
+                # sorter can feed 90 individual items per minute unstacked.
+                for n, arm, target in ((1, 2011, 60 if stacked else 45),
+                                       (8, 2013, 360 if stacked else 180)):
+                    inputs = args(17, station, n, belt=2001, sorter=arm)
+                    scores = spatial.candidates(*inputs, upgrades=upgrades)
+                    i = max(range(len(scores)), key=lambda k: scores[k].capacity)
+                    tile = spatial.row(*inputs, i, upgrades=upgrades)
+                    self.assertEqual(tile.capacity, target)
+                    hubs = [b for b in decode(tile) if b.item in (2103, 2104)]
+                    settings = [] if station == "none" else [level + 1]
+                    self.assertEqual([h.params[328] for h in hubs], settings)
+
+    def test_pile_output_belt_has_its_own_stack_limit(self):
+        # Three belts produced per craft: 360 cargo/min on the yellow output
+        # belt. Four-high ingredients do not imply a four-high output.
+        for level, target in enumerate((120, 240, 240, 360, 360, 480, 480)):
+            upgrades = Upgrades(pile_sorter=level, station_stacking=3)
+            for station in ("pls", "none"):
+                inputs = RECIPES[84], MACHINES[2318], MACHINES[2001], MACHINES[2014], station, 4
+                scores = spatial.candidates(*inputs, upgrades=upgrades)
+                # Manual belts bring single iron ingots; two per cycle.
+                expected = target if station == "pls" else min(180, target)
+                self.assertEqual(max(s.capacity for s in scores), expected)
+
+    def test_direction_follows_the_assigned_item(self):
+        # Recompute every possible permutation on each decoded candidate.
+        # Stacking can make the output, not the biggest input, need a short arm.
+        upgrades = Upgrades(station_stacking=3, pile_sorter=2)
+        for rid, arm in product((17, 50, 66, 97), (2011, 2014)):
+            inputs = args(rid, "pls", 2, sorter=arm)
+            scores = spatial.candidates(*inputs, upgrades=upgrades)
+            for i in range(len(scores)):
+                tile = spatial.row(*inputs, i, upgrades=upgrades)
+                self.check_routes(decode(tile), tile, *inputs, upgrades=upgrades)
+
+    def check_routes(self, bs, tile, recipe, machine, belt, sorter, station, count, upgrades=None):
         poles = [b for b in bs if b.item == 2201]
         used = set()
         for b in bs:
@@ -218,24 +260,35 @@ class SpatialTests(unittest.TestCase):
 
         # Reassign every permutation to these physical lanes independently.
         # This checks both the decoded rate and the choice of assignment.
-        def capacity(quantities):
+        def capacity(order):
             total = 0
             for spans in uses.values():
-                rates = [sorter.speed / spans[item] / q for item, q in zip(amounts, quantities)]
-                total += min(machine.speed / recipe.seconds, *rates)
-            return 60 * min(total, belt.speed / max(quantities))
+                local = machine.speed / recipe.seconds
+                for old, new in zip(amounts, order):
+                    rate = sorter.speed / spans[old]
+                    if upgrades:
+                        rate = upgrades.sorter_rate(sorter, spans[old], station, new in recipe.inputs)
+                    local = min(local, rate / amounts[new])
+                total += local
+            for item, q in amounts.items():
+                speed = belt.speed
+                if upgrades:
+                    speed = upgrades.belt_rate(belt, sorter, station, item in recipe.inputs)
+                total = min(total, speed / q)
+            return 60 * total
 
-        self.assertEqual(tile.capacity, capacity(tuple(amounts.values())))
-        self.assertEqual(tile.capacity, max(map(capacity, permutations(amounts.values()))))
+        self.assertEqual(tile.capacity, capacity(amounts))
+        self.assertEqual(tile.capacity, max(map(capacity, permutations(amounts))))
 
     def test_coated_bills_and_connections(self):
+        upgrades = Upgrades(station_stacking=2)
         cases = product((50, 97), ("belt", "box", "pls", "ils"), (False, True), ("none", "pls", "ils"))
         for rid, source, self_feed, station in cases:
             spray = Spray(3, "speed", source, self_feed)
             inputs = args(rid, station, 3)
-            estimates = spatial.candidates(*inputs, spray=spray)
+            estimates = spatial.candidates(*inputs, spray=spray, upgrades=upgrades)
             i = min(range(len(estimates)), key=lambda k: sum(estimates[k].counts.values()))
-            tile = spatial.row(*inputs, i, spray=spray)
+            tile = spatial.row(*inputs, i, spray=spray, upgrades=upgrades)
             self.assertEqual(Counter(b.item for b in tile.buildings), estimates[i].counts)
             feeds = len(RECIPES[rid].inputs)
             self.assertEqual(tile.counts[2313], feeds + int(self_feed))
@@ -243,12 +296,15 @@ class SpatialTests(unittest.TestCase):
                 self.assertEqual(tile.counts[2103], 2 if rid == 97 else 1)
             paths = {(b.x, b.y, b.z): b for b in tile.buildings if b.item == 2003}
             for b in tile.buildings:
+                if b.item in (2103, 2104):
+                    self.assertEqual(b.params[328], 3)
                 if b.recipe:
                     self.assertEqual(b.params, (1,))
                 if b.item == 2313:
                     self.assertEqual(paths[b.x, b.y, 0].yaw, b.yaw)
                     self.assertIn(paths[b.x - 1, b.y, 1].yaw, (0, 180))
-            self.assertEqual(len(tile.ports), (feeds + 1) * int(station == "none") + int(source == "belt"))
+            external = (feeds + 1) * int(station == "none") + int(source == "belt")
+            self.assertEqual(len(tile.ports), external)
 
     def test_unsupported_combinations_do_not_displace_rows(self):
         for inputs in (args(10, "none", 1), args(40, "pls", 1), args(50, "ils", 0),

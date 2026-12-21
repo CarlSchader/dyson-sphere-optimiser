@@ -16,9 +16,11 @@ from . import layout
 from .catalog import AUX_MACHINES, ITEMS, MACHINES, STATION_SLOTS, Machine
 from .chain import Plan, Stage
 from .codec import Building
-from .delivery import delivery
+from .delivery import Delivery, delivery
+from .proliferation import Spray
 from .shared_routes import heading, mouth, shapes
 from .stations import station_params
+from .upgrades import Upgrades
 from .wiring import belt_path, coater
 
 MAX_STAGES = 3
@@ -111,6 +113,7 @@ class _Network(NamedTuple):
     owners: tuple[int, ...]  # physical machine -> stage
     links: list[_Transfer]
     lanes: list[_Transfer]
+    spray: Spray | None  # common tier/source, not necessarily a common stage mode
     coated: tuple[int, ...]  # indices into lanes
     demand: list[int]
     supply: list[int]
@@ -149,28 +152,44 @@ def _network(unit, counts, station, spray):
              and len(set(demand) | {spray.item}) + len(supply) <= STATION_SLOTS[station])
     if reuse and spray.item not in demand:
         demand.append(spray.item)
-    return _Network(unit.stages, counts, owners, links, lanes, coated, demand, supply, reuse)
+    return _Network(unit.stages, counts, owners, links, lanes, spray, coated, demand, supply, reuse)
 
 
-def _equipment(net, equipment, sorters, cap, objective):
+def _transport(transfer, belt, sorter, station, upgrades):
+    """Final products/min supported by a particular physical arm and its belt."""
+    # Centre distances four (direct) and two (belt) give invariant reaches
+    # two and one. A slot-to-slot transfer has no station stack multiplier.
+    if transfer.source is not None and transfer.sink is not None:
+        rate = upgrades.direct_rate(sorter, 2)
+    else:
+        demand = transfer.source is None
+        rate = min(upgrades.sorter_rate(sorter, 1, station, demand),
+                   upgrades.belt_rate(belt, sorter, station, demand))
+    return 60 * rate / transfer.load
+
+
+def _equipment(net, equipment, belt, station, upgrades, feed, objective):
     """Exact tier frontier for this topology. Capacity is the minimum of
     independent bounds. At each attainable rate choose the cheapest eligible
     pair per stage, without multiplying whole lists of tier combinations.
     """
     groups = []
     for i, (stage, count) in enumerate(zip(net.stages, net.counts)):
-        # Central sockets at centre distances four (direct) or two (belt)
-        # give invariant reaches two and one, respectively, across all tiers.
-        loads = [2 * t.load for t in net.links if net.owners[t.owner] == i]
-        loads += [t.load for t in net.lanes if net.owners[t.owner] == i]
+        arms = [t for t in (*net.links, *net.lanes) if net.owners[t.owner] == i]
+        limits = [(s, min(_transport(t, belt, s, station, upgrades) for t in arms))
+                  for s in equipment["sorter"]]
+        if objective != "power":
+            limits = [max(limits, key=lambda pair: (pair[1], pair[0].speed))]
         speed = stage.spray.speed_factor if stage.spray else 1
         power = stage.spray.power_factor if stage.spray else 1
         pairs = []
         for machine in equipment[stage.recipe.kind]:
             cycles = 60 * count * machine.speed * speed / stage.recipe.seconds
-            for sorter in sorters:
-                rate = min(cap, cycles / stage.cycles, 60 * sorter.speed / max(loads))
-                cost = count * machine.kw * power + len(loads) * sorter.kw
+            for sorter, cap in limits:
+                rate = min(cap, cycles / stage.cycles)
+                if feed:
+                    rate = min(rate, feed.cap)
+                cost = count * machine.kw * power + len(arms) * sorter.kw
                 pairs.append((rate, cost, Part(machine, count, sorter)))
         groups.append(pairs)
     maximum = min(max(rate for rate, _, _ in group) for group in groups)
@@ -209,7 +228,7 @@ def _arm(buildings, source, sink, sorter, item):
                               input_to_slot=1, filter_id=item if a.recipe else 0, params=(reach,)))
 
 
-def _build(net, shape, belt, station, feed, rate, parts):
+def _build(net, shape, belt, station, upgrades, feed, rate, parts):
     stages, owners, links, lanes = net.stages, net.owners, net.links, net.lanes
     buildings = []
     ports = []
@@ -217,8 +236,9 @@ def _build(net, shape, belt, station, feed, rate, parts):
         hub = MACHINES[_HUB[station]]
         bindings = {r.port: t.item if t.source is None else 0 for t, r in zip(lanes, shape.routes)}
         if net.reuse:
-            bindings[2] = next(s.spray.item for s in stages if s.spray)
-        params = station_params(station, net.demand, net.supply, bindings)
+            bindings[2] = net.spray.item
+        params = station_params(station, net.demand, net.supply, bindings,
+                                output_stack=upgrades.station_stack)
         buildings.append(Building(hub.id, hub.model, *shape.hub, params=params))
     for tower in shape.towers:
         buildings.append(Building(2201, MACHINES[2201].model, *tower))
@@ -236,8 +256,9 @@ def _build(net, shape, belt, station, feed, rate, parts):
         _arm(buildings, base + t.source, base + t.sink, parts[owners[t.owner]].sorter, t.item)
     left, bottom, right, top = shape.bounds
     if feed:
-        left, bottom, right, top = feed.left, feed.bottom, feed.right, feed.top
-        ports.extend(feed.ports)
+        route = feed.route
+        left, bottom, right, top = route.left, route.bottom, route.right, route.top
+        ports.extend(route.ports)
     for t, r in zip(lanes, shape.routes):
         i = owners[t.owner]
         incoming = t.source is None
@@ -258,7 +279,7 @@ def _build(net, shape, belt, station, feed, rate, parts):
             port = f"{side} {action} ({edge.x - left},{edge.y - bottom})"
             ports.append(f"{port}: {ITEMS[t.item]} [{t.item}]")
     if feed:
-        feed.append_to(buildings)
+        feed.route.append_to(buildings)
     for b in buildings:
         b.x -= left
         b.y -= bottom
@@ -267,6 +288,10 @@ def _build(net, shape, belt, station, feed, rate, parts):
             b.y2 -= bottom
     counts = Counter(b.item for b in buildings)
     power = sum((MACHINES.get(k) or AUX_MACHINES[k]).kw * v for k, v in counts.items())
+    if feed:
+        # Ingredient and self-coaters may see different stack heights. In a
+        # mixed-tier group the box arm cannot be inferred from the total bill.
+        power += upgrades.spray_power_extra(counts, station, net.spray, sorter=feed.sorter)
     for stage, part in zip(stages, parts):
         if stage.spray:
             power += part.machine.kw * part.count * (stage.spray.power_factor - 1)
@@ -274,23 +299,33 @@ def _build(net, shape, belt, station, feed, rate, parts):
     return Candidate(row, Fraction(power), parts)
 
 
-def _feeds(net, shape, station, spray, belt, sorters):
-    cap = 60 * belt.speed / max(t.load for t in net.lanes)
+class _Feed(NamedTuple):
+    route: Delivery
+    sorter: Machine
+    cap: Fraction
+
+
+def _feeds(net, shape, station, belt, sorters, upgrades, objective):
+    spray = net.spray
     if not spray:
-        yield None, cap
-        return
+        return [None]
     ys = [shape.routes[i].cells[0][1] for i in net.coated]
     demand = sum(s.spray_rate for s in net.stages)
+    options = []
     for sorter in sorters if spray.delivery == "box" or spray.self_spray else sorters[:1]:
         feed = delivery(spray, belt, sorter, station=station, reuse=net.reuse,
                         stations=(shape.hub[0],) if shape.hub else (),
-                        buses=((shape.bus, min(ys), max(ys)),),
+                        buses=((shape.bus, min(ys), max(ys)),), upgrades=upgrades,
                         towers=shape.towers, width=shape.bounds[2])
-        yield feed, min(cap, feed.max_rate / demand)
+        options.append(_Feed(feed, sorter, feed.max_rate / demand))
+    if objective == "power":
+        return options
+    return [max(options, key=lambda f: (f.cap, f.sorter.speed))]
 
 
 def candidates(unit: Plan, equipment: dict[str, list[Machine]], belt: Machine,
-               station: str, *, objective: str = "buildings") -> Iterable[Candidate]:
+               station: str, *, objective: str = "buildings",
+               upgrades: Upgrades = Upgrades()) -> Iterable[Candidate]:
     """Materialize small whole-factory alternatives. Unsupported plans yield none."""
     stages = unit.stages
     if not 2 <= len(stages) <= MAX_STAGES or unit.surplus:
@@ -301,9 +336,6 @@ def candidates(unit: Plan, equipment: dict[str, list[Machine]], belt: Machine,
     if len({(s.tier, s.delivery, s.self_spray) for s in sprays}) > 1:
         return
     spray = sprays[0] if sprays else None
-    sorters = equipment["sorter"]
-    if objective != "power":
-        sorters = [max(sorters, key=lambda m: m.speed)]
     for counts in product((1, 2), repeat=len(stages)):
         if sum(counts) > MAX_MACHINES:
             continue
@@ -313,6 +345,6 @@ def candidates(unit: Plan, equipment: dict[str, list[Machine]], belt: Machine,
         adjacency = tuple((t.source, t.sink) for t in net.links)
         docks = tuple(t.owner for t in net.lanes)
         for shape in shapes(len(net.owners), adjacency, docks, station, net.coated):
-            for feed, cap in _feeds(net, shape, station, spray, belt, sorters):
-                for rate, parts in _equipment(net, equipment, sorters, cap, objective):
-                    yield _build(net, shape, belt, station, feed, rate, parts)
+            for feed in _feeds(net, shape, station, belt, equipment["sorter"], upgrades, objective):
+                for rate, parts in _equipment(net, equipment, belt, station, upgrades, feed, objective):
+                    yield _build(net, shape, belt, station, upgrades, feed, rate, parts)
