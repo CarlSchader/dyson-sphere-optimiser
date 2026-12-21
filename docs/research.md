@@ -52,7 +52,19 @@ A 60/min raw processor build using the standard recipes, for example, requires *
 
 ## Proliferation
 
-Proliferation is off by default. A sprayed stage must coat **every unit of every ingredient** before it enters the machine. Manufactured products emerge unsprayed. Speedup and extra products are mutually exclusive; both multiply the machine's active power draw. Extra products increase **all** outputs of the recipe, not its inputs; speedup increases batches per machine per minute, not output per batch. Fractional outputs represent long-run averages, not a promise of a bonus on the first craft.
+Without a proliferator tier, no cargo is coated. With `--proliferator 1|2|3`, the default `--spray-target both` paints inputs **and** outputs of every recipe in scope. `--spray-recipe` narrows that scope by **recipe ID**. Choose a target explicitly when you want a different factory:
+
+| `--spray-target` | What passes through a local coater |
+| --- | --- |
+| `inputs` | Incoming ingredients that are not already fully coated at this tier. |
+| `outputs` | Every unit of every produced item, after unloading and before the belt exit or station buffer. Includes intermediates, bonus units and surplus co-products. No raw inputs are painted. |
+| `both` | The two directions above. A matching supplier's already-painted cargo is **not** charged or coated twice. |
+| `none` | Nothing. This disables proliferation even if a tier was supplied. |
+| `auto` | Legacy optional input painting: the optimizer may skip an individual recipe. In contrast, the other three painting targets require the specified scope. |
+
+**Painting cargo and boosting a machine are different operations.** Manufactured items leave a machine uncoated. Painting the output never benefits its producer. A stage receives an effect only when all units of **all** its ingredients arrive coated. Extra products increase every output per batch; speedup increases batches per machine per minute. Both effects raise active machine power; painting outputs alone does not. `--spray-mode auto|extra|speed` chooses the manufacturing effect of eligible stages, not which side of the machine to coat. A selected output-only stage with raw inputs has effect `off` but still consumes spray. Conversely, a downstream stage outside the coating scope that receives only coated ingredients gets the native extra-products effect when allowed, otherwise speedup; it needs no local feed or coater. The stage does not pass its consumed coating on to newly manufactured items. Fractional bonus outputs are steady-state averages, not a promise of a bonus on the first craft.
+
+**Transfers and mixed stock.** Imports are ordinary, uncoated items; external cans for self-spray are also uncoated. For intermediate ingredients, all actual suppliers' output plus any external top-up forms an item pool. Consumers and surplus draw proportionally from its sprayed and unsprayed portions: the planner doesn't reserve all the painted stock for a preferred consumer. A partially coated pool still needs a coater for an `inputs`/`both` stage, but it spends charges only on the fraction missing this tier. Without a coater the planner credits no whole-stage bonus for that partial stream; it doesn't speculate about favorable sorter timing. Idle suppliers don't dilute the pool. When a co-product can cover an imported ingredient or idle its normal supplier, the planner checks paint coverage against the actual solved material volumes. A direct machine-to-machine transfer cannot replace a required coating belt.
 
 | Proliferator | Base sprays | Sprays per self-coated unit, gross / net | Extra output | Speed increase | Machine power |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -60,17 +72,27 @@ Proliferation is off by default. A sprayed stage must coat **every unit of every
 | Mk.II | 24 | 28 / 27 | 20% | 50% | 1.7× |
 | Mk.III | 60 | 75 / 74 | 25% | 100% | 2.5× |
 
-The `productive` flag in the vanilla recipe data determines which recipes admit extra products. For instance, copper ingots, circuit boards, plasma refining and matrix production admit both modes. ILS, Mk.II belts, collider deuterium, mass-energy storage and antimatter fuel rods are speed-only. This is a per-recipe rule, not a rule against all buildings or all collider recipes. Coater research and the selected tier are required. A PLS/ILS delivery also requires the corresponding station; box delivery requires both Depot Mk.I and Logistics Distributor. Supply logistics bots for a distributor, **not** station drones.
+The `productive` flag in the vanilla recipe data determines which recipes admit extra products. For instance, copper ingots, circuit boards, plasma refining and matrix production admit both modes. ILS, Mk.II belts, collider deuterium, mass-energy storage and antimatter fuel rods are speed-only. This is a per-recipe rule, not a rule against all buildings or all collider recipes. A speed-only recipe can still coat its outputs without boosting its producer; forcing extra products is rejected when that effect would actually apply. Coater research and the selected tier are required. A PLS/ILS delivery also requires the corresponding station; box delivery requires both Depot Mk.I and Logistics Distributor. Supply logistics bots for a distributor, **not** station drones.
 
 **Ingredients versus consumables.** `raw` expands recipe ingredients to the extraction boundary. Proliferator for **coaters** is a separate external stream: each sprayed row receives canisters through its chosen delivery method, even in a raw factory. The planner does not silently build a proliferator chain. `Stage.spray_rate` is incoming **proliferator items/min**, not spray charges. `Plan.imports` sums the two streams by item ID. For example, a Mk.II proliferator factory might craft Mk.I as a recipe ingredient but still import Mk.I to feed its coaters. Sum `spray_rate` for stages using a given tier to distinguish this auxiliary draw from recipe imports of that item.
 
-**Throughput caps.** A cap on an item supplied both as an ingredient and as spray limits their **combined external draw**, not two independent allowances. When a proliferator is itself the requested output, a supply cap on its ID limits only the incoming canisters for coating: the target is still manufactured. If the only cap is on spray, an `auto` candidate using no spray can repeat without bound. Force a sprayed mode, add a cap on an ingredient every candidate needs, or add a building budget to get a finite maximum.
+**Throughput caps.** A cap on an item supplied both as an ingredient and as spray limits their **combined external draw**, not two independent allowances. When a proliferator is itself the requested output, a supply cap on its ID limits only the incoming canisters for coating: the target is still manufactured. If the only cap is on spray, a `--spray-target auto` candidate using no spray can repeat without bound. Require an active painting target, cap an ingredient every candidate needs, or add a building or station budget to get a finite maximum.
 
 **First fill and self-spray.** Start with power, a continuous **external supply of ordinary, unsprayed canisters**, and empty belts. Fill the spray feed and return buffer before opening ingredient feeds; a coater does not hold back uncoated cargo if empty. The self-coater's downstream sorter returns canisters up to its top port. Its first charges can come from initially unsprayed canisters (or prime it by hand); thereafter the loop returns coated ones. One gross charge per incoming canister goes into coating that canister, leaving the net values above. Steady-state rates exclude this one-time first fill and transit delay; they do not assume free pre-sprayed canisters or a magically prefilled blueprint. Mk.I self-spray offers no net savings.
 
-Estimated power counts each active coater at 90 kW for unstacked cargo, a depot at zero and a distributor at 18 kW standby; bot charging, like drone charging, is variable and excluded.
+Estimated power counts each active coater at 90 kW for unstacked cargo (scaled by actual pile height), a depot at zero and a distributor at 18 kW standby; bot charging, like drone charging, is variable and excluded. Inherited-only stages need neither a spray feed nor a self-coater.
 
-For example, **500 circuit boards/min** with Mk.III extra products on only the final stage consume 400 iron ingots, 200 copper ingots and **10 Mk.III proliferators/min**. Applying extra products to both smelters as well reduces raw demand to **320 iron ore and 160 copper ore/min** but raises spray demand to **18/min**. With self-spray on all three stages the same ore and product rates require **540/37 proliferators/min**. The underlying API is `plan(product, rate, research, ..., sprays={recipe_id: Spray(tier, mode, delivery, self_spray)})`; IDs here are **recipe IDs**, not output item IDs. `Stage.outputs` reports the adjusted per-cycle yield; `Plan.recipe_ids` includes candidate suppliers idled because another recipe's co-product suffices.
+For **500 circuit boards/min** from raw ores, Mk.III and extra products on eligible stages, the following are exact ordinary-canister rates:
+
+| Target | Iron ore/min | Copper ore/min | Cargo units coated/min | Mk.III cans/min |
+| --- | ---: | ---: | ---: | ---: |
+| `inputs` | 320 | 160 | 1,080 | 18 |
+| `outputs` | 400 | 200 | 1,100 | 55/3 |
+| `both` | 320 | 160 | 1,580 | 79/3 |
+
+In `both`, those 1,580 charges are 480 ores, 600 ingots, and 500 boards. The board assembler uses the painted ingots without a second charge. In `outputs`, unpainted ore gives the smelters no bonus, but the board assembler does get one. At **direct** depth with `outputs` it instead consumes 500 ordinary iron and 250 copper ingots and paints just the 500 boards, with no machine bonus. Self-spray changes the denominator from 60 to 74 net charges per external Mk.III canister, not the number of cargo units to paint.
+
+The planner API is `plan(product, rate, research, ..., sprays={recipe_id: Spray(tier, mode, delivery, self_spray)}, spray_target='both')`. For compatibility, a directly constructed `Spray` defaults to `target='inputs'` if the caller doesn't override it. On a resolved `Stage`, `spray.coats(recipe, item)` identifies a physical belt to coat, `spray.needs_supply(recipe)` distinguishes local feeds from inherited-only effects, and `spray_rate` counts all required external cans. `Stage.outputs` reports adjusted per-cycle yield; `Plan.recipe_ids` also lists candidate suppliers idled by co-products.
 
 ## Bounds on recipe choices
 
@@ -113,7 +135,7 @@ The [direction-specific measurements](https://dspbp.com/en/tips/belts/#pile-sort
 
 ## Logistics and power values
 
-- An ingredient spray coater at the peak planning load draws 90 kW per item in the cargo pile it sprays (360 kW for four-high cargo). Height of the **canister supply belt** does not raise ingredient-coater power. Only a self-coater sprays canisters; its power reflects station stacking, actual depot extraction sorter tier, or a single-high external feed.
+- A spray coater at the peak planning load draws 90 kW per item in the cargo pile it sprays (360 kW for four-high cargo). An input belt from a station follows that station's stack setting; an output belt follows its machine-unload sorter. Height of the **canister supply belt** does not raise either cargo coater's power. Only a self-coater sprays canisters; its power reflects station stacking, actual depot extraction sorter tier, or a single-high external feed.
 - Active machine/sorter power is in kW; belts and Tesla towers draw none. Stations are counted at **60 kW standby**, not max charging power (60 MW PLS, 300 MW ILS). Drone trips, vessel charging, throughput variability, and insufficient power/supply are not simulated. See [blueprint format and placement](blueprint-format.md) for the configured station charge settings.
 - A PLS has **4 storage types**, 5,000 units of each before capacity research; an ILS has **5 types**, 10,000 of each. More storage research does not create extra types. Stations have 12 belt ports.
 

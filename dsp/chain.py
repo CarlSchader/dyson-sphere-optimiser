@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from graphlib import CycleError, TopologicalSorter
+from itertools import product as combinations
 
 from .catalog import ITEMS, MACHINES, RECIPES, Recipe, Research
-from .proliferation import SPRAY_ITEMS, Spray, validate_spray
+from .proliferation import SPRAY_ITEMS, SPRAY_TARGETS, Spray, validate_spray
 
 
 @dataclass(frozen=True)
@@ -162,41 +163,9 @@ def _validate_graph_args(product, research, imports, optional_imports, recipes):
     return imports, optional_imports, overrides
 
 
-def plan(
-    product: int,
-    rate: Fraction,
-    research: Research,
-    *,
-    inputs: str | int = "direct",
-    imports: frozenset[int] = frozenset(),
-    optional_imports: frozenset[int] = frozenset(),
-    recipes: dict[int, int] | None = None,
-    sprays: Mapping[int, Spray] | None = None,
-) -> Plan:
-    """Expand one, N, or all production levels, netting all internal transfers.
-
-    Once an item is in scope, its stage supplies *all* internal consumers.
-    Explicit imports stop expansion everywhere. Optional imports do the same if
-    used, without requiring each candidate graph to consume them (supply caps).
-    Spray is delivered externally, even if the same item is also manufactured.
-    """
-    if not (type(rate) is int or isinstance(rate, Fraction)) or rate <= 0:
-        raise ValueError("Production rate must be a positive integer or Fraction")
-    imports, optional_imports, overrides = _validate_graph_args(
-        product, research, imports, optional_imports, recipes,
-    )
-    selected, seen = _select(product, _depth(inputs), imports | optional_imports, overrides, research)
-    order = _order(selected)
-    if sprays is not None and not isinstance(sprays, Mapping):
-        raise ValueError("sprays must map recipe IDs to Spray policies")
-    policies = sprays or {}
-    for rid, spray in policies.items():
-        if type(rid) is not int or rid not in order:
-            raise ValueError(f"Recipe {rid!r} is not in this production graph")
-        validate_spray(RECIPES[rid], spray, research)
-
+def _balance(product, rate, selected, order, policies):
+    """Size material batches with known machine effects, excluding service consumables."""
     stages = []
-    spray_imports = defaultdict(Fraction)
     need = defaultdict(Fraction, {product: Fraction(rate)})
     for rid in reversed(order):
         recipe = RECIPES[rid]
@@ -210,20 +179,161 @@ def plan(
             cycles /= spray.yield_factor
         stage = Stage(recipe, cycles, spray)
         stages.append(stage)
-        if spray:
-            spray_imports[spray.item] += stage.spray_rate
         for i, n in recipe.inputs.items():
             need[i] += n * cycles
         for i, n in stage.outputs.items():
             need[i] -= n * cycles
+    return tuple(reversed(stages)), need
 
+
+def _effect(recipe, intent, inputs, sample):
+    """Vanilla machines consume coated ingredients, not their own painted outputs."""
+    tier = min(inputs[i] for i in recipe.inputs)
+    native = 'extra' if recipe.productive else 'speed'
+    if intent is None:
+        return Spray(tier, native, sample.delivery, target='none') if tier else None
+    if intent.target in ('inputs', 'both'):
+        tier = max(tier, intent.tier)
+    mode = (native if intent.mode == 'off' else intent.mode) if tier else 'off'
+    return replace(intent, mode=mode, effect_tier=tier if tier and tier != intent.tier else None)
+
+
+def _painted_plan(product, rate, selected, order, policies, research):
+    """Resolve output coatings, including shared, surplus and idled co-product sources.
+
+    Each input pool has a weakest tier among sources *actually in use*. Usually
+    this is known from its sole supplier. Only genuinely ambiguous pools (in
+    vanilla, co-products and possible external top-ups) need to be tried. Solve
+    the ordinary backward balance, then verify the assumed weakest tiers with
+    actual positive flows. This handles yield changes that idle another source
+    without inferring a coating from an idle or merely possible producer.
+    """
+    sources = defaultdict(set)
+    for rid in order:
+        intent = policies.get(rid)
+        paint = intent.tier if intent and intent.target in ('outputs', 'both') else 0
+        if paint:
+            # Requested paint must be available, even if co-products idle this
+            # supplier. Check its *machine* mode later, only when it can apply.
+            validate_spray(RECIPES[rid], replace(intent, mode='off'), research)
+        for item in RECIPES[rid].outputs:
+            sources[item].add(paint)
+    items = sorted({item for rid in order for item in RECIPES[rid].inputs})
+    certain = {}
+    uncertain = {}
+    for item in items:
+        levels = sources[item]
+        if item not in selected:
+            levels.add(0)  # any material shortfall is supplied uncoated
+        if len(levels) == 1:
+            certain[item], = levels
+        else:
+            uncertain[item] = sorted(levels, reverse=True)
+    sample = next(iter(policies.values()))
+    failure = None
+    for trial in combinations(*uncertain.values()):
+        levels = certain | dict(zip(uncertain, trial))
+        effects = {rid: _effect(RECIPES[rid], policies.get(rid), levels, sample) for rid in order}
+        stages, need = _balance(product, rate, selected, order, effects)
+        stock = defaultdict(lambda: defaultdict(Fraction))
+        for item, amount in need.items():
+            if amount > 0:
+                stock[item][0] += amount
+        for stage in stages:
+            for item, n in stage.outputs.items():
+                tier = stage.spray.tier if stage.spray and stage.spray.coats(stage.recipe, item) else 0
+                stock[item][tier] += n * stage.cycles
+        used = {i for stage in stages for i in stage.recipe.inputs}
+        if any(min(stock[i]) != levels[i] for i in used):
+            continue
+        resolved = []
+        try:
+            for stage in stages:
+                spray = stage.spray
+                if spray:
+                    # Stations pool matching item IDs. Allocate each coating tier
+                    # proportionally to consumers; do not claim the same credit twice.
+                    credited = []
+                    for i in stage.recipe.inputs:
+                        amount = sum(n for tier, n in stock[i].items() if tier >= spray.tier)
+                        if amount:
+                            credited.append((i, amount / sum(stock[i].values())))
+                    spray = replace(spray, precoated=tuple(credited))
+                    validate_spray(stage.recipe, spray, research)
+                    stage = replace(stage, spray=spray)
+                resolved.append(stage)
+        except ValueError as exc:
+            failure = exc
+            continue
+        return tuple(resolved), need
+    if failure:
+        raise failure
+    raise ValueError('No consistent fully coated input balance; choose a different recipe or external source')
+
+
+def plan(
+    product: int,
+    rate: Fraction,
+    research: Research,
+    *,
+    inputs: str | int = "direct",
+    imports: frozenset[int] = frozenset(),
+    optional_imports: frozenset[int] = frozenset(),
+    recipes: dict[int, int] | None = None,
+    sprays: Mapping[int, Spray] | None = None,
+    spray_target: str | None = None,
+) -> Plan:
+    """Expand one, N, or all production levels, netting all internal transfers.
+
+    Once an item is in scope, its stage supplies *all* internal consumers.
+    Explicit imports stop expansion everywhere. Optional imports do the same if
+    used, without requiring each candidate graph to consume them (supply caps).
+    Spray is delivered externally, even if the same item is also manufactured.
+    spray_target sets the painted sides of every selected recipe. If omitted,
+    each Spray's target applies (inputs by default for direct, low-level use).
+    Already-coated outputs can give downstream machines their native effect.
+    """
+    if not (type(rate) is int or isinstance(rate, Fraction)) or rate <= 0:
+        raise ValueError("Production rate must be a positive integer or Fraction")
+    imports, optional_imports, overrides = _validate_graph_args(
+        product, research, imports, optional_imports, recipes,
+    )
+    selected, seen = _select(product, _depth(inputs), imports | optional_imports, overrides, research)
+    order = _order(selected)
+    if sprays is not None and not isinstance(sprays, Mapping):
+        raise ValueError("sprays must map recipe IDs to Spray policies")
+    if spray_target is not None and spray_target not in (*SPRAY_TARGETS, 'auto'):
+        raise ValueError('Unknown spray target')
+    policies = {}
+    for rid, spray in (sprays or {}).items():
+        if type(rid) is not int or rid not in order:
+            raise ValueError(f"Recipe {rid!r} is not in this production graph")
+        if not isinstance(spray, Spray):
+            raise ValueError('Expected a concrete Spray policy')
+        target = 'inputs' if spray_target == 'auto' else spray_target or spray.target
+        if target != 'none':
+            policies[rid] = replace(spray, target=target, precoated=(), effect_tier=None)
+
+    if any(s.target in ('outputs', 'both') for s in policies.values()):
+        stages, need = _painted_plan(product, rate, selected, order, policies, research)
+    else:
+        for rid, spray in policies.items():
+            if spray.mode == 'off':  # locally coating all inputs triggers the native mode
+                spray = policies[rid] = replace(spray, mode='extra' if RECIPES[rid].productive else 'speed')
+            validate_spray(RECIPES[rid], spray, research)
+        stages, need = _balance(product, rate, selected, order, policies)
+
+    spray_imports = defaultdict(Fraction)
+    for stage in stages:
+        if stage.spray and (cans := stage.spray_rate):
+            spray_imports[stage.spray.item] += cans
     for i in imports - seen - spray_imports.keys():
         raise ValueError(f"{ITEMS[i]} is not an input at this depth")
     external = {i: amount for i, amount in need.items() if amount > 0}
     for i, amount in spray_imports.items():
         external[i] = external.get(i, 0) + amount
     return Plan(
-        tuple(reversed(stages)),
+        stages,
         external,
         {i: -amount for i, amount in need.items() if amount < 0},
         order,

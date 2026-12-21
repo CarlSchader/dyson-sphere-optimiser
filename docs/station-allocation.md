@@ -2,7 +2,7 @@
 
 `--max-stations N` is a total construction constraint, not a station count per recipe, per blueprint, or per station type. An ILS and a PLS each cost one. A separate proliferator station costs one more; a box or exposed supply belt costs no station but still uses space and buildings. Repeating a blueprint repeats **all** its costs. Research's facility limit remains a separate, per-paste limit. These constraints can be combined with the existing building budget and imported-item supply limits.
 
-For example, compare a direct Processor factory with one production ILS and optional spray:
+For a direct Processor factory with one production ILS, select Mk.III to coat both incoming ingredients and outgoing Processors (the default target with a tier). Use `--spray-target inputs` for input-only coating or omit `--proliferator` for no spray:
 
 ```sh
 python -m dsp Processor --optimize throughput --station ils --max-stations 1 --proliferator 3 --warpers auto

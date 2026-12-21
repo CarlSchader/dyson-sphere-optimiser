@@ -2,31 +2,55 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 
 from .catalog import ITEMS, Recipe, Research
 
 SPRAY_ITEMS = frozenset({1141, 1142, 1143})
+SPRAY_TARGETS = ('inputs', 'outputs', 'both', 'none')
 _BASE = (12, 24, 60)          # charges in one ordinary canister
 _SPRAYED = (13, 28, 75)       # charges in a canister sprayed at its own tier
 _EXTRA = (Fraction(9, 8), Fraction(6, 5), Fraction(5, 4))
 _SPEED = (Fraction(5, 4), Fraction(3, 2), Fraction(2))
 _POWER = (Fraction(13, 10), Fraction(17, 10), Fraction(5, 2))
+_ZERO = Fraction(0)
 
 
 @dataclass(frozen=True)
 class Spray:
     tier: int
-    mode: str  # 'extra' or 'speed'; auto is an optimizer policy, not a machine mode
+    mode: str  # machine effect: 'off', 'extra' or 'speed'; independent of which belts get painted
     delivery: str
     self_spray: bool = False
+    target: str = field(default='inputs', kw_only=True)
+    # Already at this tier (or better) per input, as a share of the incoming material.
+    precoated: tuple[tuple[int, Fraction], ...] = field(default=(), kw_only=True)
+    # Normally identical to the paint tier. Low-level mixed-tier plans can inherit another effect.
+    effect_tier: int | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if type(self.tier) is not int or self.tier not in (1, 2, 3):
             raise ValueError("Proliferator tier must be 1, 2 or 3")
-        if self.mode not in ("extra", "speed"):
-            raise ValueError("Concrete spray mode must be 'extra' or 'speed'")
+        if self.mode not in ('off', 'extra', 'speed'):
+            raise ValueError("Concrete spray mode must be 'off', 'extra' or 'speed'")
+        if self.target not in SPRAY_TARGETS:
+            raise ValueError("Spray target must be 'inputs', 'outputs', 'both' or 'none'")
+        if self.effect_tier is not None and (type(self.effect_tier) is not int or self.effect_tier not in (1, 2, 3)):
+            raise ValueError('effect_tier must be 1, 2 or 3')
+        if not isinstance(self.precoated, tuple):
+            raise ValueError('precoated must be a tuple of (item ID, coated fraction) pairs')
+        if self.precoated:
+            credits = {}
+            for pair in self.precoated:
+                if not isinstance(pair, tuple) or len(pair) != 2:
+                    raise ValueError('precoated entries must be (item ID, coated fraction) pairs')
+                item, share = pair
+                if (type(item) is not int or item not in ITEMS or item in credits
+                        or not (type(share) is int or isinstance(share, Fraction)) or not 0 <= share <= 1):
+                    raise ValueError('precoated requires unique known IDs and fractions between zero and one')
+                credits[item] = Fraction(share)
+            object.__setattr__(self, 'precoated', tuple(sorted((i, n) for i, n in credits.items() if n)))
         if self.delivery not in ("ils", "pls", "box", "belt"):
             raise ValueError("Spray delivery must be 'ils', 'pls', 'box' or 'belt'")
         if type(self.self_spray) is not bool:
@@ -46,24 +70,47 @@ class Spray:
 
     @property
     def uses(self) -> int:
-        """Net charges for ingredients per externally supplied (unsprayed) unit."""
+        """Net charges for cargo per externally supplied (unsprayed) canister."""
         return self.gross_uses - int(self.self_spray)
 
     @property
     def yield_factor(self) -> Fraction:
-        return _EXTRA[self.tier - 1] if self.mode == "extra" else Fraction(1)
+        return _EXTRA[(self.effect_tier or self.tier) - 1] if self.mode == "extra" else Fraction(1)
 
     @property
     def speed_factor(self) -> Fraction:
-        return _SPEED[self.tier - 1] if self.mode == "speed" else Fraction(1)
+        return _SPEED[(self.effect_tier or self.tier) - 1] if self.mode == "speed" else Fraction(1)
 
     @property
     def power_factor(self) -> Fraction:
-        return _POWER[self.tier - 1]
+        return _POWER[(self.effect_tier or self.tier) - 1] if self.mode != 'off' else Fraction(1)
+
+    def _credit(self, item: int) -> Fraction:
+        for i, n in self.precoated:
+            if i == item:
+                return n
+        return _ZERO
+
+    def coats(self, recipe: Recipe, item: int) -> bool:
+        """Does this physical cargo lane need a local spray coater?"""
+        if item in recipe.inputs:
+            return self.target in ('inputs', 'both') and self._credit(item) < 1
+        return item in recipe.outputs and self.target in ('outputs', 'both')
+
+    def needs_supply(self, recipe: Recipe) -> bool:
+        """Inherited machine effects do not need a local spray feed or a self-coater."""
+        if self.target in ('outputs', 'both'):
+            return bool(recipe.outputs)
+        return self.target == 'inputs' and any(self._credit(i) < 1 for i in recipe.inputs)
 
     def per_cycle(self, recipe: Recipe) -> Fraction:
-        """External proliferator *items* per cycle, not individual sprays."""
-        return Fraction(sum(recipe.inputs.values()), self.uses)
+        """External cans per actual craft, including coating every bonus output."""
+        charges = Fraction(0)
+        if self.target in ('inputs', 'both'):
+            charges += sum(n * (1 - self._credit(i)) for i, n in recipe.inputs.items())
+        if self.target in ('outputs', 'both'):
+            charges += sum(recipe.outputs.values()) * self.yield_factor
+        return charges / self.uses
 
 
 def validate_spray(recipe: Recipe, spray: Spray, research: Research | None = None) -> None:
@@ -72,7 +119,7 @@ def validate_spray(recipe: Recipe, spray: Spray, research: Research | None = Non
         raise ValueError("Expected a concrete Spray policy")
     if spray.mode == "extra" and not recipe.productive:
         raise ValueError(f"Recipe {recipe.id} ({recipe.name}) allows speedup only, not extra products")
-    if research is None:
+    if research is None or not spray.needs_supply(recipe):
         return
     if 105 + spray.tier not in research.recipes:
         raise ValueError(f"{ITEMS[spray.item]} is locked by research")
