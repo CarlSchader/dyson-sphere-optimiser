@@ -1,6 +1,6 @@
 # Vanilla production data and research
 
-The catalog targets **Dyson Sphere Program 0.10.35.29659**. It contains 175 item IDs, 161 deterministic crafting recipes, and the 23 production/transport equipment types used to construct unsprayed rows, plus spray coaters, depots and distributors. It includes rare-resource alternatives, all six matrices, logistics equipment and Dark Fog recipes. Baseline recipes are unsprayed; optional proliferation is described below. Stacked belts, cargo stacking research and vertical lab stacks are not modeled. Recipe 115 is intentionally absent: a fractionator recirculates hydrogen and its stochastic conversion rate depends on belt flow. Recipe 40 is the deterministic collider route to deuterium.
+The catalog targets **Dyson Sphere Program 0.10.35.29659**. It contains 175 item IDs, 161 deterministic crafting recipes, and the 23 production/transport equipment types used to construct unsprayed rows, plus spray coaters, depots and distributors. It includes rare-resource alternatives, all six matrices, logistics equipment and Dark Fog recipes. Baseline recipes are unsprayed; optional proliferation and research-limited stacking are described below. A belt's nominal speed measures cargo positions, not necessarily single items. Recipe 115 is intentionally absent: a fractionator recirculates hydrogen and its stochastic conversion rate depends on belt flow. Recipe 40 is the deterministic collider route to deuterium.
 
 ## Choose research to match your save
 
@@ -75,9 +75,42 @@ For example, **500 circuit boards/min** with Mk.III extra products on only the f
 
 The search prefers the standard graph first, then graphs with fewer substitutions. Unreachable choices are never multiplied together, and the iterator can stop after a fixed number of viable graphs. Its finite space is **one primary recipe per manufactured item**, shared internal suppliers and co-product credits; it does not enumerate arbitrary mixtures of recipes for the same item, seeded recycling loops, or every possible factory. Exhausting this graph family is not a proof of global layout optimality.
 
+## Stacking upgrades
+
+These are three **independent** capabilities. Researching one doesn't grant another or unlock the underlying machines. The presets set levels according to the matrices needed for the upgrades:
+
+| Preset | Pile Sorter Upgrade | Logistics Station Integrated Logistics | Vertical Construction | Maximum lab layers |
+| --- | ---: | ---: | ---: | ---: |
+| `early` | 0 | 0 | 0 | 3 |
+| `mid` | 0 | 0 | 2 | 7 |
+| `late` | 5 | 0 | 5 | 13 |
+| `all` | 6 | 3 | 6 | 15 |
+
+To model a save exactly, use `RESEARCH["late"].with_upgrades(pile_sorter=2, station_stacking=0, vertical_construction=3)`. Omitted fields keep the preset's levels. The command-line equivalents are `--pile-sorter-level`, `--station-stacking` and `--vertical-construction`; `--max-lab-height 1` requests flat labs even if their research allows taller stacks. `with_technologies(3313, 3704, 3801)` raises the relevant families to *at least* levels 3, 4 and 1. `without_technologies(3313)` caps the pile-sorter family at 2. The levels do not make a locked station, sorter or lab placeable.
+
+**Station output and ordinary sorters.** Mk.I, II and III belts carry 6, 12 and 30 cargo positions/s. Station integration levels 0–3 permit outgoing stacks 1, 2, 3 and 4 high; the limit applies to PLS **and** ILS belt outputs, not inbound cargo, storage capacity, or drone/vessel capacity. These three upgrades require white matrices. The generator assumes a well-stocked station; low stock can send short piles. Exposed ingredient belts are assumed unstacked. Ordinary Mk.I/II/III sorters move 1.5/3/6 cargo/s over one grid, divided by reach. They lift a whole pile from the belt but only one item from a machine, so a four-high station can help **input** arms; it cannot quadruple **output** or direct machine-to-machine arms. The old Mk.III *Sorter Cargo Stacking* upgrades 3301–3306 are obsolete and unavailable in modern vanilla. They are not the pile sorter's research.
+
+**Pile sorter.** Current *Pile Sorter Upgrade* IDs are 3311–3316. It loads up to 2, 2, 3, 3, 4, 4, 4 cargo at levels 0–6 respectively. The corresponding **maximum outgoing pile height** is 1, 2, 2, 3, 3, 4, 4. Level 6 permits simultaneous pickup and drop regardless of reach. A single-tier belt, receiving machine or sparse supply may be a tighter bottleneck. The table reports **single-arm planning bounds in items/min**, not a universal multiplier:
+
+| Pile level | Machine → belt, 1 grid | 2 grids | 3 grids |
+| --- | ---: | ---: | ---: |
+| 0 | 800 | 400 | 800/3 |
+| 1 | 1,028 | 553 | 378 |
+| 2 | 1,080 | 675 | 490 |
+| 3 | 1,350 | 770 | 540 |
+| 4 | 1,309 | 545 | 545 |
+| 5 | 1,600 | 960 | 685 |
+| 6 | 7,200 | 7,200 | 7,200 |
+
+Level 0 retains the prior conservative 800/min divided by reach (published 2- and 3-grid offload measurements are higher). For levels 1–5, the [DSP Wiki's measured offload table](https://dsp-wiki.com/Pile_Sorter#Summary) covers every level, with a [second published source](https://dspbp.com/en/tips/belts/) for levels 0, 1, 3 and 5. The figures assume a single backlogged arm feeding a Mk.III belt; use rounded-down values instead of treating rounded measurements as exact physics. Specifically, the wiki reports **1,080 / 675 / 490** at L2 and **1,309 / 545 / 624** at L4 for reaches 1/2/3. L4 loads one more cargo than L3 but does not raise the belt unload stack: waiting for the fourth pickup can slow a trip. The reported L4 span-2/span-3 values are also nonmonotonic, so the planner uses the lower value, 545, for both spans rather than infer a faster three-grid arm. This is why a conservative L4 score can be worse than L3.
+
+The [direction-specific measurements](https://dspbp.com/en/tips/belts/#pile-sorter-speed) for pre-ultimate **belt pickup** report ranges for unstacked belt cargo (roughly 900–1,000/min at one grid and 360–550/min at three, affected by cargo spacing), not a per-level table for all reaches. Direct machine-to-machine transfers likewise have no verified complete series. For those paths the planner conservatively uses 800/min divided by reach, multiplied by actual input pile height for belt pickup only. It does **not** blindly multiply arm speed by both load count and pile height. Level 6 models up to one fully stacked blue belt, 120 items/s. The **research levels and maximum pile heights** are discrete game data. The pre-ultimate **throughput bounds** are empirical planning estimates under full power and supply, not a tick-accurate simulation or in-game benchmark.
+
+**Lab stacks.** Vertical Construction IDs 3701–3706 increase lab height by two per level: 3 without upgrades, then 5, 7, 9, 11, 13 and 15. Both Matrix Lab and Self-evolution Lab towers use one recipe/mode throughout. Only the base takes the external sorters. Ingredients flow up internally, products down; multiplying the number of labs does **not** multiply the base sorter or lane capacity. All floors contribute their machine count and power draw and count against the per-paste limit.
+
 ## Logistics and power values
 
-- Mk.I, II and III belts carry 6, 12 and 30 unstacked cargo/s. Mk.I–III sorters use base 1-grid rates 1.5, 3 and 6 cargo/s, divided by reach. Pile sorters use an unupgraded, unstacked one-grid offload of 800/min divided by reach, rather than a fully upgraded stacked-belt rate.
+- An ingredient spray coater at the peak planning load draws 90 kW per item in the cargo pile it sprays (360 kW for four-high cargo). Height of the **canister supply belt** does not raise ingredient-coater power. Only a self-coater sprays canisters; its power reflects station stacking, actual depot extraction sorter tier, or a single-high external feed.
 - Active machine/sorter power is in kW; belts and Tesla towers draw none. Stations are counted at **60 kW standby**, not max charging power (60 MW PLS, 300 MW ILS). Drone trips, vessel charging, throughput variability, and insufficient power/supply are not simulated. See [blueprint format and placement](blueprint-format.md) for the configured station charge settings.
 - A PLS has **4 storage types**, 5,000 units of each before capacity research; an ILS has **5 types**, 10,000 of each. More storage research does not create extra types. Stations have 12 belt ports.
 
@@ -85,7 +118,7 @@ The search prefers the standard graph first, then graphs with fewer substitution
 
 - [DSP Workshop catalog, pinned revision `e0703fd`](https://github.com/dsp-workshop/catalog/tree/e0703fddc1086870fdd291a9dbfd048913204256/src/data): numeric item/model/recipe IDs, English names, gross input/output counts, recipe ticks (60 per second), machine speeds and power, and station capacities from the published 0.10.35.29659 catalog (MIT). Copyright (c) 2026 dsp-workshop.
 - [FactorioLab DSP data and ID map, pinned revision `8975bb6`](https://github.com/factoriolab/factoriolab/tree/8975bb62485f292de50af39e84c5517ea3c1dbed/public/data/dsp): relationships between crafting technologies, unlocks, and matrix costs, plus a cross-check of deterministic recipe rates (MIT). Copyright (c) 2020-2026 Doug Broad. The two more recent technologies missing numeric IDs from this map (Holo Beacon and Dark Fog Lens) are available by name; no ID is guessed.
-- The [DSP Wiki technology tree](https://dsp-wiki.com/Technologies), [Mass Construction](https://dsp-wiki.com/Mass_Construction_(Upgrade)), [PLS](https://dsp-wiki.com/Planetary_Logistics_Station), [ILS](https://dsp-wiki.com/Interstellar_Logistics_Station), [sorters](https://dsp-wiki.com/Sorter), [pile sorter](https://dsp-wiki.com/Pile_Sorter), and [proliferator](https://dsp-wiki.com/Proliferator) were consulted for names, facility limits, station behavior, and throughput figures. The base tier effects are cross-checked against FactorioLab; same-tier gross charges (13/28/75) against the [DSP proliferator guide](https://dspbp.com/en/tips/spray/). Native `productive` flags and auxiliary model/power figures come from the pinned Workshop catalog. No wiki text, images, game assets or other generators' code are bundled. The tech snapshots, graph solver, and normalization are this project's own.
+- The [DSP Wiki technology tree](https://dsp-wiki.com/Technologies), [Mass Construction](https://dsp-wiki.com/Mass_Construction_(Upgrade)), [PLS](https://dsp-wiki.com/Planetary_Logistics_Station), [ILS](https://dsp-wiki.com/Interstellar_Logistics_Station), [sorters](https://dsp-wiki.com/Sorter), [pile sorter](https://dsp-wiki.com/Pile_Sorter), and [proliferator](https://dsp-wiki.com/Proliferator) were consulted for names, facility limits, station behavior, and throughput figures. The base tier effects are cross-checked against FactorioLab; same-tier gross charges (13/28/75) against the [DSP proliferator guide](https://dspbp.com/en/tips/spray/). Native `productive` flags and auxiliary model/power figures come from the pinned Workshop catalog. Stacking levels and measurements were cross-checked against [Pile Sorter Upgrade](https://dsp-wiki.com/Pile_Sorter_Upgrade_(Upgrade)), [pile-sorter offload measurements](https://dsp-wiki.com/Pile_Sorter), [Mk.III history](https://dsp-wiki.com/Sorter_Mk.III), [belt/sorter behavior](https://dspbp.com/en/tips/belts/), [station output](https://dspbp.com/en/tips/stations/), [Vertical Construction](https://dsp-wiki.com/Vertical_Construction_(Upgrade)) and [lab operation](https://dspbp.com/en/tips/buildings/). Native numeric upgrade IDs come from the pinned FactorioLab map, which distinguishes current pile upgrades (3311–3316) from legacy Mk.III upgrades (3301–3306). No wiki text, images, game assets or other generators' code are bundled. The tech snapshots, graph solver, and normalization are this project's own.
 
 The MIT permission notice for the two catalogs above follows:
 

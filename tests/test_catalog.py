@@ -112,3 +112,17 @@ class CatalogTests(unittest.TestCase):
             Research(frozenset({99999}), frozenset(), None)
         with self.assertRaises(ValueError):
             replace(RESEARCH["late"], recipes=frozenset({115}))
+        for field, ids in (("recipes", {True}), ("recipes", {1.0}), ("recipes", [1, True]),
+                           ("machines", [2001.0]), ("machines", ""), ("recipes", 1)):
+            with self.subTest(field=field, ids=ids), self.assertRaises(ValueError):
+                replace(RESEARCH["all"], **{field: ids})
+
+    def test_research_copies_mutable_id_collections(self):
+        machines, recipes = {2303}, [5, 50]
+        profile = Research(machines, recipes, 150)
+        machines.clear()
+        recipes.clear()
+        self.assertIs(type(profile.machines), frozenset)
+        self.assertIs(type(profile.recipes), frozenset)
+        self.assertEqual(profile.machines, {2303})
+        self.assertEqual(profile.recipes, {5, 50})

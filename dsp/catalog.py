@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 
 from ._data import ITEMS, RECIPE_DATA, SPEED_ONLY, TECH_DATA
+from .upgrades import UPGRADE_IDS, Upgrades
 
 
 @dataclass(frozen=True)
@@ -123,12 +124,25 @@ _TECH_NAMES.update({
 })
 
 
-def _unlocks(techs: tuple[str | int, ...]) -> frozenset[int]:
+_UPGRADE_NAMES = {
+    'pile_sorter': ('Pile Sorter Upgrade',),
+    'station_stacking': ('Logistics Station Integrated Logistics', 'Station Integrated Logistics'),
+    'vertical_construction': ('Vertical Construction',),
+}
+UPGRADE_TITLES = {i: f'{_UPGRADE_NAMES[field][0]} {n}' for i, (field, n) in UPGRADE_IDS.items()}
+_UPGRADE_KEYS = {
+    _key(f'{name}{suffix}{n}'): i for i, (field, n) in UPGRADE_IDS.items()
+    for name in _UPGRADE_NAMES[field] for suffix in (' ', ' Lv ', ' Level ')
+}
+
+
+def _unlocks(techs: list[str | int]) -> frozenset[int]:
     result = set()
     for tech in techs:
         if isinstance(tech, str) and tech.strip().isdecimal():
             tech = int(tech)
-        name = _TECH_NAMES.get(_key(tech)) if isinstance(tech, str) else TECH_IDS.get(tech)
+        name = (_TECH_NAMES.get(_key(tech)) if isinstance(tech, str) else
+                TECH_IDS.get(tech) if type(tech) is int else None)
         if name is None:
             raise ValueError(f"Unknown crafting technology: {tech!r}")
         result.update(TECHNOLOGIES[name])
@@ -143,35 +157,71 @@ def _equipment(recipes: frozenset[int]) -> frozenset[int]:
 class Research:
     """Allowed equipment and recipes, plus the facility limit per paste.
 
-    Tech changes affect exactly those unlocks, not the whole prerequisite tree.
-    Machines can also be restricted independently of their crafting recipes.
+    Crafting tech changes affect just their explicit unlocks, not the entire
+    prerequisite tree. Stacking upgrades are cumulative within each family.
+    Machines can be restricted independently of their crafting recipes.
     """
 
     machines: frozenset[int]
     recipes: frozenset[int]
     limit: int | None
+    upgrades: Upgrades = Upgrades()
 
     def __post_init__(self) -> None:
+        if not isinstance(self.upgrades, Upgrades):
+            raise ValueError('Research.upgrades must be an Upgrades profile')
         if self.limit is not None and (type(self.limit) is not int or self.limit < 1):
             raise ValueError("Blueprint facility limit must be a positive integer or None")
-        if not self.machines.issubset(MACHINES):
-            raise ValueError("Unknown machine in research")
-        if not self.recipes.issubset(RECIPES):
-            raise ValueError("Unknown recipe in research")
+        # Validate before normalizing. In Python {True} and {1.0} compare equal
+        # to {1}; a subset check alone silently authorizes those as recipe 1.
+        for field, known in (('machines', MACHINES), ('recipes', RECIPES)):
+            ids = getattr(self, field)
+            if not isinstance(ids, (set, frozenset, list, tuple)) or any(
+                type(i) is not int or i not in known for i in ids
+            ):
+                raise ValueError(f'Research.{field} must contain known integer IDs')
+            object.__setattr__(self, field, frozenset(ids))
+
+    def with_upgrades(self, *, pile_sorter: int | None = None, station_stacking: int | None = None,
+                      vertical_construction: int | None = None) -> Research:
+        """Set exact upgrade levels without unlocking any machines/recipes. None preserves a level."""
+        levels = {'pile_sorter': pile_sorter, 'station_stacking': station_stacking,
+                  'vertical_construction': vertical_construction}
+        specified = {k: v for k, v in levels.items() if v is not None}
+        return replace(self, upgrades=replace(self.upgrades, **specified))
+
+    def _change(self, techs: tuple[str | int, ...], unlock: bool) -> Research:
+        crafting = []
+        levels = {}
+        for tech in techs:
+            i = tech
+            if isinstance(tech, str):
+                i = int(tech) if tech.strip().isdecimal() else _UPGRADE_KEYS.get(_key(tech))
+            if type(i) is int and i in UPGRADE_IDS:
+                field, n = UPGRADE_IDS[i]
+                previous = levels.get(field, getattr(self.upgrades, field))
+                levels[field] = max(previous, n) if unlock else min(previous, n - 1)
+            else:
+                crafting.append(tech)
+        delta = _unlocks(crafting)
+        machines = self.machines | _equipment(delta) if unlock else self.machines - _equipment(delta)
+        recipes = self.recipes | delta if unlock else self.recipes - delta
+        return Research(machines, recipes, self.limit, replace(self.upgrades, **levels))
 
     def with_technologies(self, *techs: str | int) -> Research:
-        added = _unlocks(techs)
-        return Research(self.machines | _equipment(added), self.recipes | added, self.limit)
+        return self._change(techs, True)
 
     def without_technologies(self, *techs: str | int) -> Research:
-        removed = _unlocks(techs)
-        return Research(self.machines - _equipment(removed), self.recipes - removed, self.limit)
+        return self._change(techs, False)
 
 
 # Recipes available before research; the four presets are cumulative.
 _BASE = frozenset({1, 2, 3, 4, 5, 6, 50})
 RESEARCH: dict[str, Research] = {}
 _recipes = _BASE
-for _preset, _level in (("early", 1), ("mid", 3), ("late", 4), ("all", 6)):
+for _preset, _level, _upgrades in (
+    ('early', 1, Upgrades()), ('mid', 3, Upgrades(0, 0, 2)),
+    ('late', 4, Upgrades(5, 0, 5)), ('all', 6, Upgrades(6, 3, 6)),
+):
     _recipes |= frozenset(r for _, _, tier, ids in TECH_DATA if tier == _preset for r in ids)
-    RESEARCH[_preset] = Research(_equipment(_recipes), _recipes, MASS_LIMITS[_level])
+    RESEARCH[_preset] = Research(_equipment(_recipes), _recipes, MASS_LIMITS[_level], _upgrades)
