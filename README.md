@@ -9,16 +9,23 @@ this directory with Python 3.11+; there are no runtime dependencies.
 python -m dsp 'Circuit Board' --rate 120
 ```
 
-This prints a build list, flows per minute and a `BLUEPRINT:` line. Copy the
-**entire line**, including the final checksum, into DSP's blueprint import UI.
+Generation writes **only raw `BLUEPRINT:` lines to stdout**. The build list,
+flows per minute and placement instructions go to **stderr**. Copy the
+**entire blueprint line**, including the final checksum, into DSP's import UI.
 This example needs 120 Iron Ingots and 60 Copper Ingots per minute. It places
 one assembler, belts, sorters, a Tesla Tower and a configured ILS. Connect the
 power grid, add logistics drones, supply the ingots and collect the boards.
 
-For just the string, or to build the smelters too:
+Redirect or pipe stdout without filtering out the report:
 
 ```sh
-python -m dsp 'Circuit Board' --rate 120 --format blueprints > circuit.txt
+# Save the blueprint and report separately.
+python -m dsp 'Circuit Board' --rate 120 > circuit.txt 2> report.txt
+
+# Pipe the blueprint to another program; the report stays on the terminal.
+python -m dsp 'Circuit Board' --rate 120 | tee circuit.txt
+
+# Include the smelters too.
 python -m dsp 'Circuit Board' --rate 120 --inputs raw
 ```
 
@@ -31,10 +38,12 @@ buildings). This example packs those rows into **one paste**:
 python -m dsp 'Circuit Board' --rate 120 --inputs raw --search rows --combine
 ```
 
-Without `--combine` you get one blueprint per module, in supplier-first order.
-Stamp each as many times as the report says. `--format report` hides the
-strings; `--format blueprints` gives only the combined paste or one line per
-**distinct module**, not per repetition.
+Without `--combine` you get one line per **distinct module**, in supplier-first
+order. Stamp each as many times as the report says. With `--combine` stdout
+contains one line. `--format both` is the default; `--format blueprints`
+suppresses the report and `--format report` writes only to stderr (use
+`2> report.txt` to save it). `--help`, `--list` and `--export-research` write
+their results to stdout. Invalid requests leave stdout empty.
 
 ## Choose what to build
 

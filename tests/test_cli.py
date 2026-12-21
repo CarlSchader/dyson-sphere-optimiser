@@ -11,29 +11,50 @@ from dsp.cli import main
 
 
 class CommandTests(unittest.TestCase):
-    def run_cli(self, *args):
-        out = io.StringIO()
-        with redirect_stdout(out):
+    def streams(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
             self.assertEqual(main(args), 0)
-        return out.getvalue()
+        return out.getvalue(), err.getvalue()
+
+    def run_cli(self, *args):
+        out, err = self.streams(*args)
+        self.assertEqual(err, "")
+        return out
+
+    def run_report(self, *args):
+        out, err = self.streams(*args, "--format", "report")
+        self.assertEqual(out, "")
+        return err
 
     def test_module_entry_point(self):
         run = subprocess.run([sys.executable, "-m", "dsp", "Circuit Board", "--rate", "120"],
                              capture_output=True, text=True, check=True)
-        self.assertIn("Output: Circuit Board 120/min", run.stdout)
-        self.assertIn("Iron Ingot 120/min", run.stdout)
-        self.assertIn("Copper Ingot 60/min", run.stdout)
-        self.assertIn("Interstellar Logistics Station", run.stdout)
-        self.assertTrue(run.stdout.splitlines()[-1].startswith("BLUEPRINT:"))
-        self.assertEqual(run.stderr, "")
+        self.assertIn("Output: Circuit Board 120/min", run.stderr)
+        self.assertIn("Iron Ingot 120/min", run.stderr)
+        self.assertIn("Copper Ingot 60/min", run.stderr)
+        self.assertIn("Interstellar Logistics Station", run.stderr)
+        self.assertRegex(run.stdout, r"\ABLUEPRINT:[^\r\n]+\n\Z")
+        self.assertEqual(run.stdout, self.run_cli("Circuit Board", "--rate", "120", "--format", "blueprints"))
+
+    def test_help_on_stdout(self):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err), self.assertRaises(SystemExit) as exit_status:
+            main(["--help"])
+        self.assertEqual(exit_status.exception.code, 0)
+        self.assertEqual(err.getvalue(), "")
+        self.assertIn("stdout", out.getvalue())
+        self.assertIn("stderr", out.getvalue())
+        self.assertIn("2> report.txt", out.getvalue())
+        self.assertIn("| tee", out.getvalue())
 
     def test_defaults_match_explicit_joint_and_all(self):
         args = ("Circuit Board", "--inputs", "raw", "--rate", "120")
-        default = self.run_cli(*args)
-        self.assertIn("Search: joint", default)
-        self.assertEqual(default, self.run_cli(*args, "--search", "joint", "--research", "all"))
-        self.assertNotEqual(default, self.run_cli(*args, "--search", "rows"))
-        self.assertNotEqual(default, self.run_cli(*args, "--research", "late"))
+        default = self.streams(*args)
+        self.assertIn("Search: joint", default[1])
+        self.assertEqual(default, self.streams(*args, "--search", "joint", "--research", "all"))
+        self.assertNotEqual(default, self.streams(*args, "--search", "rows"))
+        self.assertNotEqual(default, self.streams(*args, "--research", "late"))
 
     def test_lists_and_export_default_to_all(self):
         for args in (("--list", "equipment"), ("--list", "recipes"), ("--export-research",)):
@@ -56,32 +77,40 @@ class CommandTests(unittest.TestCase):
     def test_strings_only_match_report_rows(self):
         args = ("Circuit Board", "--inputs", "raw", "--research", "mid", "--rate", "5000",
                 "--search", "rows")
-        lines = self.run_cli(*args, "--format", "blueprints").splitlines()
+        raw, report = self.streams(*args)
+        self.assertEqual((raw, report), self.streams(*args, "--format", "both"))
+        self.assertEqual(raw, self.run_cli(*args, "--format", "blueprints"))
+        self.assertEqual(report, self.run_report(*args))
+        lines = raw.splitlines()
         self.assertEqual(len(lines), 3)
         self.assertTrue(all(line.startswith("BLUEPRINT:") for line in lines))
-        report = self.run_cli(*args, "--format", "report")
         self.assertNotIn("BLUEPRINT:", report)
+        self.assertNotIn("Blueprint 1:", report)
         self.assertIn("PLS", report)
         self.assertIn("Iron Ore 5000/min", report)
         self.assertEqual(report.count("grid pitch"), len(lines))
         self.assertIn("kW", report)
 
     def test_combine_produces_one_paste(self):
-        out = self.run_cli("Circuit Board", "--inputs", "raw", "--combine", "--format", "blueprints")
-        self.assertEqual(len(out.splitlines()), 1)
-        self.assertTrue(out.startswith("BLUEPRINT:"))
+        args = ("Circuit Board", "--inputs", "raw", "--search", "rows", "--combine")
+        out, report = self.streams(*args)
+        self.assertRegex(out, r"\ABLUEPRINT:[^\r\n]+\n\Z")
+        self.assertEqual(out, self.run_cli(*args, "--format", "blueprints"))
+        self.assertEqual(report, self.run_report(*args))
+        self.assertIn("Paste once", report)
+        self.assertNotIn("Combined blueprint:", report)
 
     def test_early_belts_and_hookups(self):
-        report = self.run_cli("1301", "--research", "early", "--search", "rows", "--format", "report")
+        report = self.run_report("1301", "--research", "early", "--search", "rows")
         self.assertIn("west input", report)
         self.assertIn("east output", report)
         self.assertIn("Manually route", report)
         self.assertIn("Sorter Mk.I", report)
 
     def test_depth_imports_tech_and_equipment(self):
-        out = self.run_cli("Processor", "--inputs", "2", "--import", "Microcrystalline Component",
-                           "--research", "mid", "--unlock-tech", "1605", "--mass-construction", "2",
-                           "--use", "assembler 1", "--cap", "sorter 2", "--format", "report")
+        out = self.run_report("Processor", "--inputs", "2", "--import", "Microcrystalline Component",
+                              "--research", "mid", "--unlock-tech", "1605", "--mass-construction", "2",
+                              "--use", "assembler 1", "--cap", "sorter 2")
         self.assertIn("Microcrystalline Component 120/min", out)
         self.assertNotIn("Silicon Ore", out)
         self.assertIn("Assembling Machine Mk.I,", out)
@@ -89,16 +118,16 @@ class CommandTests(unittest.TestCase):
         self.assertIn("ILS", out)
 
     def test_recipe_supply_and_coproduct(self):
-        out = self.run_cli("Graphene", "--recipe", "Graphene=32", "--format", "report",
-                           "--optimize", "throughput", "--supply", "Fire Ice=60", "--budget", "500")
+        out = self.run_report("Graphene", "--recipe", "Graphene=32", "--optimize", "throughput",
+                              "--supply", "Fire Ice=60", "--budget", "500")
         self.assertIn("Graphene 60/min", out)
         self.assertIn("Surplus to remove: Hydrogen 30/min", out)
         self.assertIn("recipe 32", out)
 
     def test_proliferation_report_includes_external_supply_and_hooks(self):
         args = ("Circuit Board", "--rate", "500", "--inputs", "raw", "--proliferator", "3",
-                "--spray-mode", "extra", "--spray-recipe", "50", "--format", "report")
-        out = self.run_cli(*args, "--spray-delivery", "box", "--self-spray")
+                "--spray-mode", "extra", "--spray-recipe", "50")
+        out = self.run_report(*args, "--spray-delivery", "box", "--self-spray")
         self.assertIn("External spray: Proliferator Mk.III", out)
         self.assertIn("74 net sprays/item", out)
         self.assertIn("logistics bots", out)
@@ -106,28 +135,27 @@ class CommandTests(unittest.TestCase):
         self.assertIn("50:extra", out)
         self.assertIn("Iron Ore 400/min", out)
         self.assertIn("Circuit Board 500/min", out)
-        exposed = self.run_cli(*args, "--spray-delivery", "belt", "--self-spray")
+        exposed = self.run_report(*args, "--spray-delivery", "belt", "--self-spray")
         self.assertIn("selection SW at tile offset", exposed)
         self.assertIn("spray belt input", exposed)
-        combined = self.run_cli(*args, "--spray-delivery", "belt", "--combine")
+        combined = self.run_report(*args, "--spray-delivery", "belt", "--combine")
         self.assertEqual(combined.count("spray belt input"), 1)
         self.assertNotIn("tile offset", combined)
 
     def test_joint_search_summary_and_bounded_auto(self):
-        result = self.run_cli("Circuit Board", "--rate", "120", "--search", "joint",
-                              "--inputs", "raw", "--format", "report")
+        result = self.run_report("Circuit Board", "--rate", "120", "--search", "joint", "--inputs", "raw")
         self.assertIn("Shared factory", result)
         self.assertIn("not a proven global optimum", result)
         self.assertIn("1:off, 3:off, 50:off", result)
-        limited = self.run_cli("Gear", "--inputs", "raw", "--proliferator", "2", "--search-budget", "1",
-                               "--spray-mode", "auto", "--spray-target", "auto", "--format", "report")
+        limited = self.run_report("Gear", "--inputs", "raw", "--proliferator", "2", "--search-budget", "1",
+                                  "--spray-mode", "auto", "--spray-target", "auto")
         self.assertIn("plans remain untested", limited)
         self.assertIn("No spraying selected", limited)
 
     def test_stack_levels_and_physical_lab_heights(self):
-        report = self.run_cli("Blue Matrix", "--rate", "140", "--research", "late", "--vertical-construction", "1",
-                              "--max-lab-height", "5", "--pile-sorter-level", "4",
-                              "--station-stacking", "2", "--format", "report")
+        report = self.run_report("Blue Matrix", "--rate", "140", "--research", "late",
+                                 "--vertical-construction", "1", "--max-lab-height", "5",
+                                 "--pile-sorter-level", "4", "--station-stacking", "2")
         self.assertIn("Pile Sorter L4", report)
         self.assertIn("station stacking L2", report)
         self.assertIn("Vertical Construction L1", report)
@@ -137,32 +165,32 @@ class CommandTests(unittest.TestCase):
     def test_compact_and_dense_preserve_station_throughput(self):
         args = ("1126", "--research", "all-no-fog-machines", "--max-stations", "1",
                 "--optimize", "throughput", "--proliferator", "3", "--warpers", "auto",
-                "--combine", "--format", "report")
-        square = self.run_cli(*args, "--compact")
-        dense = self.run_cli(*args, "--dense")
+                "--combine")
+        square = self.run_report(*args, "--compact")
+        dense = self.run_report(*args, "--dense")
         for summary in (square, dense):
             self.assertIn("Casimir Crystal returned to stations: 2250/min", summary)
             self.assertIn("12 x Spray Coater", summary)
             self.assertIn("empty ground cells", summary)
         self.assertIn("245 x 41 -> 63 x 63", square)
         self.assertIn("245 x 41 -> 80 x 42", dense)
-        self.assertIn("not a parallel array", self.run_cli("Gear", "--compact", "--format", "report"))
+        self.assertIn("not a parallel array", self.run_report("Gear", "--compact"))
 
     def test_spray_targets_describe_physical_coating_and_inherited_bonus(self):
-        args = ("Circuit Board", "--proliferator", "3", "--rate", "500", "--format", "report")
-        self.assertEqual(self.run_cli(*args), self.run_cli(*args, "--spray-target", "both"))
-        direct = self.run_cli(*args, "--spray-target", "outputs")
+        args = ("Circuit Board", "--proliferator", "3", "--rate", "500")
+        self.assertEqual(self.run_report(*args), self.run_report(*args, "--spray-target", "both"))
+        direct = self.run_report(*args, "--spray-target", "outputs")
         self.assertIn("no machine boost", direct)
         self.assertIn("coat outputs: Circuit Board", direct)
-        inherited = self.run_cli(*args, "--inputs", "raw", "--spray-target", "outputs",
-                                 "--spray-recipe", "1", "--spray-recipe", "3")
+        inherited = self.run_report(*args, "--inputs", "raw", "--spray-target", "outputs",
+                                    "--spray-recipe", "1", "--spray-recipe", "3")
         self.assertIn("inherited extra", inherited)
         self.assertIn("Proliferator Mk.III 10/min", inherited)
 
     def test_station_throughput_with_input_limit(self):
         args = ("Processor", "--optimize", "throughput", "--station", "ils", "--max-stations", "1",
                 "--proliferator", "3", "--warpers", "auto", "--supply", "Circuit Board=14400")
-        summary = self.run_cli(*args, "--format", "report")
+        summary = self.run_report(*args)
         self.assertIn("Stations: 1/1", summary)
         self.assertIn("Processor returned to stations: 9000/min", summary)
         self.assertIn("full-belt equivalents", summary)
@@ -175,7 +203,7 @@ class CommandTests(unittest.TestCase):
         self.assertTrue(strings[0].startswith("BLUEPRINT:"))
 
     def test_warper_only_box_does_not_request_proliferator(self):
-        summary = self.run_cli("Iron Ingot", "--warpers", "box", "--search", "rows", "--format", "report")
+        summary = self.run_report("Iron Ingot", "--warpers", "box", "--search", "rows")
         self.assertIn("Space Warper provider", summary)
         self.assertNotIn("proliferator provider", summary)
 
@@ -204,9 +232,12 @@ class CommandTests(unittest.TestCase):
                                    "--export-research")
             self.assertEqual(loads_research(changed).upgrades.station_stacking, 0)
             path.write_text("{bad json", encoding="utf-8")
-            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as failure:
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err), self.assertRaises(SystemExit) as failure:
                 main(("--research-file", str(path), "--export-research"))
             self.assertEqual(failure.exception.code, 2)
+            self.assertEqual(out.getvalue(), "")
+            self.assertIn("error:", err.getvalue())
 
     def test_discovery(self):
         self.assertIn("1301 Circuit Board", self.run_cli("--list", "items"))

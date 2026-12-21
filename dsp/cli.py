@@ -1,6 +1,7 @@
 """Command line and human-readable production report."""
 
 import argparse
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -17,8 +18,11 @@ from .search import DEFAULT_SEARCH, DEFAULT_SEARCH_BUDGET, DELIVERIES, SEARCH_ME
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="dsp-opt",
-        description="Optimize vanilla DSP factories and print pasteable blueprints.",
-        epilog='Example: dsp-opt "Circuit Board" --rate 120 --inputs raw --station ils',
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="Optimize vanilla DSP factories. Generation writes one raw blueprint per line\n"
+                    "to stdout and the production report to stderr.",
+        epilog='Examples:\n  dsp-opt "Circuit Board" --rate 120 > circuit.txt 2> report.txt\n'
+               '  dsp-opt "Circuit Board" --rate 120 | tee circuit.txt',
     )
     p.add_argument("product", nargs="?", help="output item name or ID")
     p.add_argument("--rate", help="target items/min, decimal or fraction (default 60; omit for throughput)")
@@ -86,7 +90,7 @@ def _parser() -> argparse.ArgumentParser:
 
     output = p.add_argument_group("output")
     output.add_argument("--format", choices=("both", "report", "blueprints"), default="both",
-                        help="report, one string per line, or both (default)")
+                        help="both (default), report only on stderr, or blueprints only on stdout")
     output.add_argument("--combine", action="store_true",
                         help="pack all station rows into one paste; fails if too large")
     query = output.add_mutually_exclusive_group()
@@ -321,11 +325,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.format != "report":
             strings = [module.blueprint for module in result.modules]
         if args.format != "blueprints":
-            print(report(result, args.combine))
+            print(report(result, args.combine), file=sys.stderr)
         if args.format != "report":
-            for i, text in enumerate(strings, 1):
-                if args.format == "both":
-                    print("\nCombined blueprint:" if args.combine else f"\nBlueprint {i}:")
+            for text in strings:
                 print(text)
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
