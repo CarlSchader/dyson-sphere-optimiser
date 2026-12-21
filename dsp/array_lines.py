@@ -60,7 +60,8 @@ def _socket(kind: str, center: int, lane: int, column: int) -> tuple[float, int,
 def _center(i: int, banks: _Banks, pitch: int) -> tuple[int, int, tuple[int | None, ...]]:
     column, bank = divmod(i, len(banks))
     y, sockets = banks[bank]
-    return max(2, pitch // 2) + pitch * column + bank * (pitch // 2), y, sockets
+    # Round up the end clearance, including for odd-width folded banks.
+    return (pitch + 1) // 2 + pitch * column + bank * (pitch // 2), y, sockets
 
 
 @lru_cache(maxsize=1024)
@@ -148,10 +149,12 @@ class Line:
         return _SINGLE.get((self._machine.kind, n), _BANKS[n])
 
     def append_bank(self, buildings: list[Building], x: int, y: int, direction: int,
-                    belt_indices: tuple[dict[int, int], ...], bases: int) -> None:
-        """Stamp only a straight run's machines and arms, leaving power to the host."""
+                    belt_indices: tuple[dict[int, int], ...], bases: int, *,
+                    pitch: int | None = None) -> None:
+        """Stamp a straight run at the host's pitch, leaving power to the host."""
         kind = self._machine.kind
-        pitch = _PITCH[kind]
+        if pitch is None:
+            pitch = _PITCH[kind]
         yaw = (layout._FRAMES[kind].yaw + (0 if direction == 1 else 180)) % 360
         banks = self.banks
         for i in range(bases):

@@ -1,4 +1,5 @@
 from collections import Counter, defaultdict
+from itertools import combinations
 from math import hypot
 import unittest
 
@@ -47,12 +48,49 @@ class FoldTests(unittest.TestCase):
         poses = Counter((b.y, b.yaw) for b in bs if b.item == 2305)
         self.assertEqual(poses, {(0, 0): 9, (7, 180): 9, (14, 0): 9})
 
+    def test_three_pass_chemical_packing(self):
+        line = arm(32, 2317, 25, 3)
+        turn = folds.fold(line, 3)
+        self.assertEqual(turn.runs, (9, 8, 8))
+        self.assertEqual((turn.left, turn.right, turn.bottom, turn.top), (0, 68, -1, 20))
+        straight = tuple(tuple((x, y) for x in range(end + 1))
+                         for end, y in zip(line.ends, line.ys))
+        flat, _ = stamp(line, straight, None)
+        self.assertEqual([b.x for b in flat if b.item == 2317], list(range(4, 200, 8)))
+        bs, _ = stamp(line, turn.paths, turn)
+        plants = defaultdict(list)
+        for b in bs:
+            if b.item == 2317:
+                plants[b.y, b.yaw].append(b.x)
+        self.assertEqual(plants, {(3, 0): list(range(4, 61, 7)),
+                                  (8, 180): list(range(60, 10, -7)),
+                                  (17, 0): list(range(11, 61, 7))})
+        # The first two banks share a single rear row of towers.
+        self.assertEqual({y for _, y in turn.towers}, {5, 19})
+        self.assert_power(bs)
+
+    def test_chemical_tower_spacing_across_repeated_strips(self):
+        # A southward even-length hairpin has exterior rear notches on
+        # both boundaries. They must not put opposing towers one cell apart.
+        for rid, lanes in ((35, 2), (32, 3)):
+            for count in range(1, 26):
+                line = arm(rid, 2317, count, lanes)
+                for sign in (1, -1):
+                    for turn in folds.options(line, sign=sign):
+                        height = turn.top - turn.bottom
+                        self.assertEqual(height, (lanes + 4) * len(turn.runs))
+                        for x, y in turn.towers:
+                            for u, v in turn.towers:
+                                self.assertGreaterEqual(hypot(x - u, y - v + height), 3)
+
     def test_preserve_contacts_and_caps_across_even_and_odd_passes(self):
         # One- and two-sided banks, including repeated input/output duties.
         for recipe, machine, count, lanes in ((28, 2305, 27, 4), (66, 2319, 17, 4),
                                               (51, 2318, 33, 3), (5, 2305, 24, 2),
                                               (17, 2319, 29, 3), (1, 2319, 18, 2),
-                                              (1, 2319, 23, 3)):
+                                              (1, 2319, 23, 3), (23, 2309, 25, 3),
+                                              (31, 2317, 22, 3), (32, 2317, 25, 3),
+                                              (33, 2309, 13, 3), (35, 2317, 24, 2)):
             line = arm(recipe, machine, count, lanes)
             straight = tuple(tuple((x, y) for x in range(end + 1))
                              for end, y in zip(line.ends, line.ys))
@@ -114,11 +152,19 @@ class FoldTests(unittest.TestCase):
 
     def assert_power(self, buildings):
         poles = [b for b in buildings if b.item == 2201]
-        for a, b in zip(poles, poles[1:]):
-            self.assertTrue(3 <= hypot(a.x - b.x, a.y - b.y) <= 17)
+        for a, b in combinations(poles, 2):
+            self.assertGreaterEqual(hypot(a.x - b.x, a.y - b.y), 3)
+        # Poles need not be linked in index order when banks share them.
+        reached = [poles[0]]
+        for a in reached:
+            reached.extend(b for b in poles if b not in reached and hypot(a.x - b.x, a.y - b.y) <= 17)
+        self.assertEqual(len(reached), len(poles))
         for b in buildings:
             if b.item != 2003:
-                self.assertLessEqual(min(hypot(b.x - p.x, b.y - p.y) for p in poles), 8.34)
+                def distance(p):
+                    start = hypot(b.x - p.x, b.y - p.y)
+                    return start if b.x2 is None else max(start, hypot(b.x2 - p.x, b.y2 - p.y))
+                self.assertLessEqual(min(map(distance, poles)), 8.34)
 
     def test_invalid_or_unsupported_arms(self):
         line = arm(28, 2305, 4, 4)

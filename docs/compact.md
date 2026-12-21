@@ -35,6 +35,36 @@ slot. With `--spray-target inputs` the same output uses nine coaters and
 production. Supply materials and power and keep draining the station;
 transport delays are not simulated.
 
+## Chemical plants
+
+```sh
+python -m dsp Graphene --optimize throughput --station ils --max-stations 1 \
+  --research all-no-fog-machines --compact --warpers auto --proliferator 3 \
+  --spray-delivery auto --recipe Graphene=32 --format report
+```
+
+The fire-ice recipe has **two outputs**. Each of four lines takes 6,000
+Fire Ice/min and returns 6,000 Graphene/min and 3,000 Hydrogen/min on
+separate filtered belts. Keep draining **both** outputs. All twelve ports
+are occupied; the ILS can request warpers in storage, while one requester
+box supplies 1,000 Mk.III cans/min to the twelve coaters. Keep that box
+stocked and powered. The 24,000/min Graphene figure counts only Graphene,
+not Hydrogen or the unused capacity of the four return belts.
+
+| Choice | Tight selection | Empty ground cells | Buildings |
+| --- | --- | ---: | ---: |
+| Original | 427 × 43 | 12,971 | 3,193 |
+| `--compact` | 84 × 84 | 1,533 | 3,278 |
+| `--dense` | 190 × 31 | 846 | 2,792 |
+
+The 84-cell square contains all 100 Quantum Chemical Plants and 45 Tesla
+Towers. Each 25-plant line makes three passes of nine, eight and eight
+plants. Alternating their orientation pairs the backs of adjacent plants,
+leaving the sorter sockets facing the belts. `--dense` instead places four
+straight, closely spaced lines on the same side of the hub. With
+`--compact --budget 3193`, two passes fit in 112 × 56 cells instead of the
+square. All these choices keep the same production and service requirements.
+
 ## What changes
 
 - The original station, supplies, machine bank sizes, sorter reaches, recipe,
@@ -58,14 +88,18 @@ transport delays are not simulated.
   follows the same route in reverse. There are no new merges or unconnected
   ends at the bends. In the 63-cell square each of three lines visits three
   passes of nine assemblers each.
-- The general array folds support two-, three- and four-lane smelting and
-  assembly. Each line uses the same pass counts. Separately, [seeded refinery
-  loops](refinery.md#bounds-and-compaction) can fold each bank into two or
-  three passes, retaining its own priority split, recycle path and startup
-  method. Ordinary plasma refining, lab towers, chemical plants, conventional
-  rows and direct-transfer groups keep their original layouts. A service
-  conflict, facility or building limit, or no qualifying improvement can
-  also leave a stamp unchanged.
+- The array pass supports smelting and assembly with two to four lanes,
+  and chemical plants with two or three lanes. Chemical passes have a
+  seven-cell plant pitch instead of eight. The short approach leaves five
+  straight cargo cells per coater; a separate spray station or self-coating
+  loop keeps the longer approach. Each line uses the same pass counts.
+  Moving the lines to one side can improve the shape even with one straight
+  run per line. Separately, [seeded refinery loops](refinery.md#bounds-and-compaction)
+  can fold each bank into two or three passes, retaining its own priority
+  split, recycle path and startup method. Ordinary plasma refining, lab
+  towers, conventional rows and direct-transfer groups keep their original
+  layouts. A service conflict, facility or building limit, or no qualifying
+  improvement can also leave a stamp unchanged.
   Replacements must fit within the 480 by 84 equatorial bounds.
 
 ## How shapes are compared
@@ -92,8 +126,9 @@ buildings. The selector compares the eligible choices under the whole
 factory's building budget, counting repetitions. It never adds buildings
 when the primary objective is `buildings`.
 
-`tests/test_compact_arrays.py` decodes and traces complete folded routes,
-including the order of sorter contacts and both directions of coating.
+`tests/test_compact_arrays.py` and `tests/test_chemical_compaction.py`
+decode and trace complete folded routes, including the order of sorter
+contacts and both directions of coating.
 The examples also passed independent offline placement and path checks,
 including compressed repeat seams. This is a bounded geometry search, not
 an in-game paste test or proof of optimal shape.

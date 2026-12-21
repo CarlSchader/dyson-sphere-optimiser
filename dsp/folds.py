@@ -15,6 +15,12 @@ from .codec import Building
 Cell = tuple[int, int]
 
 
+def _fold_pitch(line: Line) -> int:
+    # The chemical plant's rear corners leave pole sites even at pitch 7.
+    kind = line._machine.kind
+    return 7 if kind == "chemical" else _PITCH[kind]
+
+
 @dataclass(frozen=True, slots=True)
 class _Pass:
     x: int  # first cell of the straight portion, excluding bends
@@ -49,7 +55,7 @@ class Fold:
             indices = tuple({u: lane[leg.x + d * u, leg.y + d * dy] for u in range(end + 1)}
                             for lane, dy, end in zip(lookup, self._line.ys, leg.ends))
             self._line.append_bank(buildings, x + direction * leg.x, y + direction * leg.y,
-                                   direction * d, indices, base_count)
+                                   direction * d, indices, base_count, pitch=_fold_pitch(self._line))
 
 
 def _parts(line: Line, runs: int) -> tuple[int, ...]:
@@ -97,53 +103,91 @@ def _path(legs: tuple[_Pass, ...], i: int, ys: tuple[int, ...], sign: int) -> tu
     return tuple(path)
 
 
+def _chemical_rows(line, sizes, xs, ys, sign, pitch):
+    """Pair banks back-to-back, sharing a row of poles at the rear notches."""
+    offset = line.banks[0][0]
+    towers = []
+    low, high = 0, 0
+    for i, size in enumerate(sizes):
+        d = 1 if i % 2 == 0 else -1
+        y = ys[i]
+        # The front goes one cell past the belt centre; the rear extends
+        # two cells beyond the plant centre. Rotate both for westbound runs.
+        front, rear = y - d, y + d * (offset + 2)
+        low = min(low, front, rear)
+        high = max(high, front, rear)
+        if i == 0 or d == sign:
+            # Local (-3, +2) is in the rear cut-out. A pole covers a
+            # neighbouring pair and the aligned machines across the gap.
+            # The next pass is no longer than this one. Its farthest belt
+            # pickup is at most four cells sideways and seven cells away.
+            if sign == -1 and len(sizes) % 2 == 0 and i in (0, len(sizes) - 1):
+                # Both exterior edges have rear-facing plants. Their pole
+                # rows meet one cell apart when the strip repeats. Alternate
+                # their notches instead of padding the north/south pitch.
+                steps = round((xs[i] - xs[0] - 2) / pitch)
+                phase = 0 if i == 0 else 1 - steps % 2
+                columns = range(phase, size + 1, 2)
+            else:
+                columns = [*range(0, size - 1, 2), size - 1]
+            for j in columns:
+                u, _, _ = _center(j, line.banks, pitch)
+                towers.append((xs[i] + d * (u - 3), rear))
+    return towers, low, high + 1
+
+
 def fold(line: Line, runs: int, sign: int = 1) -> Fold:
     """Refold without changing the number, role, order or reach of any arm."""
     kind = line._machine.kind
-    if kind not in ("assembler", "smelter") or sign not in (-1, 1):
+    if kind not in ("assembler", "smelter", "chemical") or sign not in (-1, 1):
         raise ValueError("unsupported line or fold direction")
     sizes = _parts(line, runs)
     lanes = len(line.items)
-    pitch = _PITCH[kind]
+    pitch = _fold_pitch(line)
     # Four lanes run through one bank. Adjacent strips meet belt to belt at
     # pitch seven, except smelters need a pole row between them. Opposing
     # banks require clearance for the outside machine footprints instead.
     spacing = (7 if pitch == 4 else 8) if lanes == 4 else 10
     last = [_center(n - 1, line.banks, pitch) for n in sizes]
-    xs = [0]
-    for j, (u, _, _) in enumerate(last):
-        xs.append(xs[-1] + (1 if j % 2 == 0 else -1) * (u + 2))
+    xs, ys = [0], [0]
+    for j, (u, v, _) in enumerate(last):
+        d = 1 if j % 2 == 0 else -1
+        xs.append(xs[-1] + d * (u + (pitch + 1) // 2))
+        if kind == "chemical":
+            # One-sided banks alternate between touching at their backs
+            # and touching at their belts. Three-belt runs step 11 then 3.
+            spacing = 2 * v + 5 if d == sign else 3
+        ys.append(ys[-1] + sign * spacing)
     # The first conveyor must start at x=0, with any west hairpins also
     # entirely in the machine zone (never back across the coating strip).
     overhang = lanes - 1 + int(lanes < 4)
     shift = -min(0, xs[-1], *(u - overhang for u in xs[2:-1:2]))
-    legs = []
-    towers = []
-    for i, (u, _, _) in enumerate(last):
-        d = 1 if i % 2 == 0 else -1
-        ends = _ends(line, sizes[i], pitch)
-        leg = _Pass(xs[i] + shift, i * sign * spacing, d, u + 2, ends)
-        legs.append(leg)
-        # On smelters, put towers in the same inter-strip gap relative to
-        # the fold direction throughout; reversing that row would collide.
-        anchors = _power(u, 3 if pitch == 3 and lanes == 2 else lanes, pitch)
-        for tx, ty in anchors:
-            towers.append((leg.x + d * tx, leg.y + (sign if pitch == 3 else d) * ty))
-    passes = tuple(legs)
+    xs = [u + shift for u in xs]
+    passes = tuple(_Pass(xs[i], ys[i], 1 if i % 2 == 0 else -1, abs(xs[i + 1] - xs[i]),
+                         _ends(line, size, pitch)) for i, size in enumerate(sizes))
     paths = tuple(_path(passes, i, line.ys, sign) for i in range(lanes))
-    right = shift + max(xs[-1], *(u + overhang + 1 for u in xs[1:-1:2])) if runs > 1 else line.width
-    south = 3 if lanes == 4 else 4
-    if pitch == 4 and lanes < 4:
-        south = 5
-    bottom = -south if sign == 1 else south + 1 - spacing * runs
+    right = max([xs[-1], *(u + overhang + 1 for u in xs[1:-1:2])])
+    if kind == "chemical":
+        towers, bottom, top = _chemical_rows(line, sizes, xs, ys, sign, pitch)
+    else:
+        towers = []
+        for leg, (u, _, _) in zip(passes, last):
+            # On smelters, put towers in the same inter-strip gap relative to
+            # the fold direction throughout; reversing that row would collide.
+            anchors = _power(u, 3 if pitch == 3 and lanes == 2 else lanes, pitch)
+            for tx, ty in anchors:
+                towers.append((leg.x + leg.direction * tx,
+                               leg.y + (sign if pitch == 3 else leg.direction) * ty))
+        south = 3 if lanes == 4 else (5 if pitch == 4 else 4)
+        bottom = -south if sign == 1 else south + 1 - spacing * runs
+        top = bottom + runs * spacing
     counts = line.counts | {_POLE.id: len(towers)}
-    return Fold(paths, sizes, tuple(towers), counts, 0, right, bottom, bottom + runs * spacing,
-                line, passes)
+    return Fold(paths, sizes, tuple(towers), counts, 0, right, bottom, top, line, passes)
 
 
 def options(line: Line, *, sign: int = 1) -> Iterator[Fold]:
     """Enumerate balanced passes, bounded to the equatorial placement strip."""
-    if line._machine.kind not in ("assembler", "smelter"):
+    if line._machine.kind not in ("assembler", "smelter", "chemical"):
         return
     maximum = max(1, line.count // len(line.banks))
     for runs in range(1, min(maximum, 12) + 1):

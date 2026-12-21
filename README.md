@@ -339,9 +339,21 @@ replace it with `--dense` to compare the same production plan:
 | `--compact` | 63 × 63 | 1,250 | 0 | 2,432 |
 | `--dense` | 80 × 42 | 859 | 38 | 2,200 |
 
-The second pass reroutes eligible assembly, smelting and seeded refinery
-lines into folded layouts. `--compact` balances area and squareness; `--dense` prioritizes unused
-ground area. Extra belts cannot earn space credit. Both keep throughput and
+Chemical arrays can fold too. For example, pin the Fire Ice recipe:
+
+```sh
+python -m dsp Graphene --optimize throughput --station ils --max-stations 1 --research all-no-fog-machines --compact --warpers auto --proliferator 3 --spray-delivery auto --recipe Graphene=32
+```
+
+The [chemical layout](docs/compact.md#chemical-plants) folds four lines of 25
+Quantum Chemical Plants into an **84 × 84** selection instead of 427 × 43.
+Supply 24,000 Fire Ice/min through the ILS and 1,000 Proliferator Mk.III/min
+through the requester box. The ILS receives **24,000 Graphene/min** and
+**12,000 Hydrogen/min** on separate belts. Keep both outputs moving.
+
+The second pass reroutes eligible assembly, smelting, chemical and seeded
+refinery lines. `--compact` balances area and squareness; `--dense` prioritizes
+unused ground area. Extra belts cannot earn space credit. Both keep throughput and
 service roles, respect the building budget and per-paste limits, and retain
 the original stamp if no eligible alternative improves it. Read the new belt
 hookups after folding. The report measures the actual selection **per stamp**,

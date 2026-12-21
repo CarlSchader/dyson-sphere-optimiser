@@ -134,7 +134,11 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
     service obstacles in the approach strip; the folded banks lie east of it.
     """
     if compact:
-        if (len(buses) != 1 or buses[0][0] != 11 or type(clear_y) is not int
+        # A box, manual inlet or reused hub can also feed a short chemical
+        # approach. The self-coating loop needs the full horizontal run.
+        short = not spray.self_spray and (spray.delivery in ("belt", "box") or reuse_port is not None)
+        allowed_x = (6, 11) if short else (11,)
+        if (len(buses) != 1 or buses[0][0] not in allowed_x or type(clear_y) is not int
                 or not buses[0][1] <= buses[0][2] <= clear_y):
             raise ValueError("compact arrays need one east bus and a clear northern approach")
         clear_y = max(clear_y, 3)  # station footprint

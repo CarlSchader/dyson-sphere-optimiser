@@ -39,9 +39,13 @@ def _fanouts(base: arrays.Candidate, pitch: int) -> Iterator[Fanout]:
     """Try splits north and south of the unchanged central east approach."""
     ys = base._line.ys
     n = len(ys)
-    # The coater occupies the five straight cargo cells x=10..14. Start
-    # the machine zone immediately afterward, without a spacer column.
-    east = next(_arms(ys, 15 if base._spray else 10))
+    # The narrow chemical fan leaves five straight cargo cells at x=5..9
+    # after the final elbow. Self-spray and separate stations still need the
+    # full approach for their return ramp or auxiliary hub.
+    spray = base._spray
+    short = (base._recipe.kind == "chemical" and spray and not spray.self_spray
+             and (spray.delivery in ("belt", "box") or base._head.reuse_port is not None))
+    east = next(_arms(ys, 15 if spray and not short else 10))
     # Continue in socket order on each side. Two-lane bundles can start at
     # east socket 11; four-lane bundles already used south socket 8.
     north = ((11,) if n == 2 else ()) + (0, 1, 2, 3, 4, 5)
@@ -126,7 +130,7 @@ def _services(base, fan, poles, warpers, upgrades):
             try:
                 supply = array_spray.delivery(
                     spray, base._belt, line._sorter, station=base._station, reuse_port=reuse,
-                    buses=((11, min(ys), max(ys)),), towers=poles, upgrades=upgrades,
+                    buses=((fan.arms[0].x - 4, min(ys), max(ys)),), towers=poles, upgrades=upgrades,
                     compact=True, clear_y=clear_y,
                 )
             except ValueError:
@@ -144,10 +148,10 @@ def _stamp(base, fan, fold, poles, services):
     line = base._line
     left = min(-5, min(x for x, _ in fan.occupied))
     right = fan.arms[0].x + fold.right
-    # The first corner below the hub can extend beyond the lowest folded
-    # pass. Include it in pitch, or a north/south repeat would merge belts.
-    bottom = min(min(y for _, y in fan.occupied), min(a.y + fold.bottom for a in fan.arms))
-    top = max(1 + max(y for _, y in fan.occupied), max(a.y + fold.top for a in fan.arms))
+    # Include both the station's ±3-cell base and every approach bend.
+    # A one-sided chemical strip can start just one cell below the hub.
+    bottom = min(-3, min(y for _, y in fan.occupied), min(a.y + fold.bottom for a in fan.arms))
+    top = max(4, 1 + max(y for _, y in fan.occupied), max(a.y + fold.top for a in fan.arms))
     for extra in (supply, *feeds):
         if extra:
             left, bottom = min(left, extra.left), min(bottom, extra.bottom)
@@ -173,7 +177,7 @@ def _stamp(base, fan, fold, poles, services):
             else:
                 indices.append(tuple(reversed(range(first, first + len(local)))))
             if base._spray and base._spray.coats(base._recipe, item):
-                buildings.append(coater(12, lane.y))
+                buildings.append(coater(arm.x - 3, lane.y))
         fold.append_to(buildings, arm.x, arm.y, 1, tuple(indices))
     ports = arrays.finish(buildings, supply, feeds, stock, left, bottom)
     counts = dict(Counter(b.item for b in buildings))

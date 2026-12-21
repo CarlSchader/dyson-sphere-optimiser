@@ -69,11 +69,13 @@ respect the displayed repeat pitches.
   belts for four lanes. A second three-lane option duplicates the limiting
   side of a two-material recipe as described above. Two- and three-lane
   chemical production and ordinary three-lane Plasma Refining use a single
-  wide bank (up to 25 plants). Pinned X-ray Cracking and Reformed Refinement
-  use [separate seeded banks](refinery.md) with internal priority returns;
-  only net overflow reaches the station. Three-lane matrix lines permit up
-  to 33 grounded lab towers per arm, with balanced heights limited by research
-  and any requested `--max-lab-height`.
+  wide bank (up to 25 plants). A [chemical compaction pass](compact.md#chemical-plants)
+  can reroute those same plants around nested belt turns, without changing
+  the selected quantities, service roles or co-product flows. Pinned X-ray
+  Cracking and Reformed Refinement use [separate seeded banks](refinery.md)
+  with internal priority returns; only net overflow reaches the station.
+  Three-lane matrix lines permit up to 33 grounded lab towers per arm, with
+  balanced heights limited by research and any requested `--max-lab-height`.
 - Material permutations are compared for the actual local sorter reaches,
   directions, [stack levels](research.md) and adjusted quantities. A
   shared belt is charged once across the full arm. Duplicated outer belts
@@ -118,9 +120,10 @@ prefers a free slot and port on the production hub, then a requester box,
 then a separate hub, then a manual inlet. The optional [compaction pass](compact.md)
 can then refold eligible station arrays without changing their rates.
 
-`tests/test_arrays.py` reads back saturated arrays, follows all twelve
-chains to their actual station sockets, checks power and per-belt loads,
-and checks service and construction limits. Representative long, mirrored,
-sprayed and stacked exports also passed independent DSP Workshop decoding
-and placement diagnostics including repeated stamps and narrowest grid
-spacing through 15.12° latitude. These are offline checks, not in-game tests.
+`tests/test_arrays.py` and `tests/test_chemical_compaction.py` read back
+saturated arrays, follow all twelve chains to their actual station sockets,
+and check power, per-belt loads, services and construction limits.
+Representative long, mirrored, sprayed and stacked exports also passed
+independent DSP Workshop decoding and placement diagnostics including
+repeated stamps and narrowest grid spacing through 15.12° latitude.
+These are offline checks, not in-game tests.
