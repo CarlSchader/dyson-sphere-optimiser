@@ -5,13 +5,15 @@ from types import SimpleNamespace
 import unittest
 
 from dsp.catalog import MACHINES, RECIPES
+from dsp.codec import bounds
 from dsp.layout import row
-from dsp.packing import MAX_HEIGHT, MAX_WIDTH, pack
+from dsp.packing import MAX_HEIGHT, MAX_WIDTH, pack, packed_ports
+from dsp.proliferation import Spray
 
 
-def module(recipe=1, count=1, station='ils', repeat=1):
+def module(recipe=1, count=1, station='ils', repeat=1, *, spray=None):
     machine = MACHINES[2302 if recipe == 1 else 2303]
-    layout = row(RECIPES[recipe], machine, MACHINES[2003], MACHINES[2013], station, count)
+    layout = row(RECIPES[recipe], machine, MACHINES[2003], MACHINES[2013], station, count, spray=spray)
     return SimpleNamespace(row=layout, repeat=repeat)
 
 
@@ -55,6 +57,36 @@ class PackingTests(unittest.TestCase):
                 for a, b in combinations(hubs, 2):
                     self.assertGreaterEqual(hypot(b.x - a.x, b.y - a.y), pitch)
                 self.assertTrue(all(0 <= b.x < MAX_WIDTH and 0 <= b.y < MAX_HEIGHT for b in combined))
+
+    def test_auxiliary_station_mixed_with_smaller_production_hubs(self):
+        modules = [module(station='pls', repeat=3),
+                   module(station='pls', repeat=3, spray=Spray(3, 'extra', 'ils'))]
+        hubs = [b for b in pack(modules, None) if b.item in (2103, 2104)]
+        self.assertEqual(len(hubs), 9)
+        for a, b in combinations(hubs, 2):
+            pitch = 27 if 2104 in (a.item, b.item) else 14
+            self.assertGreaterEqual(hypot(b.x - a.x, b.y - a.y), pitch)
+        only_spray_hub = module(station='none', spray=Spray(3, 'extra', 'ils'))
+        with self.assertRaisesRegex(ValueError, 'production rows'):
+            pack([only_spray_hub], None)
+
+    def test_packed_inlets_follow_the_selection_not_reserved_tile_offsets(self):
+        modules = [module(spray=Spray(2, 'speed', 'box')),
+                   module(repeat=3, spray=Spray(3, 'extra', 'belt', True)),
+                   module(spray=Spray(1, 'speed', 'belt'))]
+        bs = pack(modules, None)
+        x0, y0, _, _ = bounds(bs)
+        ports = packed_ports(modules, None)
+        self.assertEqual(len(ports), 4)
+        self.assertEqual(len(set(ports)), 4)
+        for note in ports:
+            x, y = map(int, note.split('(')[1].split(')')[0].split(','))
+            inlet, = [b for b in bs if b.item == 2003 and (b.x, b.y, b.z) == (x + x0, y + y0, 0)]
+            self.assertEqual(inlet.yaw, 180)
+            self.assertIn(f'[{inlet.params[0]}]', note)
+            self.assertNotIn('[1142]', note)  # no manual hookup for the box
+            self.assertFalse(any(b.x == inlet.x and inlet.y < b.y <= inlet.y + 3
+                                 and b.z == 0 for b in bs))
 
     def test_rejects_too_close_station_pair(self):
         dual = module(recipe=39)

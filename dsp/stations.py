@@ -2,6 +2,9 @@
 
 from .catalog import ITEMS, STATION_SLOTS, STATION_STORAGE
 
+# Center-to-center repeat pitch in grid cells including low-latitude margin.
+STATION_PITCH = {"pls": 14, "ils": 27}
+
 _SUPPLY = 1
 _DEMAND = 2
 

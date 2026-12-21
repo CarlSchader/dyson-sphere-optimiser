@@ -14,13 +14,16 @@ from typing import NamedTuple
 
 from .catalog import ITEMS, MACHINES, STATION_SLOTS, Machine, Recipe
 from .codec import Building
-from .stations import station_params
+from .delivery import delivery
+from .proliferation import Spray, validate_spray
+from .stations import STATION_PITCH, station_params
+from .wiring import Point, belt_path, coater, emit_belt as emit_belt
 
 MAX_COUNT = 40
 _GRID = 1.257894  # metres per cell at the equator
 _TOWER = MACHINES[2201]
 _STATION_ID = {"pls": 2103, "ils": 2104}
-STATION_PITCH = {"pls": 14, "ils": 27}  # includes station exclusion radius and margin
+_BUS_OFFSET = 9  # first clear crossing after a station's belt fan-out
 
 
 @dataclass
@@ -58,13 +61,10 @@ _FRAMES = {
     "collider": _Frame(6, 5, (0, 1, 2), (8, 7, 6), 2.3, 2.3, x_m=(-1, -2, -3)),
 }
 
-_Point = tuple[float, float, float]
-
-
 class _Lane(NamedTuple):
     station: int  # building index; stations are emitted first
     port: int
-    lead: tuple[_Point, ...]  # socket through final corner, station to machine
+    lead: tuple[Point, ...]  # socket through final corner, station to machine
     run: range  # remaining straight belt Xs, without materializing the whole path
     y: int
     slot: int
@@ -84,7 +84,7 @@ class _Geometry(NamedTuple):
     lanes: tuple[_Lane, ...]
 
 
-def _lead(side: int, direction: int, reach: int, distance: int) -> tuple[int, list[_Point]]:
+def _lead(side: int, direction: int, reach: int, distance: int) -> tuple[int, list[Point]]:
     """Non-crossing fan out from a station at the origin, reflected as needed.
 
     The inner belt leaves the east (or west) face. The next two leave
@@ -113,7 +113,7 @@ def _lab_output(lab: int, x: int, y: int, end: int, stations: tuple[int, ...]) -
     """With all six bank sockets in use, unload each lab from its outer end."""
     side = 1 if end else -1
     lead = ()
-    run = range(x + side * 3, x + side * 5, side)
+    run = range(x + side * 3, x + 5 if end else -1, side)
     if stations:
         hub = stations[end]
         lead = ((hub - side * 2.1464, y, 0.0062), (hub - side * 3.0207, y, 0.0196))
@@ -123,7 +123,7 @@ def _lab_output(lab: int, x: int, y: int, end: int, stations: tuple[int, ...]) -
 
 
 @lru_cache(maxsize=512)
-def _geometry(kind: str, lanes: int, station: str, count: int) -> _Geometry:
+def _geometry(kind: str, lanes: int, station: str, count: int, coated: bool = False) -> _Geometry:
     frame = _FRAMES[kind]
     pitch = frame.west + frame.east
     # Wider machines need a third cell to reach the innermost belt.
@@ -132,10 +132,13 @@ def _geometry(kind: str, lanes: int, station: str, count: int) -> _Geometry:
     banks = min(lanes, 6)
     extra = int(lanes > banks)  # one more cell at each end for lab output belts
     stations = ()
-    start = frame.west + (extra if station == "none" else 0)
+    # Leave five straight cargo cells per coater before the first sorter.
+    # In station builds the extra headroom also clears the station bends.
+    approach = 14 if coated else 6
+    start = frame.west + extra + (7 if coated else 0)
     if station != "none":
         stations = (5,)
-        start += stations[0] + 6
+        start = stations[0] + approach + frame.west
     machines = range(start, start + pitch * count, pitch)
     left, right = start - frame.west, machines[-1] + frame.east
     if stations:
@@ -144,7 +147,7 @@ def _geometry(kind: str, lanes: int, station: str, count: int) -> _Geometry:
         if lanes > STATION_SLOTS[station]:
             # Service the entire south bank from the opposite end. Even the
             # smallest row must respect both stations' exclusion radii.
-            stations += (max(right + 6, stations[0] + height),)
+            stations += (max(right + approach, stations[0] + height),)
             width = stations[1] - stations[0] + height
         else:
             width = max(height, right + 3)
@@ -159,7 +162,14 @@ def _geometry(kind: str, lanes: int, station: str, count: int) -> _Geometry:
     step = (12 // machines.step) * machines.step
     while machines[-1] - towers[-1] > 6:
         towers.append(min(right, towers[-1] + step))
-    if len(stations) == 2 and stations[1] - towers[-1] > 8:
+    if coated:
+        # Delivery uses the row centre as y=0, then supplies the final bounds.
+        y = 0
+        if stations:
+            towers.insert(0, stations[0] + 6)
+            if len(stations) == 2:
+                towers.append(stations[1] - 6)
+    elif len(stations) == 2 and stations[1] - towers[-1] > 8:
         towers.append(stations[1] - 5)
 
     tracks = []
@@ -172,7 +182,7 @@ def _geometry(kind: str, lanes: int, station: str, count: int) -> _Geometry:
         end = int(len(stations) == 2 and side == -1)
         lead = ()
         port = -1
-        run = range(left - extra, right + extra + 1)
+        run = range(0, right + extra + 1)
         if stations:
             direction = -1 if end else 1
             port, turns = _lead(side, direction, depth + 1, distance)
@@ -189,7 +199,51 @@ def _geometry(kind: str, lanes: int, station: str, count: int) -> _Geometry:
     return _Geometry(width, height, y, machines, power, stations, tuple(tracks))
 
 
-def _plan(recipe, machine, belt, sorter, station, count):
+def loads(recipe: Recipe, spray: Spray | None = None) -> dict[int, Fraction | int]:
+    """Absolute material amount per craft on each dedicated cargo belt."""
+    if recipe.inputs.keys() & recipe.outputs.keys():
+        raise ValueError("feedback recipes require a recirculation layout")
+    if spray is None:
+        return recipe.inputs | recipe.outputs
+    validate_spray(recipe, spray)
+    return recipe.inputs | {item: n * spray.yield_factor for item, n in recipe.outputs.items()}
+
+
+def facility(recipe: Recipe, machine: Machine, x: int, y: int, yaw: int,
+             spray: Spray | None = None) -> Building:
+    """Set the production mode and the recipe-specific force-acceleration flag."""
+    speed = int(spray is not None and spray.mode == "speed")
+    building = Building(machine.id, machine.model, x, y, yaw=yaw, recipe=recipe.id, params=(speed,))
+    if machine.kind == "lab":
+        building.params = (1, speed)  # matrix production, not research
+        building.output_from_slot = building.input_from_slot = 15
+        building.output_to_slot = building.input_to_slot = 14
+    return building
+
+
+def _bus_x(shape: _Geometry, end: int) -> int:
+    if not shape.stations:
+        return 2
+    return shape.stations[end] + (-_BUS_OFFSET if end else _BUS_OFFSET)
+
+
+def _supply(shape, recipe, items, station, belt, sorter, spray):
+    # All feeds leaving the same station cross a single elevated spray belt.
+    buses = []
+    for end in range(max(1, len(shape.stations))):
+        ys = [lane.y for item, lane in zip(items, shape.lanes)
+              if lane.station == end and item in recipe.inputs]
+        if ys:
+            buses.append((_bus_x(shape, end), min(ys), max(ys)))
+    west = {item for item, lane in zip(items, shape.lanes) if lane.station == 0}
+    reuse = (station == spray.delivery and spray.item not in recipe.outputs
+             and len(west | {spray.item}) <= STATION_SLOTS[station])
+    source = delivery(spray, belt, sorter, station=station, stations=shape.stations,
+                      reuse=reuse, buses=tuple(buses), towers=shape.towers, width=shape.width)
+    return source, reuse
+
+
+def _plan(recipe, machine, belt, sorter, station, count, spray):
     if type(count) is not int or not 1 <= count <= MAX_COUNT:
         raise ValueError(f"row size must be between 1 and {MAX_COUNT}")
     if station != "none" and station not in _STATION_ID:
@@ -198,70 +252,61 @@ def _plan(recipe, machine, belt, sorter, station, count):
         raise ValueError(f"no {machine.kind} layout for a {recipe.kind} recipe")
     if belt.kind != "belt" or sorter.kind != "sorter":
         raise ValueError("a belt and sorter tier are required")
-    if recipe.inputs.keys() & recipe.outputs.keys():
-        raise ValueError("feedback recipes require a recirculation layout")
-    loads = recipe.inputs | recipe.outputs
-    if not recipe.inputs or not recipe.outputs or recipe.seconds <= 0 or min(loads.values()) <= 0:
+    amounts = loads(recipe, spray)
+    if not recipe.inputs or not recipe.outputs or recipe.seconds <= 0 or min(amounts.values()) <= 0:
         raise ValueError("rows require positive input, output and cycle quantities")
     # Put the largest transfers on the shortest arms. There is one shared
     # belt per material, but a dedicated sorter per machine and material.
-    if len(loads) <= 6:
-        items = sorted(loads, key=loads.get, reverse=True)
+    if len(amounts) <= 6:
+        items = sorted(amounts, key=amounts.get, reverse=True)
     elif recipe.kind == "lab" and len(recipe.inputs) == 6 and len(recipe.outputs) == 1:
         if count > 2:
             raise ValueError("six-input labs require an exposed end: at most two per row")
-        items = sorted(recipe.inputs, key=loads.get, reverse=True) + list(recipe.outputs) * count
+        items = sorted(recipe.inputs, key=amounts.get, reverse=True) + list(recipe.outputs) * count
     else:
         raise ValueError("more than six belts requires a six-input matrix lab")
-    shape = _geometry(recipe.kind, len(loads), station, count)
-    sorter_load = max(loads[item] * lane.reach for item, lane in zip(items, shape.lanes))
-    rate = min(machine.speed * count / recipe.seconds,
+    shape = _geometry(recipe.kind, len(amounts), station, count, spray is not None)
+    sorter_load = max(amounts[item] * lane.reach for item, lane in zip(items, shape.lanes))
+    speed = machine.speed if spray is None else machine.speed * spray.speed_factor
+    rate = min(speed * count / recipe.seconds,
                sorter.speed * count / sorter_load,
-               belt.speed / max(loads.values())) * 60
-    counts = {machine.id: count, sorter.id: count * len(loads), _TOWER.id: len(shape.towers),
+               belt.speed / max(amounts.values())) * 60
+    counts = {machine.id: count, sorter.id: count * len(amounts), _TOWER.id: len(shape.towers),
               belt.id: sum(len(lane.lead) + len(lane.run) for lane in shape.lanes)}
     if shape.stations:
         counts[_STATION_ID[station]] = len(shape.stations)
-    return Estimate(shape.width, shape.height, rate, counts), shape, items
+    width, height = shape.width, shape.height
+    source, reuse = None, False
+    if spray is not None:
+        source, reuse = _supply(shape, recipe, items, station, belt, sorter, spray)
+        rate = min(rate, source.max_rate / spray.per_cycle(recipe))
+        counts[2313] = len(recipe.inputs)
+        for item, n in source.counts.items():
+            counts[item] = counts.get(item, 0) + n
+        width, height = source.right - source.left, source.top - source.bottom
+    return Estimate(width, height, rate, counts), shape, items, source, reuse
 
 
 def estimate(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
-             station: str, count: int) -> Estimate:
-    """Score an exact placement without constructing individual buildings."""
-    return _plan(recipe, machine, belt, sorter, station, count)[0]
+             station: str, count: int, *, spray: Spray | None = None) -> Estimate:
+    """Score a placement without constructing individual production lines."""
+    return _plan(recipe, machine, belt, sorter, station, count, spray)[0]
 
 
 def capacity(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
-             station: str, count: int) -> Fraction:
-    return estimate(recipe, machine, belt, sorter, station, count).capacity
+             station: str, count: int, *, spray: Spray | None = None) -> Fraction:
+    return estimate(recipe, machine, belt, sorter, station, count, spray=spray).capacity
 
 
 def _belt(buildings, belt, lane, item, demand):
-    """Emit the directed chain, returning belt indices along the straight run."""
-    path = [*lane.lead, *((x, lane.y, 0) for x in lane.run)]
+    """Emit a cargo line and index its straight section for the sorters."""
+    path = list(lane.lead)
+    path.extend((x, lane.y, 0) for x in lane.run)
     if lane.lead and not demand:
         path.reverse()
-    first = len(buildings)
-    last = first + len(path) - 1
-    indices = {}
-    for i, (x, y, z) in enumerate(path):
-        # Corners face the bisector of the incoming and outgoing tangents.
-        prev = path[max(0, i - 1)]
-        nxt = path[min(len(path) - 1, i + 1)]
-        yaw = degrees(atan2(nxt[0] - prev[0], nxt[1] - prev[1])) % 360
-        idx = len(buildings)
-        if y == lane.y:
-            indices[x] = idx
-        buildings.append(Building(belt.id, belt.model, x, y, z, yaw, input_to_slot=1,
-                                  output=idx + 1 if idx < last else -1,
-                                  output_to_slot=1 if idx < last else 0))
-    edge = buildings[first if demand else last]
-    edge.params = (item, 0)  # belt signal, also identifies exposed connections
-    if lane.lead:
-        if demand:
-            edge.input, edge.input_from_slot = lane.station, lane.port
-        else:
-            edge.output, edge.output_to_slot = lane.station, lane.port
+    hub = lane.station if lane.lead else -1
+    first, edge = belt_path(buildings, belt, path, item, demand, hub, lane.port)
+    indices = {x: index for index, (x, y, _) in enumerate(path, first) if y == lane.y}
     return indices, edge
 
 
@@ -286,9 +331,10 @@ def _arm(sorter, lane, machine, indices, x, y, demand, item):
 
 
 def row(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
-        station: str, count: int) -> Row:
+        station: str, count: int, *, spray: Spray | None = None) -> Row:
     """Materialize a repeatable row, with labelled edges if stationless."""
-    score, shape, items = _plan(recipe, machine, belt, sorter, station, count)
+    score, shape, items, source, reuse = _plan(recipe, machine, belt, sorter, station, count, spray)
+    left, bottom = (source.left, source.bottom) if source else (0, 0)
     buildings = []
     ports = []
     for i, x in enumerate(shape.stations):
@@ -297,27 +343,38 @@ def row(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
         demand = [item for item in served if item in recipe.inputs]
         supply = [item for item in served if item in recipe.outputs]
         bindings = {port: item if item in recipe.inputs else 0 for item, port in served.items()}
+        if i == 0 and reuse:
+            if spray.item not in demand:
+                demand.append(spray.item)
+            bindings[2] = spray.item
         settings = station_params(station, demand, supply, bindings)
         buildings.append(Building(hub.id, hub.model, x, shape.y, params=settings))
     for x, y in shape.towers:
         buildings.append(Building(_TOWER.id, _TOWER.model, x, y))
     first = len(buildings)
     for x in shape.machines:
-        facility = Building(machine.id, machine.model, x, shape.y,
-                            yaw=_FRAMES[machine.kind].yaw, recipe=recipe.id, params=(0,))
-        if machine.kind == "lab":
-            facility.params = (1, 0)  # matrix production, not research
-            facility.output_from_slot = facility.input_from_slot = 15
-            facility.output_to_slot = facility.input_to_slot = 14
-        buildings.append(facility)
+        buildings.append(facility(recipe, machine, x, shape.y, _FRAMES[machine.kind].yaw, spray))
     for item, lane in zip(items, shape.lanes):
         demand = item in recipe.inputs
         indices, edge = _belt(buildings, belt, lane, item, demand)
         if not shape.stations:
             side = "west" if edge.x == 0 else "east"
             action = "input" if demand else "output"
-            ports.append(f"{side} {action} ({edge.x},{edge.y}): {ITEMS[item]} [{item}]")
+            ports.append(f"{side} {action} ({edge.x - left},{edge.y - bottom}): {ITEMS[item]} [{item}]")
+        if spray is not None and demand:
+            x = _bus_x(shape, lane.station) + lane.run.step
+            buildings.append(coater(x, lane.y, 90 if lane.run.step > 0 else 270))
         for i, x in enumerate(shape.machines):
             if lane.end_lab is None or i == lane.end_lab:
                 buildings.append(_arm(sorter, lane, first + i, indices, x, shape.y, demand, item))
+    if source:
+        source.append_to(buildings)
+        ports.extend(source.ports)
+        for b in buildings:
+            b.x -= left
+            b.y -= bottom
+            if b.x2 is not None:
+                b.x2 -= left
+            if b.y2 is not None:
+                b.y2 -= bottom
     return Row(score.width, score.height, score.capacity, score.counts, buildings, tuple(ports))

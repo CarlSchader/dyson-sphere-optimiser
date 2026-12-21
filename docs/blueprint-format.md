@@ -30,8 +30,40 @@ coordinates. It places whole station rows on shelves, widest first, rebases
 links and translates both sorter ends. The conservative cap is 480 by 84 grid
 cells, **centered on the equator, rows running east–west**. If packing or your
 Mass Construction limit prevents one paste, use the individual blueprints.
-The rows exchange cargo via stations, not shared belts. Connect each row's
-power network to your grid; combining does not build inter-row power lines.
+Modules exchange cargo via stations; a shared module may also transfer items
+internally via belts or sorters. Connect each module's power network to your
+grid; combining does not build inter-module power lines.
+
+## Proliferator hookups
+
+A spray coater attaches by position, not by a link in the coater record. Its
+lower cargo belt runs straight under it; an elevated belt crosses one cell
+behind the coater at level 1. `dsp/delivery.py` runs one feed across the
+ingredient belts, continuing around the south side for a second bank. Delivery
+is external even when the production plan starts from raw materials:
+
+- **ILS or PLS:** if the west production hub has room and is the requested
+  kind, it supplies proliferator through its north-west port. Otherwise a
+  separate station requests it and uses its east port. Provide transport as
+  for ordinary inputs. Combined stamps allow different auxiliary and production
+  station types; the largest type determines the clearance at module edges.
+- **Box:** a Logistics Distributor on a filtered Depot Mk.I requests the item
+  from other distributors, not the player. Provide logistics bots and an
+  in-range supplying distributor. One ground sorter unloads the depot. Its
+  rate is included in the capacity limit; bot travel and charging are not.
+- **Belt:** connect from the north to each labeled ground inlet. On separate
+  modules the report uses the reserved tile's southwest origin. With
+  `--combine`, inlet coordinates instead refer to the combined blueprint's
+  southwest selection cell. The inlets may be between modules; allow space
+  for your own feeder lines. No external belt network is built.
+
+**Self-spray:** an extra coater sprays the proliferator itself. A sorter after
+it diverts some sprayed items onto a short return belt feeding the coater's
+upper socket; excess continues to the ingredient coaters. Supply ordinary
+proliferator and let this loop fill before starting cargo. The modeled steady
+rate accounts for the return sorter and the charge spent coating each item,
+not the initial buffer fill. A connection to the player's wider station or
+bot network can draw from any matching provider; isolate it if necessary.
 
 ## Optional independent check
 
@@ -43,7 +75,8 @@ is not an in-game test or a simulation of drone traffic or terrain.
 (
   set -eu
   work=$(mktemp -d)
-  python3 -m dsp 'Circuit board' --rate 120 --inputs raw --combine --format blueprints > "$work/example.txt"
+  python3 -m dsp 'Circuit board' --rate 120 --inputs raw --proliferator 3 \
+    --spray-mode extra --spray-delivery box --self-spray --combine --format blueprints > "$work/example.txt"
   cd "$work"
   npm install --ignore-scripts --no-audit --no-fund @dspws/blueprint@0.1.0 @dspws/core@0.1.0
   node --input-type=module <<'JS'
@@ -51,7 +84,13 @@ import { readFileSync } from 'node:fs';
 import { decodeBlueprint } from '@dspws/blueprint';
 import { blueprintToFactory, diagnoseFactory } from '@dspws/core';
 const bp = decodeBlueprint(readFileSync('example.txt', 'utf8').trim());
-const issues = diagnoseFactory(blueprintToFactory(bp));
+const factory = blueprintToFactory(bp);
+const issues = diagnoseFactory(factory);
+for (const b of factory.buildings) {
+  if ('resolveCargoBelt' in b && (!b.resolveCargoBelt() || !b.resolveProliferatorBelt())) {
+    throw new Error('Coater missing a belt');
+  }
+}
 console.log(bp.buildings.length, 'buildings;', issues.length, 'issues');
 if (issues.length) { console.error(issues); process.exitCode = 1; }
 JS
@@ -75,7 +114,7 @@ examples; no game assets, generators or example blueprints are bundled.
   — belt and sorter connection conventions. Copyright (c) 2026 ovitente.
 - [hanazuki/dsp-blueprints](https://github.com/hanazuki/dsp-blueprints)
   and [direvus/dyson-sphere-program-blueprints](https://github.com/direvus/dyson-sphere-program-blueprints)
-  — observed station and sorter coordinates in published exports.
+  — observed station, distributor, spray coater and sorter positions in published exports.
   Copyright (c) 2022 Kasumi Hanazuki; Copyright (c) 2026 Brendan Jurd.
 
 The MIT permission notice for these references follows:

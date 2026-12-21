@@ -40,7 +40,8 @@ _RECORD = struct.Struct("<ib8f2h2i6b3h")
 MAX_BUILDINGS = 1_048_576
 
 
-def _payload(buildings: list[Building]) -> bytes:
+def bounds(buildings: list[Building]) -> tuple[int, int, int, int]:
+    """Validate the layout and return encoded origin x/y and selection width/height."""
     if not 1 <= len(buildings) <= MAX_BUILDINGS:
         raise ValueError(f"expected 1 to {MAX_BUILDINGS} buildings")
     left = right = buildings[0].x
@@ -64,6 +65,11 @@ def _payload(buildings: list[Building]) -> bytes:
     w, h = math.ceil(right) - x0 + 1, math.ceil(top) - y0 + 1
     if max(w, h) > 32767:
         raise ValueError("blueprint dimensions exceed the area record")
+    return x0, y0, w, h
+
+
+def _payload(buildings: list[Building]) -> bytes:
+    x0, y0, w, h = bounds(buildings)
     data = bytearray(struct.pack("<7iB", 1, w // 2, h // 2, 0, w, h, 0, 1))
     data.extend(struct.pack("<bb6h", 0, -1, 0, 200, 0, 0, w, h))
     data.extend(struct.pack("<i", len(buildings)))

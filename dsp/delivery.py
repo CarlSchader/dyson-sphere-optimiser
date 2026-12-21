@@ -1,0 +1,228 @@
+"""Proliferator sources, self-feed and elevated supply runs for coated layouts.
+
+The host reserves the six cells either side of y=0 for its row. Coaters sit
+on horizontal cargo belts; each supply bus crosses one cell behind them at
+z=1. Waypoints keep estimates cheap even for long two-station rows.
+"""
+
+from dataclasses import dataclass
+from fractions import Fraction
+from itertools import pairwise
+from math import atan2, ceil, degrees, hypot
+
+from .catalog import AUX_MACHINES, ITEMS, MACHINES, Machine
+from .codec import Building
+from .proliferation import Spray
+from .stations import STATION_PITCH, station_params
+from .wiring import Point, coater, emit_belt
+
+_HUB = {"ils": 2104, "pls": 2103}
+_Path = tuple[Point, ...]
+_Y = 10  # straight ground feed north of the production strip
+
+
+def spray_port(x: int, y: int, item: int) -> str:
+    return f"spray belt input ({x},{y}): {ITEMS[item]} [{item}]"
+
+
+def _steps(a: Point, b: Point) -> int:
+    # Long legs are grid-aligned. Fractional station mouths and the two
+    # half-level ramp steps are already given node by node.
+    return max(1, round(max(abs(b[0] - a[0]), abs(b[1] - a[1]))))
+
+
+def _length(path: _Path) -> int:
+    return 1 + sum(_steps(a, b) for a, b in pairwise(path))
+
+
+def _emit_waypoints(buildings: list[Building], belt: Machine, path: _Path) -> int:
+    """Expand straight supply runs; turns, ramps and mouths are explicit nodes."""
+    points = [path[0]]
+    for a, b in pairwise(path):
+        n = _steps(a, b)
+        if n > 1:
+            if a[2] != b[2] or (a[0] != b[0] and a[1] != b[1]):
+                raise ValueError("only interpolate straight, level belt runs")
+            dx, dy = (b[0] - a[0]) / n, (b[1] - a[1]) / n
+            points.extend((a[0] + i * dx, a[1] + i * dy, a[2]) for i in range(1, n))
+        points.append(b)
+    return emit_belt(buildings, belt, points)
+
+
+def _depot(buildings: list[Building], x: int, y: int, item: int) -> None:
+    """Mount a distributor on a filtered Mk.I depot. Demand only from bots."""
+    base = len(buildings)
+    filters = (0, 9) + (0,) * 8 + (item,) * 30 + (0,) * 70
+    buildings.append(Building(2101, AUX_MACHINES[2101].model, x, y, params=filters,
+                              output_to_slot=14, input_from_slot=15,
+                              output_from_slot=15, input_to_slot=14))
+    buildings.append(Building(2107, AUX_MACHINES[2107].model, x, y, z=1.875,
+                              input=base, input_from_slot=13, filter_id=item,
+                              params=(0, 2, 30000, 0) + (0,) * 124))
+
+
+def _transfer(buildings: list[Building], sorter: Machine, src: int, dst: int,
+              item: int, slot: int = -1) -> None:
+    """One-cell transfer between belts or from an east/south depot socket."""
+    a, b = buildings[src], buildings[dst]
+    x, y = a.x, a.y
+    if slot == 4:
+        x += 1 / 1.257894  # socket is one metre from the depot centre
+    elif slot == 7:
+        y -= 1 / 1.257894
+    yaw = degrees(atan2(b.x - x, b.y - y)) % 360
+    buildings.append(Building(sorter.id, sorter.model, x, y, 0, yaw, b.x, b.y, 0, yaw,
+                              input=src, output=dst, input_from_slot=slot, output_to_slot=-1,
+                              input_to_slot=1, filter_id=item, params=(1,)))
+
+
+@dataclass(frozen=True)
+class Delivery:
+    """Half-open final tile bounds, incremental bill and external units/min limit."""
+
+    left: int
+    right: int
+    bottom: int
+    top: int
+    counts: dict[int, int]
+    max_rate: Fraction
+    ports: tuple[str, ...]
+    _spray: Spray
+    _belt: Machine
+    _sorter: Machine
+    _source: tuple[int, int] | None
+    _main: _Path
+    _loop: _Path
+    _towers: tuple[tuple[int, int], ...]
+
+    def append_to(self, buildings: list[Building]) -> None:
+        """Emit fresh records in host coordinates. The host then shifts the whole tile."""
+        spray = self._spray
+        for x, y in self._towers:
+            buildings.append(Building(2201, MACHINES[2201].model, x, y))
+        source_idx = len(buildings)
+        if self._source is not None:
+            if spray.delivery == "box":
+                _depot(buildings, *self._source, spray.item)
+            else:
+                hub = MACHINES[_HUB[spray.delivery]]
+                settings = station_params(spray.delivery, [spray.item], [], {10: spray.item})
+                buildings.append(Building(hub.id, hub.model, *self._source, params=settings))
+        first = _emit_waypoints(buildings, self._belt, self._main)
+        entry = buildings[first]
+        entry.params = (spray.item, 0)
+        if spray.delivery in _HUB:
+            # A reused primary station has already been configured by the host.
+            entry.input, entry.input_from_slot = (source_idx, 10) if self._source else (0, 2)
+        elif spray.delivery == "box":
+            _transfer(buildings, self._sorter, source_idx, first, spray.item,
+                      4 if spray.self_spray else 7)
+        if self._loop:
+            # Divert downstream, sprayed canisters onto a return ramp to the
+            # coater's upper input. Once this short buffer fills, the remaining
+            # canisters continue to the ingredient coaters.
+            pickup_x = self._loop[0][0]
+            pickup = next(i for i in range(first, len(buildings))
+                          if buildings[i].x == pickup_x and buildings[i].y == _Y)
+            buildings.append(coater(pickup_x - 3, _Y, 90))
+            branch = _emit_waypoints(buildings, self._belt, self._loop)
+            _transfer(buildings, self._sorter, pickup, branch, spray.item)
+
+
+def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
+             stations: tuple[int, ...], reuse: bool, buses: tuple[tuple[int, int, int], ...],
+             towers: tuple[tuple[int, int], ...], width: int) -> Delivery:
+    """Route the feed to one or two (bus x, southern cargo y, northern cargo y) strips.
+
+    When reusing, the first host station is building 0 with port 2 assigned
+    to the spray item. Otherwise the source is entirely part of this bill.
+    """
+    if len(buses) not in (1, 2) or any(not -6 <= lo <= hi <= 6 for _, lo, hi in buses):
+        raise ValueError("spray needs one or two unobstructed transverse buses")
+    x, low, _ = buses[0]
+    kind = spray.delivery
+    pitch = max(STATION_PITCH.get(station, 0), STATION_PITCH.get(kind, 0))
+    counts = {}
+    capacity = belt.speed
+    source = None
+    loop = ()
+    extra_towers = []
+    if reuse:
+        if not stations or station != kind or stations[0] != x - 9:
+            raise ValueError("invalid primary station for spray reuse")
+        h = stations[0]
+        path = [(h - .9985, 2.1464, .0091), (h - .9985, 3.0207, .0225),
+                (h - 1, 4, 0), (h - 1, _Y, 0)]
+    elif kind in _HUB:
+        # A separate hub to the west leaves all production ports unobstructed.
+        h = min(stations) - pitch if stations else x - (13 if spray.self_spray else 9)
+        source = (h, _Y)
+        counts[_HUB[kind]] = 1
+        path = [(h + 2.1464, _Y, .0062), (h + 3.0207, _Y, .0196), (h + 4, _Y, 0)]
+        # Link the remote station into the host network with gaps <=14 cells.
+        if stations:
+            span = (x - 6) - (h + 4)
+            n = ceil(span / 14)
+            extra_towers.extend((h + 4 + span * i // n, 8) for i in range(n))
+    else:
+        if kind == "box":
+            source = (x - 12, _Y) if spray.self_spray else (x, 13)
+            counts.update({2101: 1, 2107: 1, sorter.id: 1})
+            capacity = min(capacity, sorter.speed)
+        if spray.self_spray:
+            path = [(x - 10, _Y, 0)]
+            if kind == "belt":
+                path.insert(0, (x - 10, _Y + 3, 0))
+        else:
+            path = [(x, 11, 0), (x, 10, 0), (x, 9, .5), (x, 8, 1)]
+
+    if kind in _HUB or spray.self_spray:
+        path.extend([(x - 3, _Y, 0), (x - 2, _Y, .5), (x - 1, _Y, 1), (x, _Y, 1)])
+    if spray.self_spray:
+        loop = ((x - 4, _Y + 1, 0), (x - 4, _Y + 2, 0), (x - 5, _Y + 2, 0),
+                (x - 6, _Y + 2, .5), (x - 7, _Y + 2, 1), (x - 8, _Y + 2, 1),
+                (x - 8, _Y, 1))
+        counts[2313] = 1
+        counts[sorter.id] = counts.get(sorter.id, 0) + 1
+        # One returned canister supplies gross_uses traversals of this coater.
+        capacity = min(capacity, sorter.speed * spray.gross_uses)
+    if len(buses) == 1:
+        path.append((x, low - 1, 1))
+    else:
+        x2, _, high = buses[1]
+        if x2 <= x:
+            raise ValueError("second spray bus must be east of first")
+        path.extend([(x, -7, 1), (x2, -7, 1), (x2, high + 1, 1)])
+    main = tuple(path)
+    counts[belt.id] = _length(main) + (_length(loop) if loop else 0)
+
+    if source or loop:
+        # Put the pole clear of the dedicated hub's base as well as its ramp.
+        pole_x = x - 6
+        if kind == "box" and not loop:
+            pole_x = x + 3
+        elif kind in _HUB and not stations and not loop:
+            pole_x = x - 4
+        end = pole_x, 8
+        extra_towers.append(end)
+        if not any(hypot(tx - end[0], ty - end[1]) <= 17 for tx, ty in towers):
+            extra_towers.append((x + 2, 8))
+        counts[2201] = len(extra_towers)
+
+    # Reserve x=5 to the first station center just like unsprayed rows; allow
+    # the largest station kind's exclusion pitch across both repeat seams.
+    hubs = [(sx, 0) for sx in stations]
+    if kind in _HUB and source:
+        hubs.append(source)
+    left = min(0, int(main[0][0]), source[0] - 2 if source else 0,
+               *(sx - 5 for sx, _ in hubs))
+    right = max(width, x + 5, *(sx + pitch - 5 for sx, _ in hubs))
+    bottom = min([-8] + [sy - pitch // 2 for _, sy in hubs])
+    top = max([16 if kind == "box" and not loop else 15] +
+              [sy + pitch - pitch // 2 for _, sy in hubs])
+    ports = ()
+    if kind == "belt":
+        px, py, _ = main[0]
+        ports = (spray_port(px - left, py - bottom, spray.item),)
+    return Delivery(left, right, bottom, top, counts, capacity * 60, ports,
+                    spray, belt, sorter, source, main, loop, tuple(extra_towers))
