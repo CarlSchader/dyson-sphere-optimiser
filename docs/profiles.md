@@ -50,12 +50,12 @@ row with a PLS, and only recipe 50. It cannot manufacture the ingredients.
 All fields are required. `machines` and `recipes` contain unique integer IDs
 from `--list equipment` and `--list recipes`, respectively. Equipment and
 crafting permissions are independent: being allowed to place an assembler
-doesn't require permission to craft assemblers. The three auxiliary items in
-`--list equipment` are an exception: Depot Mk.I (2101), Logistics Distributor
-(2107) and Spray Coater (2313) are enabled by recipes 86, 122 and 109,
-respectively. Don't add these item IDs to `machines`. `limit` is the positive
-maximum building count **per paste**, or `null` for unlimited.
-Mass Construction levels 5 and 6 both resolve to `null`.
+doesn't require permission to craft assemblers. The four auxiliary items in
+`--list equipment` are an exception: Splitter (2020), Depot Mk.I (2101),
+Logistics Distributor (2107) and Spray Coater (2313) are enabled by recipes
+87, 86, 122 and 109, respectively. Don't add these item IDs to `machines`.
+`limit` is the positive maximum building count **per paste**, or `null` for
+unlimited. Mass Construction levels 5 and 6 both resolve to `null`.
 
 The three integer levels are Pile Sorter Upgrade (0–6), Logistics Station
 Integrated Logistics (0–3), and Vertical Construction (0–6), respectively.

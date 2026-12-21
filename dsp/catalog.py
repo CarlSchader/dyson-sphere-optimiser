@@ -66,9 +66,10 @@ MACHINES = {
     )
 }
 
-# Optional spray infrastructure. Their crafting recipes carry the research gate;
-# keep them separate from production machine / equipment tier choices.
+# Auxiliary infrastructure is gated by its crafting recipes, not by
+# production machine / equipment tier choices.
 AUX_MACHINES = {m.id: m for m in (
+    Machine(2020, 38, "splitter", Fraction(0), 0),
     Machine(2101, 51, "box", Fraction(0), 0),
     Machine(2107, 371, "distributor", Fraction(0), 18),  # standby, excludes bot charging
     Machine(2313, 120, "coater", Fraction(0), 90),

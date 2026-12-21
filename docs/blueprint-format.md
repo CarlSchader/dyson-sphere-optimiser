@@ -48,6 +48,39 @@ Modules exchange cargo via stations; a shared module may also transfer items
 internally via belts or sorters. Connect each module's power network to your
 grid; combining does not build inter-module power lines.
 
+## Priority returns and one-time startup
+
+A positive-feedback refinery sends its **gross** discharge to an unfiltered
+Splitter. Its priority outlet goes back to the refineries. Only cargo blocked
+from that outlet can take the other branch to storage or the exposed product
+belt. An item filter would prevent overflow of the matching item. Input
+coating, if requested, happens on the return path before the refineries;
+output coating happens on the overflow path, not the gross discharge.
+
+`dsp/splitters.py` uses the flat Splitter (item 2020, model 38) unlocked by
+Improved Logistics System (recipe 87). At yaw zero, ports 0 through 3 face
+north, east, south and west. The four priority flags follow that order; the
+connected belt determines input versus output. The preset mask, preset filter
+and item filter are zero. The first two belt nodes sit about 0.199 and 1.073
+cells from the center. The [belt reference](https://dspbp.com/en/tips/belts/)
+describes priority behavior and transfer of whole cargo stacks.
+
+**Prime each loop separately.** Manual startup puts the recycled ingredient
+into refinery inputs. A belt or station starter uses a second Splitter on
+the return path. It prioritizes returning cargo over the seed inlet, with
+only one outlet, toward the machines. The starter never connects directly to
+the overflow splitter. A station starter draws from the same **supply** slot
+that receives net production, not a second permanent demand slot.
+
+Supply a finite batch using the reported item and amount. For station startup,
+close the indicated starter outputs while loading the slot, restore supply
+mode if you temporarily requested stock, then open the starter ports briefly.
+After priming, disconnect the external seed belt or disable the station's
+starter ports and remove their first belt segments. Leave the regular return
+and product belts intact. Priority is **not** an automatic one-shot cutoff.
+Allow time and extra stock for belts and machine buffers to fill; startup
+inventory is not counted as a steady input or as manufactured output.
+
 ## Cargo piles and lab towers
 
 The generated ILS and PLS records explicitly select the modeled outgoing cargo
@@ -172,7 +205,7 @@ examples; no game assets, generators or example blueprints are bundled.
   — belt and sorter connection conventions. Copyright (c) 2026 ovitente.
 - [hanazuki/dsp-blueprints](https://github.com/hanazuki/dsp-blueprints)
   and [direvus/dyson-sphere-program-blueprints](https://github.com/direvus/dyson-sphere-program-blueprints)
-  — observed station, distributor, spray coater and sorter positions in published exports.
+  — observed station, distributor, splitter, spray coater and sorter positions in published exports.
   Copyright (c) 2022 Kasumi Hanazuki; Copyright (c) 2026 Brendan Jurd.
 
 The MIT permission notice for these references follows:

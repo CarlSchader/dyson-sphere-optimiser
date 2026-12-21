@@ -45,7 +45,7 @@ class SprayTests(unittest.TestCase):
 
     def test_research_and_equipment_gates(self):
         self.assertEqual({i: (m.model, m.kw) for i, m in AUX_MACHINES.items()},
-                         {2313: (120, 90), 2101: (51, 0), 2107: (371, 18)})
+                         {2020: (38, 0), 2313: (120, 90), 2101: (51, 0), 2107: (371, 18)})
         for tier, delivery, profile, message in (
             (1, 'belt', RESEARCH['early'], 'locked'),
             (3, 'belt', RESEARCH['mid'], 'Mk.III.*locked'),
