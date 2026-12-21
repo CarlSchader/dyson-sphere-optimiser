@@ -14,8 +14,10 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual([Upgrades(station_stacking=n).station_stack for n in range(4)], [1, 2, 3, 4])
         self.assertEqual([(Upgrades(n).pile_load, Upgrades(n).pile_unload) for n in range(7)],
                          [(2, 1), (2, 2), (3, 2), (3, 3), (4, 3), (4, 4), (4, 4)])
-        self.assertEqual([r.upgrades for r in RESEARCH.values()],
-                         [Upgrades(), Upgrades(0, 0, 2), Upgrades(5, 0, 5), Upgrades(6, 3, 6)])
+        self.assertEqual({name: r.upgrades for name, r in RESEARCH.items()}, {
+            'early': Upgrades(), 'mid': Upgrades(0, 0, 2), 'late': Upgrades(5, 0, 5),
+            'all': Upgrades(6, 3, 6), 'all-no-fog-machines': Upgrades(6, 3, 6),
+        })
         for fields in ({'pile_sorter': -1}, {'pile_sorter': 7}, {'station_stacking': 4},
                        {'vertical_construction': 7}, {'station_stacking': True}, {'pile_sorter': 1.0}):
             with self.subTest(fields=fields), self.assertRaises(ValueError):

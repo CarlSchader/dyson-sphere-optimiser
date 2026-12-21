@@ -215,7 +215,7 @@ class Research:
         return self._change(techs, False)
 
 
-# Recipes available before research; the four presets are cumulative.
+# Recipes available before research; build the four cumulative progression snapshots first.
 _BASE = frozenset({1, 2, 3, 4, 5, 6, 50})
 RESEARCH: dict[str, Research] = {}
 _recipes = _BASE
@@ -225,3 +225,6 @@ for _preset, _level, _upgrades in (
 ):
     _recipes |= frozenset(r for _, _, tier, ids in TECH_DATA if tier == _preset for r in ids)
     RESEARCH[_preset] = Research(_equipment(_recipes), _recipes, MASS_LIMITS[_level], _upgrades)
+
+# Keep endgame research and upgrades; omit only the three hidden production machines.
+RESEARCH['all-no-fog-machines'] = RESEARCH['all'].without_technologies(1901, 1902, 1903)

@@ -69,7 +69,8 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(STATION_SLOTS, {"pls": 4, "ils": 5})
         self.assertEqual(STATION_STORAGE, {"pls": 5000, "ils": 10000})
         self.assertEqual(MASS_LIMITS, {1: 150, 2: 300, 3: 900, 4: 3600, 5: None, 6: None})
-        self.assertEqual([r.limit for r in RESEARCH.values()], [150, 900, 3600, None])
+        limits = {name: preset.limit for name, preset in RESEARCH.items()}
+        self.assertEqual(limits, {"early": 150, "mid": 900, "late": 3600, "all": None, "all-no-fog-machines": None})
 
     def test_unlock_progression_and_station_gates(self):
         early, mid, late, full = (RESEARCH[name] for name in ("early", "mid", "late", "all"))
@@ -84,6 +85,17 @@ class CatalogTests(unittest.TestCase):
         self.assertNotIn(2318, late.machines)
         self.assertEqual(full.machines, set(MACHINES))
         self.assertEqual(full.recipes, set(RECIPES))
+
+    def test_all_no_fog_machines_removes_exactly_three_production_unlocks(self):
+        full = RESEARCH["all"]
+        ordinary = RESEARCH["all-no-fog-machines"]
+        self.assertEqual(ordinary, full.without_technologies(1901, 1902, 1903))
+        self.assertEqual(ordinary.machines, full.machines - {2902, 2318, 2319})
+        self.assertEqual(ordinary.recipes, full.recipes - {153, 154, 155})
+        self.assertEqual(ordinary.upgrades, full.upgrades)
+        self.assertIsNone(ordinary.limit)
+        self.assertTrue({75, 156, 162} <= ordinary.recipes)  # white matrix, strange rod, Dark Fog Lens
+        self.assertEqual(ordinary.with_technologies(1901, 1902, 1903), full)
 
     def test_targeted_technology_overrides(self):
         mid = RESEARCH["mid"]

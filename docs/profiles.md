@@ -82,7 +82,10 @@ For a shorter file that intentionally tracks a preset, supply `version` and
 }
 ```
 
-`base` is `early`, `mid`, `late` or `all`. `unlock` and `lock` use technology
+`base` is `early`, `mid`, `late`, `all` or `all-no-fog-machines`. The last is
+identical to `"base": "all", "lock": [1901, 1902, 1903]`: it keeps all upgrade
+levels and the unlimited facility limit, but omits the three Dark Fog production
+machines and their crafting recipes. `unlock` and `lock` use technology
 IDs or names from `--list techs`, not recipe IDs. The loader applies unlocks,
 then locks, then any explicit levels. `mass_construction` is a level from 1
 to 6; omitted levels keep the resolved setting. As with CLI overrides, this

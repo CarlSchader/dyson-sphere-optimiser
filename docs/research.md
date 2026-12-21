@@ -4,7 +4,7 @@ The catalog targets **Dyson Sphere Program 0.10.35.29659**. It contains 175 item
 
 ## Choose research to match your save
 
-A preset describes **what you can build and what you can manufacture**, not just which assemblers you have. These cumulative snapshots are conveniences, not a save reader or claims about a mandatory research path.
+A preset describes **what you can build and what you can manufacture**, not just which assemblers you have. The four progression snapshots (`early` through `all`) and the endgame equipment variant below are conveniences, not a save reader or claims about a mandatory research path.
 
 | Preset | Representative unlocks | Mass Construction / facilities per paste |
 | --- | --- | --- |
@@ -12,8 +12,9 @@ A preset describes **what you can build and what you can manufacture**, not just
 | `mid` | Crafting techs available through red-matrix research, including Mk.II assembler, oil refining, chemical plant, processor, structure matrix and **PLS**. The tech for PLS also unlocks Mk.III belts; Mk.III sorters come with Mk.II belts. | III / 900 |
 | `late` | Through purple-matrix research, including Mk.III assembler, plane smelter, quantum chemical plant, collider, pile sorter, **ILS** and gravity matrix. No special Dark Fog machines or universe matrix. | IV / 3,600 |
 | `all` (default) | Every cataloged recipe/equipment unlock, including green-matrix and hidden Dark Fog technology. | VI / unlimited |
+| `all-no-fog-machines` | Everything in `all` except the Self-evolution Lab, Re-composing Assembler and Negentropy Smelter and their three crafting recipes. Dark Fog Lens, Strange Annihilation Fuel Rod and Universe Matrix remain available. | VI / unlimited |
 
-`generate()` and the CLI assume `all` unless given a preset or research profile. This also applies to `--list` and `--export-research`. For normal late-game equipment without hidden unlocks, use `--research late`.
+`generate()` and the CLI assume `all` unless given a preset or research profile. This also applies to `--list` and `--export-research`. Use `--research all-no-fog-machines` for maximum research without the three Dark Fog production machines. It is exactly `--research all --lock-tech 1901 --lock-tech 1902 --lock-tech 1903`, not a way to disable every Dark Fog recipe. Use `--research late` instead for purple-matrix progression and its lower upgrade levels.
 
 Mass Construction levels I–VI allow **150, 300, 900, 3,600, unlimited, unlimited** facilities respectively. Each belt tile, sorter, pole, station and machine counts. Level VI removes the remaining foundation limit, not another facility limit. Presets assume Mass Construction I or better; the game does not permit pasting before that upgrade.
 
@@ -86,7 +87,7 @@ These are three **independent** capabilities. Researching one doesn't grant anot
 | `early` | 0 | 0 | 0 | 3 |
 | `mid` | 0 | 0 | 2 | 7 |
 | `late` | 5 | 0 | 5 | 13 |
-| `all` | 6 | 3 | 6 | 15 |
+| `all`, `all-no-fog-machines` | 6 | 3 | 6 | 15 |
 
 To model a save exactly, use `RESEARCH["late"].with_upgrades(pile_sorter=2, station_stacking=0, vertical_construction=3)`. Omitted fields keep the preset's levels. The command-line equivalents are `--pile-sorter-level`, `--station-stacking` and `--vertical-construction`; `--max-lab-height 1` requests flat labs even if their research allows taller stacks. `with_technologies(3313, 3704, 3801)` raises the relevant families to *at least* levels 3, 4 and 1. `without_technologies(3313)` caps the pile-sorter family at 2. The levels do not make a locked station, sorter or lab placeable.
 
