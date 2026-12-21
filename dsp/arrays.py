@@ -46,7 +46,7 @@ def _corridor(port: int) -> set[Cell]:
     return {(1 - port, 4)} | {(x, y) for y in range(4, 19)}
 
 
-def _supply(fan, station, items, inputs, spray, belt, sorter, upgrades, policy):
+def _supply(fan, station, items, inputs, coated, spray, belt, sorter, upgrades, policy):
     if not spray:
         return None, None
     # Reusing a slot takes a physical port, even if the item is also a feed.
@@ -63,7 +63,7 @@ def _supply(fan, station, items, inputs, spray, belt, sorter, upgrades, policy):
     buses = []
     for d in (1, -1):
         ys = [lane.y for a in fan.arms if a.direction == d
-              for item, lane in zip(items, a.lanes) if item in inputs]
+              for item, lane in zip(items, a.lanes) if item in coated]
         if ys:
             buses.append((d * 11, min(ys), max(ys)))
     source = array_spray.delivery(spray, belt, sorter, station=station, reuse_port=reuse,
@@ -131,10 +131,11 @@ def _warpers(fan, reuse, station, spray, supply, items, policy, belt, sorter):
 
 
 @lru_cache(maxsize=512)
-def _heads(ys, items, inputs, station, spray, belt, sorter, upgrades, policy, margin) -> tuple[_Head, ...]:
+def _heads(ys, items, inputs, coated, station, spray, belt, sorter, upgrades, policy,
+           margin) -> tuple[_Head, ...]:
     heads = []
     for fan in fanouts(ys, spray is not None):
-        supply, reuse = _supply(fan, station, items, inputs, spray, belt, sorter, upgrades, policy)
+        supply, reuse = _supply(fan, station, items, inputs, coated, spray, belt, sorter, upgrades, policy)
         service = _warpers(fan, reuse, station, spray, supply, items, policy, belt, sorter)
         if service is None:
             continue
@@ -147,7 +148,7 @@ def _heads(ys, items, inputs, station, spray, belt, sorter, upgrades, policy, ma
         counts = Counter({_HUB[station]: 1, 2201: len(arms),
                           belt.id: sum(len(lane.lead) for a in arms for lane in a.lanes)})
         if spray:
-            counts[2313] = len(arms) * sum(i in inputs for i in items)
+            counts[2313] = len(arms) * sum(i in coated for i in items)
         for extra in (supply, *feeds):
             if extra:
                 counts.update(extra.counts)
@@ -203,21 +204,24 @@ class Candidate:
     def arms(self) -> int:
         return len(self._head.fan.arms)
 
-    def row(self) -> layout.Row:
-        """Stamp the selected plan with fresh records and directed cargo links."""
-        head, line = self._head, self._line
-        left, bottom = self._left, head.bottom
+    def hub(self, fan: Fanout, reuse_port: int | None) -> Building:
+        """Bind this winning line's materials to a straight or folded fan-out."""
         requested = list(self._recipe.inputs)
-        ports = {lane.port: item if item in requested else 0 for a in head.fan.arms
-                 for item, lane in zip(line.items, a.lanes)}
-        if head.reuse_port is not None:
+        ports = {lane.port: item if item in requested else 0 for a in fan.arms
+                 for item, lane in zip(self._line.items, a.lanes, strict=True)}
+        if reuse_port is not None:
             if self._spray.item not in requested:
                 requested.append(self._spray.item)
-            ports[head.reuse_port] = self._spray.item
+            ports[reuse_port] = self._spray.item
         settings = station_params(self._station, requested, list(self._recipe.outputs), ports,
                                   output_stack=self._stack)
         hub = MACHINES[_HUB[self._station]]
-        buildings = [Building(hub.id, hub.model, 0, 0, params=settings)]
+        return Building(hub.id, hub.model, 0, 0, params=settings)
+
+    def row(self) -> layout.Row:
+        """Stamp the selected plan with fresh records and directed cargo links."""
+        head, line = self._head, self._line
+        buildings = [self.hub(head.fan, head.reuse_port)]
         for arm in head.fan.arms:
             buildings.append(Building(2201, MACHINES[2201].model, *arm.tower))
             indices = []
@@ -231,26 +235,33 @@ class Candidate:
                 first, _ = belt_path(buildings, self._belt, path, item, demand, 0, lane.port)
                 indices.append({x: first + (len(lane.lead) + x if demand else end - x)
                                 for x in range(end + 1)})
-                if demand and self._spray:
+                # The coater faces away from the station even on a returning
+                # belt. It lies between the hub and *all* sorter contacts.
+                if self._spray and self._spray.coats(self._recipe, item):
                     buildings.append(coater(d * 12, lane.y, 90 if d == 1 else 270))
             line.append_to(buildings, arm.x, arm.y, d, tuple(indices))
-        exposed = []
-        for service in (head.supply, *head.warps):
-            if service:
-                service.append_to(buildings)
-                exposed.extend(service.ports(left, bottom))
-        if head.stock:
-            for b in buildings:
-                if b.item == 2104 and (b.x, b.y) in head.stock:
-                    warpers.stock(b)
-        for b in buildings:
-            b.x -= left
-            b.y -= bottom
-            if b.x2 is not None:
-                b.x2 -= left
-                b.y2 -= bottom
+        exposed = finish(buildings, head.supply, head.warps, head.stock, self._left, head.bottom)
         e = self.estimate
-        return layout.Row(e.width, e.height, e.capacity, e.counts.copy(), buildings, tuple(exposed))
+        return layout.Row(e.width, e.height, e.capacity, e.counts.copy(), buildings, exposed,
+                          output_coaters=e.output_coaters)
+
+
+def finish(buildings, supply, feeds, stock, left, bottom) -> tuple[str, ...]:
+    """Install station services at the hub origin, then shift the entire stamp."""
+    exposed = []
+    for service in (supply, *feeds):
+        if service:
+            service.append_to(buildings)
+            exposed.extend(service.ports(left, bottom))
+    for b in buildings:
+        if b.item == 2104 and (b.x, b.y) in stock:
+            warpers.stock(b)
+        b.x -= left
+        b.y -= bottom
+        if b.x2 is not None:
+            b.x2 -= left
+            b.y2 -= bottom
+    return tuple(exposed)
 
 
 def candidates(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine, station: str, *,
@@ -261,9 +272,16 @@ def candidates(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
     inputs = frozenset(recipe.inputs)
     lines = array_lines.options(recipe, machine, belt, sorter, station, spray=spray,
                                 upgrades=upgrades, max_lab_height=max_lab_height)
+    # An inherited machine effect still applies to the line, but needs no
+    # cargo crossing, coating power, delivery hardware or port of its own.
+    if spray and not spray.needs_supply(recipe):
+        spray = None
+    coated = frozenset(i for i in (*recipe.inputs, *recipe.outputs) if spray and spray.coats(recipe, i))
+    spray_cost = spray.per_cycle(recipe) if spray else None
     for line in lines:
-        heads = _heads(line.ys, line.items, inputs, station, spray, belt, sorter, upgrades,
+        heads = _heads(line.ys, line.items, inputs, coated, station, spray, belt, sorter, upgrades,
                        warpers, 7 if line.lab_layers else 6)
+        returns = sum(i in coated and i in recipe.outputs for i in line.items)
         for head in heads:
             arms = head.fan.arms
             n = len(arms)
@@ -275,11 +293,12 @@ def candidates(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
                 continue
             rate = n * line.capacity
             if head.supply:
-                rate = min(rate, head.supply.max_rate / spray.per_cycle(recipe))
+                rate = min(rate, head.supply.max_rate / spray_cost)
             left = head.left
             if any(a.x < 0 for a in arms):
                 left = min(left, -arms[0].x - line.width)
             right = max(head.right, arms[0].x + line.width)
-            score = layout.Estimate(right - left, head.top - head.bottom, rate, counts)
+            score = layout.Estimate(right - left, head.top - head.bottom, rate, counts,
+                                    output_coaters=n * returns)
             yield Candidate(score, line.count * n, line.lab_layers * n, head, line, recipe,
                             station, belt, spray, upgrades.station_stack, left)

@@ -23,8 +23,11 @@ That permits 3,600 cycles/min per line. Mk.III extra products turns those
 cycles into **4,500 Processors/min per line**, or **18,000/min** overall.
 The four return belts are *rated* at 28,800/min; the larger number is not
 the production rate. Supply 28,800/min of each component and connect the
-labelled external input for 960/min of Proliferator Mk.III. The ILS can
-request warpers in a regular slot without using a thirteenth port.
+labelled external input for 1,260/min of Proliferator Mk.III. This includes
+coating all 18,000 outgoing Processors, which does not boost their production.
+Use `--spray-target inputs` to omit the four return coaters and reduce demand
+to 960/min. The ILS can request warpers in a regular slot without using a
+thirteenth port.
 
 Other direct examples with all research, one ILS, and no spray:
 
@@ -89,8 +92,12 @@ respect the displayed repeat pitches.
 
 ## Shared services
 
-Every physical ingredient lane in a sprayed array crosses a coater before
-its first machine. `dsp/array_spray.py` feeds all of them from **one** source
+Every selected physical lane crosses a coater on the station side of all
+its machines: before the first pickup on an ingredient feed, after the last
+discharge on a return. Duplicate belts and co-products use separate coaters;
+fully pre-coated ingredients don't need another one. A stage inheriting its
+entire bonus with no local coating needs no spray source or self-loop.
+`dsp/array_spray.py` feeds the local coaters from **one** source
 via elevated transverse belts, routed around the south edge for a second
 crossing. Its cap applies to the whole array, including any box extraction
 or self-feed constraint. The logistics option can reuse a matching station
@@ -104,7 +111,8 @@ spray-only ILS. A manual feed or distributor uses an incoming port and may
 reduce the number of full arms. For example, forcing `--warpers box` in the
 iron example leaves five complete lines producing 36,000/min. See [station
 allocation](station-allocation.md) for repeated stamps, simultaneous caps,
-and the footprint-then-buildings tie-break.
+and the footprint-then-buildings tie-break. The optional [compaction pass](compact.md)
+can then refold eligible station arrays without changing their rates.
 
 `tests/test_arrays.py` reads back saturated arrays, follows all twelve
 chains to their actual station sockets, checks power and per-belt loads,

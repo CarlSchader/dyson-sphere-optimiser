@@ -173,6 +173,32 @@ class ArrayTests(unittest.TestCase):
         self.assertTrue(any(p.arms == 4 for p in opts))
         self.assertEqual(max(p.estimate.capacity for p in opts), 270)
 
+    def test_output_coater_counts_include_duplicate_belts_and_coproducts(self):
+        # The extra-products variant may duplicate the output lane, with a
+        # separate physical coater for each bank and one shared input coater.
+        spray = Spray(3, "extra", "belt", True, target="both")
+        split = next(c for c in options(1, 2319, spray=spray)
+                     if c.arms == 4 and c.estimate.output_coaters == 8)
+        tile = split.row()
+        self.assertEqual(tile.output_coaters, 8)
+        self.assertEqual(tile.counts[2313], 13)  # 8 outgoing, 4 incoming, 1 self-feed
+        self.assertEqual(tile.counts, Counter(b.item for b in tile.buildings))
+        for rid, mid in ((16, 2308), (32, 2317)):
+            returns = Spray(3, "off", "box", target="outputs")
+            tile = best(rid, mid, spray=returns).row()
+            self.assertEqual((tile.counts[2313], tile.output_coaters), (8, 8))
+            self.assertEqual(tile.capacity, best(rid, mid).estimate.capacity)
+
+    def test_inherited_effect_has_no_local_delivery_or_repaint(self):
+        inherited = Spray(3, "extra", "box", True, precoated=((1301, 1), (1302, 1)))
+        tile = best(51, 2318, spray=inherited).row()
+        self.assertEqual(tile.capacity * inherited.yield_factor, 18000)
+        self.assertEqual(tile.output_coaters, 0)
+        self.assertFalse({2313, 2101, 2107} & tile.counts.keys())
+        partial = Spray(3, "extra", "belt", target="both", precoated=((1301, 1),))
+        tile = best(51, 2318, spray=partial).row()
+        self.assertEqual((tile.counts[2313], tile.output_coaters), (8, 4))
+
     def test_coproduct_ports_and_paste_limit(self):
         for rid, mid in ((16, 2308), (32, 2317)):
             candidate = best(rid, mid)

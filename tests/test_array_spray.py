@@ -77,6 +77,56 @@ class ArraySprayTests(unittest.TestCase):
         self.assertEqual(edge.input_from_slot, 2)
         self.assertTrue(all(any(b.x == -2 and b.y == y for b in bs) for y in range(4, 19)))
 
+    def test_variable_height_compact_bus_preserves_source_and_rates(self):
+        for delivery_kind, feedback, top in product(("ils", "pls", "box", "belt", "reuse"),
+                                                     (False, True), (3, 24, 35)):
+            kind = "ils" if delivery_kind == "reuse" else delivery_kind
+            port = 1 if delivery_kind == "reuse" else None
+            spray = Spray(3, "extra", kind, feedback)
+            with self.subTest(kind=delivery_kind, self_feed=feedback, high=top):
+                poles = ((7, top - 3),)
+                kwargs = dict(station="ils", reuse_port=port, towers=poles, upgrades=Upgrades(5, 3))
+                standard = delivery(spray, MACHINES[2003], MACHINES[2014], buses=((11, -3, 3),), **kwargs)
+                feed = delivery(spray, MACHINES[2003], MACHINES[2014], buses=((11, -24, top),),
+                                compact=True, clear_y=top, **kwargs)
+                self.assertEqual(feed.max_rate, standard.max_rate)
+                params = station_params("ils", [1143] if port else [], [], {1: 1143} if port else {})
+                bs = [Building(2104, 50, 0, 0, params=params)]
+                feed.append_to(bs)
+                self.assertEqual(Counter(b.item for b in bs[1:]), feed.counts)
+                self.assertTrue(all(feed.left <= b.x < feed.right and feed.bottom <= b.y < feed.top
+                                    for b in bs[1:]))
+                # The approach stays clear for ground-level cargo and all
+                # machine turns are east of x=15. The optional reuse port is
+                # the one vertical ground path explicitly reserved by the host.
+                self.assertTrue(all(b.x < 15 and (b.y > top or b.z == 1 or port and b.x == 0)
+                                    for b in bs[1:]))
+                bus = {b.y for b in bs if b.item == 2003 and b.x == 11 and b.z == 1}
+                self.assertTrue(set(range(-24, top + 2)) <= bus)
+                terminal, = [b for b in bs if b.item == 2003 and b.x == 11 and b.output == -1]
+                self.assertEqual((terminal.y, terminal.z, terminal.yaw), (-24, 1, 180))
+                if feed.source:
+                    self.assertGreaterEqual(feed.source[1], 27)
+                    self.assertGreaterEqual(feed.top - feed.bottom, feed.source[1] + 27)
+                reached = set(poles)
+                for site in reversed(feed.towers):
+                    self.assertTrue(any(3 <= hypot(site[0] - x, site[1] - y) <= 17 for x, y in reached))
+                    reached.add(site)
+                for b in bs[1:]:
+                    if b.item not in (2003, 2201):
+                        self.assertTrue(any(hypot(b.x - x, b.y - y) < 8.34 for x, y in reached))
+
+    def test_compact_rejects_obstructed_or_unpowered_services(self):
+        args = Spray(3, "extra", "box"), MACHINES[2003], MACHINES[2014]
+        kwargs = dict(station="ils", reuse_port=None, buses=((11, -24, 24),), towers=((7, 21),))
+        with self.assertRaisesRegex(ValueError, "bus"):
+            delivery(*args, **kwargs)  # regular arrays still have the old bounds
+        with self.assertRaisesRegex(ValueError, "compact"):
+            delivery(*args, compact=True, clear_y=23, **kwargs)
+        kwargs["towers"] = ((7, -21),)
+        with self.assertRaisesRegex(ValueError, "tower"):
+            delivery(*args, compact=True, clear_y=24, **kwargs)
+
     def test_source_limits_are_per_array_not_per_arm(self):
         # Yellow belts carry 360 unstacked per minute or 1440 from a maxed
         # station. A Mk.I box arm still extracts only 90.
