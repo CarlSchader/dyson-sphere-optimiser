@@ -21,6 +21,7 @@ from .catalog import Machine
 from .chain import Plan
 
 if TYPE_CHECKING:
+    from .layout import Row
     from .shared import Candidate
 
 
@@ -37,12 +38,16 @@ class Tile:
     variant: int | None = None
     shared: Candidate | None = None
     lab_layers: tuple[int, ...] = ()  # count is horizontal bases; capacity includes every layer
+    stations: int = 0  # physical PLS + ILS, including auxiliaries, per stamp
+    delivery: str | None = None
+    array: object | None = None
+    fitted: Row | None = None
 
     def run(self, demand: Fraction, objective: str) -> Choice:
         n = math.ceil(demand / self.capacity)
         # Throughput has already been maximized; break ties by building count.
         primary = {"footprint": self.footprint, "power": self.power}.get(objective, self.buildings)
-        return Choice(n * primary, n * self.buildings, n * self.footprint, n, ((self, n),))
+        return Choice(n * primary, n * self.buildings, n * self.footprint, n, ((self, n),), n * self.stations)
 
 
 @dataclass(frozen=True, order=True)
@@ -54,11 +59,12 @@ class Choice:
     footprint: int = 0
     placements: int = 0
     runs: tuple[tuple[Tile, int], ...] = field(default=(), compare=False)
+    stations: int = field(default=0, compare=False)  # constraint, not an objective
 
     def __add__(self, other: Choice) -> Choice:
         return Choice(self.primary + other.primary, self.buildings + other.buildings,
                       self.footprint + other.footprint, self.placements + other.placements,
-                      self.runs + other.runs)
+                      self.runs + other.runs, self.stations + other.stations)
 
 
 def _frontier(states: Iterable[Choice]) -> list[Choice]:
@@ -87,6 +93,18 @@ class Family:
         if key not in self.cache:
             self.cache[key] = _frontier(t.run(demand, objective) for t in self.tiles)
         return self.cache[key]
+
+    @cached_property
+    def station_rates(self) -> list[tuple[Fraction, int, int]]:
+        from ._station_allocation import family_rates
+
+        return family_rates(self, dual=False)
+
+    @cached_property
+    def dual_rates(self) -> list[tuple[Fraction, int, int]]:
+        from ._station_allocation import family_rates
+
+        return family_rates(self, dual=True)
 
     @cached_property
     def rates(self) -> list[tuple[Fraction, int]]:
@@ -136,15 +154,24 @@ class Factory:
         values = []
         for options in self.nodes:
             possible = (
-                price(block) + sum((values[i] for i in block.dependencies), zero)
+                cost + sum((values[i] for i in block.dependencies), zero)
                 for block in options if all(values[i] is not None for i in block.dependencies)
+                if (cost := price(block)) is not None
             )
             values.append(min(possible, default=None))
         if any(values[i] is None for i in self.roots):
             return None
         return sum((values[i] for i in self.roots), zero)
 
-    def max_rate(self, budget: int, cap: Fraction | None) -> Fraction:
+    def max_rate(self, budget: int | None, cap: Fraction | None, max_stations: int | None = None) -> Fraction:
+        if max_stations is not None:
+            from ._station_allocation import max_rate
+
+            return max_rate(self, budget, cap, max_stations)
+        if budget is None:
+            if cap is None:
+                raise ValueError("throughput needs a building, station or supply limit")
+            return cap
         rates = {b: [(r / b.demand, n) for r, n in b.family.rates]
                  for options in self.nodes for b in options}
         if cap is not None and self._best(
@@ -169,7 +196,13 @@ class Factory:
             raise ValueError("building budget is too small for a complete factory")
         return Fraction(low, scale)
 
-    def choose(self, rate: Fraction, objective: str, budget: int | None) -> Choice:
+    def choose(self, rate: Fraction, objective: str, budget: int | None,
+               max_stations: int | None = None) -> Choice:
+        if max_stations is not None:
+            from ._station_allocation import choose
+
+            return choose(self, rate, objective, budget, max_stations)
+
         def options(block):
             return block.family.options(block.demand * rate, objective)
 
