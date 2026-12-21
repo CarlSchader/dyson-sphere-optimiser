@@ -21,9 +21,9 @@ The exporter has no third-party runtime dependencies. It targets catalog version
 
 PLS uses four local slots; ILS uses five with matching local and remote modes.
 Each product supply slot and ordinary ingredient demand slot requests the
-vanilla maximum (10,000 per PLS item, 20,000 per ILS item). Proliferator
-demand stays at the base amount (5,000 PLS or 10,000 ILS), and Space Warper
-demand requests 2,000. These exceptions apply only to inputs: factories making
+vanilla maximum (10,000 per PLS item, 20,000 per ILS item). Both types request
+2,000 per incoming proliferator tier and 500 per Space Warper demand slot,
+including dedicated and reused stations. Only inputs are capped: factories making
 proliferator or warpers still request maximum storage for their products.
 Actual storage is limited by capacity research in the destination save.
 Drone range is planet-wide; vessels have unlimited range and require warpers

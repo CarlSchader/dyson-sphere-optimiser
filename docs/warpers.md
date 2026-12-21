@@ -22,10 +22,11 @@ python3 -m dsp 'Iron Ingot' --station ils --warpers box --format report
 | `box` | Use an incoming belt from a filtered Depot Mk.I with a Logistics Distributor set to demand Space Warpers. Supply logistics bots and a provider in range. The blueprint includes a sorter and adds a Tesla Tower if needed. |
 | `auto` | Prefer storage. If it is full, use the smaller manual inlet when there is a clear port. A box needs the same belt approach plus more buildings and clearance, so it cannot improve that choice. PLS-only plans need nothing. |
 
-A newly requested storage slot allows 2,000 Space Warpers, enough for a full
-max-capacity vessel; lower that buffer in the game if preferred. A station
-already handling Space Warpers keeps its original quantity and supply/demand
-mode. Even a factory **producing** Space Warpers can refill its tank internally.
+A new demand slot requests **500 Space Warpers** in regular storage. This
+buffer is separate from the dedicated 50-warper tank. A station already
+handling Space Warpers keeps its original quantity and supply/demand mode.
+A factory **producing** Space Warpers still requests maximum output storage
+and can refill its tank internally.
 Do not add a loop from the station back to itself. With an external feed, the
 belt enters an input port with no outgoing storage binding. Such a feed is
 service traffic, never a product-return belt. It needs actual Space Warpers;

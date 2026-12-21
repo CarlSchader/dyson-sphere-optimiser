@@ -1,6 +1,6 @@
 """DSP logistics station storage, belt bindings and transport settings."""
 
-from .catalog import ITEMS, STATION_MAX_STORAGE, STATION_SLOTS, STATION_STORAGE
+from .catalog import ITEMS, STATION_MAX_STORAGE, STATION_SLOTS
 from .proliferation import SPRAY_ITEMS
 
 # Center-to-center repeat pitch in grid cells including low-latitude margin.
@@ -23,9 +23,9 @@ def storage_slot(kind: str, item: int, *, demand: bool) -> tuple[int, ...]:
     logic = _DEMAND if demand else _SUPPLY
     limit = STATION_MAX_STORAGE[kind]
     if demand and item in SPRAY_ITEMS:
-        limit = STATION_STORAGE[kind]
+        limit = 2_000
     elif demand and item == WARPER:
-        limit = 2_000  # One fully loaded max-level vessel.
+        limit = 500
     return item, logic, logic if kind == "ils" else 0, limit, 0, 0
 
 

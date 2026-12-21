@@ -58,17 +58,31 @@ class StationTests(unittest.TestCase):
         self.assertEqual(p[330:332], (1, 0))
 
     def test_storage_exceptions_apply_only_to_demand(self):
-        for kind, base, maximum in [('pls', 5_000, 10_000), ('ils', 10_000, 20_000)]:
+        for kind, maximum in [('pls', 10_000), ('ils', 20_000)]:
             items = [1141, 1142, 1143, 1210]
             incoming = station_params(kind, items, [], {})
             outgoing = station_params(kind, [], items, {})
-            self.assertEqual(incoming[3:24:6], (base, base, base, 2_000))
+            self.assertEqual(incoming[3:24:6], (2_000, 2_000, 2_000, 500))
             self.assertEqual(outgoing[3:24:6], (maximum,) * 4)
             self.assertEqual(incoming[1:24:6], (2,) * 4)
             self.assertEqual(outgoing[1:24:6], (1,) * 4)
 
+    def test_encoded_reused_station_limits_for_each_spray_tier(self):
+        for kind, maximum in [('pls', 10_000), ('ils', 20_000)]:
+            for tier in (1, 2, 3):
+                with self.subTest(station=kind, tier=tier):
+                    factory = generate('Circuit Board', 120, station=kind, search='rows',
+                                       proliferator=tier, spray_mode='speed', spray_delivery=kind,
+                                       warpers='auto')
+                    (_, _, p), = logistics_records(factory.modules[0].blueprint)
+                    limits = {p[i]: p[i + 3] for i in range(0, 30, 6) if p[i]}
+                    expected = {1101: maximum, 1104: maximum, 1301: maximum, 1140 + tier: 2_000}
+                    if kind == 'ils':
+                        expected[1210] = 500
+                    self.assertEqual(limits, expected)
+
     def test_encoded_product_and_service_slots_use_different_limits(self):
-        for kind, base, maximum in [('pls', 5_000, 10_000), ('ils', 10_000, 20_000)]:
+        for kind, maximum in [('pls', 10_000), ('ils', 20_000)]:
             with self.subTest(station=kind):
                 # Mk.III is both the manufactured item and a separate spray feed.
                 factory = generate(1143, 60, station=kind, search='rows', warpers='auto',
@@ -76,9 +90,9 @@ class StationTests(unittest.TestCase):
                 records = list(logistics_records(factory.combined_blueprint()))
                 slots = [(p[i], p[i + 1], p[i + 3]) for _, _, p in records
                          for i in range(0, 30, 6) if p[i]]
-                expected = [(1142, 2, base), (1124, 2, maximum), (1143, 1, maximum), (1143, 2, base)]
+                expected = [(1142, 2, 2_000), (1124, 2, maximum), (1143, 1, maximum), (1143, 2, 2_000)]
                 if kind == 'ils':
-                    expected += [(1210, 2, 2_000)] * 2
+                    expected += [(1210, 2, 500)] * 2
                 self.assertCountEqual(slots, expected)
 
                 # Automatic warper service must not replace the factory's supply slot.

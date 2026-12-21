@@ -36,7 +36,7 @@ class WarperTests(unittest.TestCase):
         self.assertEqual(result.counts, row.counts)
         self.assertEqual(result.buildings[1:], row.buildings[1:])
         old = row.buildings[0].params
-        self.assertEqual(result.buildings[0].params, old[:18] + (1210, 2, 2, 2000) + old[22:])
+        self.assertEqual(result.buildings[0].params, old[:18] + (1210, 2, 2, 500) + old[22:])
         self.assertEqual(fit(result, 'auto'), result)
         self.assertEqual(fit(row, 'none'), row)
         self.assertEqual(fit(stamp(station='pls'), 'auto'), stamp(station='pls'))
