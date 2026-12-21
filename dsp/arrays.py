@@ -1,0 +1,285 @@
+"""Several independent production lines on one station's twelve ports.
+
+A candidate shares one cargo hub, one optional spray source and one power
+network. Ports, arm counts, supply limits and station settings are computed
+before the optimizer chooses how often to paste it. See docs/arrays.md.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Iterator
+from dataclasses import dataclass
+from fractions import Fraction
+from functools import lru_cache
+
+from . import array_lines, array_spray, layout, warpers
+from ._fanout import Cell, Fanout, fanouts
+from .catalog import MACHINES, STATION_SLOTS, Machine, Recipe
+from .codec import Building
+from .proliferation import Spray
+from .stations import STATION_PITCH, station_params
+from .upgrades import Upgrades
+from .wiring import belt_path, coater
+
+_HUB = {"ils": 2104, "pls": 2103}
+
+
+@dataclass(frozen=True, slots=True)
+class _Head:
+    """Fixed services and approaches, independent of production-bank length."""
+    fan: Fanout
+    supply: array_spray.Delivery | None
+    reuse_port: int | None
+    warps: tuple[warpers.Feed, ...]
+    stock: tuple[Cell, ...]
+    counts: dict[int, int]
+    left: int
+    bottom: int
+    right: int
+    top: int
+
+
+def _corridor(port: int) -> set[Cell]:
+    # array_spray turns the west socket outward to clear a centre depot.
+    x = -2 if port == 2 else 1 - port
+    return {(1 - port, 4)} | {(x, y) for y in range(4, 19)}
+
+
+def _supply(fan, station, items, inputs, spray, belt, sorter, upgrades, policy):
+    if not spray:
+        return None, None
+    # Reusing a slot takes a physical port, even if the item is also a feed.
+    # A forced internal warper slot must still fit after reserving the spray.
+    needed = set(items) | {spray.item}
+    if station == "ils" and policy == "ils":
+        needed.add(1210)
+    reuse = None
+    if (station == spray.delivery and (spray.item not in items or spray.item in inputs)
+            and len(needed) <= STATION_SLOTS[station]):
+        ports = (2, 1, 0) if policy == "box" and station == "ils" else (1, 2, 0)
+        reuse = next((p for p in ports if p not in fan.ports
+                      and fan.occupied.isdisjoint(_corridor(p))), None)
+    buses = []
+    for d in (1, -1):
+        ys = [lane.y for a in fan.arms if a.direction == d
+              for item, lane in zip(items, a.lanes) if item in inputs]
+        if ys:
+            buses.append((d * 11, min(ys), max(ys)))
+    source = array_spray.delivery(spray, belt, sorter, station=station, reuse_port=reuse,
+                                  buses=tuple(buses), towers=tuple(a.tower for a in fan.arms),
+                                  upgrades=upgrades)
+    return source, reuse
+
+
+def _warp_port(fan: Fanout, reuse: int | None, kind: str):
+    """Outside-to-hub corridor and an optional powered distributor site."""
+    taken = set(fan.occupied)
+    if reuse is not None:
+        taken.update(_corridor(reuse))
+    for port in ((7, 1, 4) if kind == "box" else (7, 1, 4, 6, 8, 2, 0)):
+        if port in fan.ports or port == reuse:
+            continue
+        dx, dy = ((0, 1), (-1, 0), (0, -1))[port // 3]
+
+        def at(distance, offset):
+            return dx * distance + dy * offset, dy * distance - dx * offset
+
+        if any(at(d, 1 - port % 3) in taken for d in range(4, 8)):
+            continue
+        if kind == "belt":
+            return port, None
+        if any(at(d, j) in taken for d in range(5, 8) for j in (-1, 1)):
+            continue
+        for offset in (-3, 3):
+            tower = at(6, offset)
+            if tower not in taken:
+                return port, tower
+    return None
+
+
+def _warpers(fan, reuse, station, spray, supply, items, policy, belt, sorter):
+    """Every ILS, including a dedicated spray ILS, needs its own service."""
+    if policy == "none":
+        return (), ()
+    feeds = []
+    stock = []
+    if station == "ils":
+        stored = set(items)
+        if reuse is not None:
+            stored.add(spray.item)
+        fits = len(stored | {1210}) <= STATION_SLOTS[station]
+        if policy in ("auto", "ils") and fits:
+            stock.append((0, 0))
+        elif policy == "ils":
+            return None
+        else:
+            kind = "belt" if policy == "auto" else policy
+            service = _warp_port(fan, reuse, kind)
+            if not service:
+                return None
+            port, tower = service
+            feeds.append(warpers.plan(belt, sorter, port=port, kind=kind, tower=tower))
+    if supply and supply.source and spray.delivery == "ils":
+        if policy in ("auto", "ils"):
+            stock.append(supply.source)
+        else:
+            x, y = supply.source
+            tower = (x + 3, y + 6) if policy == "box" else None
+            feeds.append(warpers.plan(belt, sorter, hub=supply.source, port=1, kind=policy, tower=tower))
+    return tuple(feeds), tuple(stock)
+
+
+@lru_cache(maxsize=512)
+def _heads(ys, items, inputs, station, spray, belt, sorter, upgrades, policy, margin) -> tuple[_Head, ...]:
+    heads = []
+    for fan in fanouts(ys, spray is not None):
+        supply, reuse = _supply(fan, station, items, inputs, spray, belt, sorter, upgrades, policy)
+        service = _warpers(fan, reuse, station, spray, supply, items, policy, belt, sorter)
+        if service is None:
+            continue
+        feeds, stock = service
+        arms = fan.arms
+        pitch = STATION_PITCH[station]
+        left, right = -5, pitch - 5
+        bottom = min(a.y for a in arms) - margin
+        top = max(a.y for a in arms) + margin
+        counts = Counter({_HUB[station]: 1, 2201: len(arms),
+                          belt.id: sum(len(lane.lead) for a in arms for lane in a.lanes)})
+        if spray:
+            counts[2313] = len(arms) * sum(i in inputs for i in items)
+        for extra in (supply, *feeds):
+            if extra:
+                counts.update(extra.counts)
+                left, bottom = min(left, extra.left), min(bottom, extra.bottom)
+                right, top = max(right, extra.right), max(top, extra.top)
+        # The repeated centre spacing, not the hub's position within the
+        # tile, must meet the pitch. Packing dissimilar rows pads separately.
+        top = max(top, bottom + pitch)
+        heads.append(_Head(fan, supply, reuse, feeds, stock, dict(counts), left, bottom, right, top))
+    return tuple(_frontier(heads, belt.id))
+
+
+def _frontier(heads, belt_id):
+    """Drop approaches dominated for *every* line length, before scoring tiers.
+
+    Same arms, spray source and powered hardware give the same capacity,
+    stations and power. Compare fixed margins, height, expansion to the west
+    and building spend separately: none may increase, even under dual caps.
+    """
+    groups = {}
+    for h in heads:
+        hardware = frozenset((i, n) for i, n in h.counts.items() if i not in (belt_id, 2201))
+        key = len(h.fan.arms), hardware
+        metric = (sum(h.counts.values()), h.top - h.bottom, -h.left, h.right,
+                  any(a.x < 0 for a in h.fan.arms))
+        options = groups.setdefault(key, {})
+        if any(all(a <= b for a, b in zip(old, metric)) for old in options):
+            continue
+        for old in list(options):
+            if all(a <= b for a, b in zip(metric, old)):
+                del options[old]
+        options[metric] = h
+    for options in groups.values():
+        yield from options.values()
+
+
+@dataclass(frozen=True, slots=True)
+class Candidate:
+    estimate: layout.Estimate
+    count: int
+    lab_layers: tuple[int, ...]
+    _head: _Head
+    _line: array_lines.Line
+    _recipe: Recipe
+    _station: str
+    _belt: Machine
+    _spray: Spray | None
+    _stack: int
+    _left: int
+    warpers_fitted = True
+
+    @property
+    def arms(self) -> int:
+        return len(self._head.fan.arms)
+
+    def row(self) -> layout.Row:
+        """Stamp the selected plan with fresh records and directed cargo links."""
+        head, line = self._head, self._line
+        left, bottom = self._left, head.bottom
+        requested = list(self._recipe.inputs)
+        ports = {lane.port: item if item in requested else 0 for a in head.fan.arms
+                 for item, lane in zip(line.items, a.lanes)}
+        if head.reuse_port is not None:
+            if self._spray.item not in requested:
+                requested.append(self._spray.item)
+            ports[head.reuse_port] = self._spray.item
+        settings = station_params(self._station, requested, list(self._recipe.outputs), ports,
+                                  output_stack=self._stack)
+        hub = MACHINES[_HUB[self._station]]
+        buildings = [Building(hub.id, hub.model, 0, 0, params=settings)]
+        for arm in head.fan.arms:
+            buildings.append(Building(2201, MACHINES[2201].model, *arm.tower))
+            indices = []
+            d = arm.direction
+            for item, lane, end in zip(line.items, arm.lanes, line.ends, strict=True):
+                demand = item in self._recipe.inputs
+                path = list(lane.lead)
+                path.extend((arm.x + d * x, lane.y, 0) for x in range(end + 1))
+                if not demand:
+                    path.reverse()
+                first, _ = belt_path(buildings, self._belt, path, item, demand, 0, lane.port)
+                indices.append({x: first + (len(lane.lead) + x if demand else end - x)
+                                for x in range(end + 1)})
+                if demand and self._spray:
+                    buildings.append(coater(d * 12, lane.y, 90 if d == 1 else 270))
+            line.append_to(buildings, arm.x, arm.y, d, tuple(indices))
+        exposed = []
+        for service in (head.supply, *head.warps):
+            if service:
+                service.append_to(buildings)
+                exposed.extend(service.ports(left, bottom))
+        if head.stock:
+            for b in buildings:
+                if b.item == 2104 and (b.x, b.y) in head.stock:
+                    warpers.stock(b)
+        for b in buildings:
+            b.x -= left
+            b.y -= bottom
+            if b.x2 is not None:
+                b.x2 -= left
+                b.y2 -= bottom
+        e = self.estimate
+        return layout.Row(e.width, e.height, e.capacity, e.counts.copy(), buildings, tuple(exposed))
+
+
+def candidates(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine, station: str, *,
+               spray: Spray | None = None, upgrades: Upgrades = Upgrades(),
+               max_lab_height: int | None = None, warpers: str = "none",
+               limit: int | None = None) -> Iterator[Candidate]:
+    """Estimate each arm length/fan-out without materializing its long runs."""
+    inputs = frozenset(recipe.inputs)
+    lines = array_lines.options(recipe, machine, belt, sorter, station, spray=spray,
+                                upgrades=upgrades, max_lab_height=max_lab_height)
+    for line in lines:
+        heads = _heads(line.ys, line.items, inputs, station, spray, belt, sorter, upgrades,
+                       warpers, 7 if line.lab_layers else 6)
+        for head in heads:
+            arms = head.fan.arms
+            n = len(arms)
+            counts = head.counts.copy()
+            for item, count in line.counts.items():
+                counts[item] = counts.get(item, 0) + n * count
+            counts[belt.id] += n * sum(end + 1 for end in line.ends)
+            if limit is not None and sum(counts.values()) > limit:
+                continue
+            rate = n * line.capacity
+            if head.supply:
+                rate = min(rate, head.supply.max_rate / spray.per_cycle(recipe))
+            left = head.left
+            if any(a.x < 0 for a in arms):
+                left = min(left, -arms[0].x - line.width)
+            right = max(head.right, arms[0].x + line.width)
+            score = layout.Estimate(right - left, head.top - head.bottom, rate, counts)
+            yield Candidate(score, line.count * n, line.lab_layers * n, head, line, recipe,
+                            station, belt, spray, upgrades.station_stack, left)
