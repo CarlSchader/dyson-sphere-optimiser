@@ -102,11 +102,15 @@ class ChainTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "No supported recipe"):
             plan(1001, 1, ALL)
 
-    def test_reject_feedback_and_graph_cycles(self):
-        for item, recipe in ((1120, 58), (1109, 58), (1114, 121)):
-            with self.subTest(recipe=recipe), self.assertRaisesRegex(ValueError, "cycle"):
-                plan(item, 1, ALL, recipes={item: recipe})
-        # A cycle across distinct recipes is unsafe too, even without a self-loop.
+    def test_accept_positive_seeded_loop_but_reject_cross_module_cycles(self):
+        for item, rid in ((1120, 58), (1109, 58), (1114, 121)):
+            with self.subTest(recipe=rid):
+                stage, = plan(item, 1, ALL, recipes={item: rid}).stages
+                self.assertEqual(stage.outputs[item], 1)
+                self.assertEqual(stage.feedback.seed, 2)
+        with self.assertRaisesRegex(ValueError, 'cycle across modules'):
+            plan(1120, 1, ALL, inputs='raw', recipes={1120: 58, 1114: 121})
+        # A cycle across distinct recipes is unsafe even without a self-loop.
         with patch.dict(RECIPES, {1: replace(RECIPES[1], inputs={1201: 1})}):
             with self.assertRaisesRegex(ValueError, "cycle"):
                 plan(1201, 1, ALL, inputs="raw")
@@ -141,10 +145,10 @@ class ChainTests(unittest.TestCase):
                 for stage in p.stages:
                     self.assertGreater(stage.cycles, 0)
                     self.assertIsInstance(stage.cycles, Fraction)
-                    for i, n in stage.recipe.inputs.items():
+                    for i, n in stage.inputs.items():
                         inventory[i] -= stage.cycles * n
                         self.assertGreaterEqual(inventory[i], 0)
-                    for i, n in stage.recipe.outputs.items():
+                    for i, n in stage.outputs.items():
                         inventory[i] += stage.cycles * n
                 inventory[item] -= rate
                 self.assertEqual({i: n for i, n in inventory.items() if n}, p.surplus)

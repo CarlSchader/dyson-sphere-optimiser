@@ -109,8 +109,6 @@ class SprayTargetTests(unittest.TestCase):
 
     def test_every_direct_output_is_charged_even_on_speed_only_recipes(self):
         for recipe in RECIPES.values():
-            if not recipe.inputs.keys().isdisjoint(recipe.outputs):
-                continue
             item = next(iter(recipe.outputs))
             # Pin the recipe so Hydrogen/Graphene co-production really uses this machine.
             with self.subTest(recipe=recipe.id):
@@ -118,8 +116,8 @@ class SprayTargetTests(unittest.TestCase):
                 st, = p.stages
                 self.assertEqual(st.spray.mode, 'off')
                 self.assertEqual(painted(st), set(recipe.outputs))
-                self.assertEqual(st.spray_rate, st.cycles * sum(recipe.outputs.values()) / 60)
-                for i, n in recipe.inputs.items():
+                self.assertEqual(st.spray_rate, st.cycles * sum(st.outputs.values()) / 60)
+                for i, n in st.inputs.items():
                     self.assertEqual(p.imports[i], st.cycles * n + (st.spray_rate if i == 1143 else 0))
 
     def test_off_intent_cannot_disable_a_fully_sprayed_machine(self):

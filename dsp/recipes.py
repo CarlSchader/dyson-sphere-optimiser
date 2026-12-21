@@ -9,17 +9,23 @@ from itertools import count
 
 from .catalog import MACHINES, RECIPES, Recipe, Research
 from .chain import RAW, _depth, _validate_graph_args, plan
+from .feedback import external_inputs, feedback
 from .proliferation import SPRAY_ITEMS
 
 
-def _options(research: Research) -> dict[int, list[int]]:
-    """Accessible, feed-forward recipes in native (standard recipe first) order."""
+def _options(research: Research, pinned: frozenset[int]) -> dict[int, list[int]]:
+    """Standard routes plus only those seeded loops explicitly opted into."""
     kinds = {MACHINES[i].kind for i in research.machines}
     options = defaultdict(list)
     for r in RECIPES.values():
-        if r.id in research.recipes and r.kind in kinds and r.inputs.keys().isdisjoint(r.outputs):
-            for i in r.outputs:
-                options[i].append(r.id)
+        if r.id not in research.recipes or r.kind not in kinds:
+            continue
+        if not r.inputs.keys().isdisjoint(r.outputs) and not (
+            r.id in pinned and feedback(r) and 87 in research.recipes
+        ):
+            continue
+        for i in r.outputs:
+            options[i].append(r.id)
     return options
 
 
@@ -54,7 +60,7 @@ def _walk(product, depth, external, pinned, decisions, available):
             rid = choices[0]
         if rid is not None:
             selected[item] = rid
-            queue.extend((i, level + 1) for i in RECIPES[rid].inputs)
+            queue.extend((i, level + 1) for i in external_inputs(RECIPES[rid]))
     return selected, None
 
 
@@ -100,7 +106,7 @@ def alternatives(
     )
     depth = _depth(inputs)
     external = imports | optional_imports
-    available = _options(research)
+    available = _options(research, frozenset(pinned.values()))
     # Spray for coaters does not appear in the ingredient graph. Still treat
     # it as an external input if the recipe also needs it as an ingredient.
     required = imports - SPRAY_ITEMS

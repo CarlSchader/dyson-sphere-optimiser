@@ -10,6 +10,7 @@ from graphlib import CycleError, TopologicalSorter
 from itertools import product as combinations
 
 from .catalog import ITEMS, MACHINES, RECIPES, Recipe, Research
+from .feedback import Feedback, coupled_cycles, external_inputs, feedback, net_outputs
 from .proliferation import SPRAY_ITEMS, SPRAY_TARGETS, Spray, validate_spray
 
 
@@ -20,7 +21,25 @@ class Stage:
     spray: Spray | None = None
 
     @property
+    def feedback(self) -> Feedback | None:
+        return feedback(self.recipe)
+
+    @property
+    def inputs(self) -> dict[int, int]:
+        """Steady ingredients crossing the module boundary per craft."""
+        return external_inputs(self.recipe)
+
+    @property
     def outputs(self) -> dict[int, Fraction]:
+        """Exports per craft: after any yield bonus and the internal return split."""
+        return net_outputs(self.recipe, self.spray.yield_factor if self.spray else Fraction(1))
+
+    @property
+    def gross_inputs(self) -> dict[int, int]:
+        return self.recipe.inputs
+
+    @property
+    def gross_outputs(self) -> dict[int, Fraction]:
         factor = self.spray.yield_factor if self.spray else Fraction(1)
         return {i: n * factor for i, n in self.recipe.outputs.items()}
 
@@ -64,9 +83,12 @@ def _choose(item: int, override: int | None, research: Research, kinds: set[str]
     for recipe in available:
         if recipe.inputs.keys().isdisjoint(recipe.outputs):
             return recipe
-    # X-ray cracking and reformed refinement need a seeded recirculation loop.
-    # In particular, never count gross hydrogen or refined oil as net output.
-    raise ValueError(f"Recipe {available[0].id} ({available[0].name}) requires a feedback cycle")
+        if override is not None and feedback(recipe):
+            if 87 not in research.recipes:
+                raise ValueError(f'{recipe.name} feedback requires Splitter research (recipe 87)')
+            return recipe
+    raise ValueError(f'Recipe {available[0].id} ({available[0].name}) needs an explicitly selected, '
+                     'supported positive-net feedback cycle')
 
 
 def _select(
@@ -96,7 +118,7 @@ def _select(
             continue
         recipe = _choose(item, overrides.get(item, paired.get(item)), research, kinds)
         selected[item] = recipe
-        queue.extend((i, level + 1) for i in recipe.inputs)
+        queue.extend((i, level + 1) for i in external_inputs(recipe))
 
     for i in overrides.keys() - selected.keys():
         raise ValueError(f"Recipe override for {ITEMS[i]} is not used at this depth")
@@ -116,8 +138,10 @@ def _order(selected: dict[int, Recipe]) -> tuple[int, ...]:
             producers[item].append(recipe.id)
 
     graph = TopologicalSorter()
+    physical = {}
     for recipe in unique.values():
-        suppliers = [rid for i in recipe.inputs for rid in producers[i]]
+        suppliers = [rid for i in external_inputs(recipe) for rid in producers[i]]
+        physical[recipe.id] = suppliers
         # In reverse order, other suppliers of a shared output come first;
         # the designated recipe then covers only its remaining demand.
         primary = [selected[i].id for i in recipe.outputs if i in selected and selected[i] != recipe]
@@ -125,6 +149,14 @@ def _order(selected: dict[int, Recipe]) -> tuple[int, ...]:
     try:
         return tuple(graph.static_order())
     except CycleError as exc:
+        if any(feedback(r) for r in unique.values()):
+            # Coupled co-product *pricing* is allowed. Physical circulation
+            # across multiple modules needs a different startup design.
+            try:
+                return tuple(TopologicalSorter(physical).static_order())
+            except CycleError as physical_cycle:
+                raise ValueError(f'Recipe dependency cycle across modules: {physical_cycle.args[1]}; '
+                                 'change recipes or import an external feed') from None
         raise ValueError(f"Recipe dependency cycle: {exc.args[1]}; change recipes or imports") from None
 
 
@@ -165,6 +197,9 @@ def _validate_graph_args(product, research, imports, optional_imports, recipes):
 
 def _balance(product, rate, selected, order, policies):
     """Size material batches with known machine effects, excluding service consumables."""
+    if any(feedback(RECIPES[rid]) for rid in order):
+        cycles, need = coupled_cycles(product, rate, selected, order, policies)
+        return tuple(Stage(RECIPES[r], cycles[r], policies.get(r)) for r in order if cycles[r]), need
     stages = []
     need = defaultdict(Fraction, {product: Fraction(rate)})
     for rid in reversed(order):
@@ -188,7 +223,9 @@ def _balance(product, rate, selected, order, policies):
 
 def _effect(recipe, intent, inputs, sample):
     """Vanilla machines consume coated ingredients, not their own painted outputs."""
-    tier = min(inputs[i] for i in recipe.inputs)
+    # The returning branch is taken *before* any output coater. Its fresh
+    # unpainted discharge prevents an inherited whole-machine effect.
+    tier = 0 if feedback(recipe) else min(inputs[i] for i in recipe.inputs)
     native = 'extra' if recipe.productive else 'speed'
     if intent is None:
         return Spray(tier, native, sample.delivery, target='none') if tier else None
@@ -218,7 +255,7 @@ def _painted_plan(product, rate, selected, order, policies, research):
             validate_spray(RECIPES[rid], replace(intent, mode='off'), research)
         for item in RECIPES[rid].outputs:
             sources[item].add(paint)
-    items = sorted({item for rid in order for item in RECIPES[rid].inputs})
+    items = sorted({item for rid in order for item in external_inputs(RECIPES[rid])})
     certain = {}
     uncertain = {}
     for item in items:
@@ -241,9 +278,9 @@ def _painted_plan(product, rate, selected, order, policies, research):
                 stock[item][0] += amount
         for stage in stages:
             for item, n in stage.outputs.items():
-                tier = stage.spray.tier if stage.spray and stage.spray.coats(stage.recipe, item) else 0
+                tier = stage.spray.tier if stage.spray and stage.spray.coats(stage.recipe, item, demand=False) else 0
                 stock[item][tier] += n * stage.cycles
-        used = {i for stage in stages for i in stage.recipe.inputs}
+        used = {i for stage in stages for i in stage.inputs}
         if any(min(stock[i]) != levels[i] for i in used):
             continue
         resolved = []
@@ -254,7 +291,7 @@ def _painted_plan(product, rate, selected, order, policies, research):
                     # Stations pool matching item IDs. Allocate each coating tier
                     # proportionally to consumers; do not claim the same credit twice.
                     credited = []
-                    for i in stage.recipe.inputs:
+                    for i in stage.inputs:
                         amount = sum(n for tier, n in stock[i].items() if tier >= spray.tier)
                         if amount:
                             credited.append((i, amount / sum(stock[i].values())))

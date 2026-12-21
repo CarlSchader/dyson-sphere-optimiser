@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 
 from .catalog import ITEMS, Recipe, Research
+from .feedback import feedback
 
 SPRAY_ITEMS = frozenset({1141, 1142, 1143})
 SPRAY_TARGETS = ('inputs', 'outputs', 'both', 'none')
@@ -91,25 +92,33 @@ class Spray:
                 return n
         return _ZERO
 
-    def coats(self, recipe: Recipe, item: int) -> bool:
-        """Does this physical cargo lane need a local spray coater?"""
-        if item in recipe.inputs:
-            return self.target in ('inputs', 'both') and self._credit(item) < 1
-        return item in recipe.outputs and self.target in ('outputs', 'both')
+    def coats(self, recipe: Recipe, item: int, *, demand: bool | None = None) -> bool:
+        """A local coater on the input or output lane (either if direction omitted).
+
+        A recycle ingredient and net product can have the same item ID. Paint
+        the return as an ingredient and the overflow as an output, independently.
+        """
+        if demand is not False and item in recipe.inputs and self.target in ('inputs', 'both'):
+            loop = feedback(recipe)
+            if (loop and loop.item == item) or self._credit(item) < 1:
+                return True
+        return demand is not True and item in recipe.outputs and self.target in ('outputs', 'both')
 
     def needs_supply(self, recipe: Recipe) -> bool:
         """Inherited machine effects do not need a local spray feed or a self-coater."""
         if self.target in ('outputs', 'both'):
             return bool(recipe.outputs)
-        return self.target == 'inputs' and any(self._credit(i) < 1 for i in recipe.inputs)
+        return self.target == 'inputs' and any(self.coats(recipe, i, demand=True) for i in recipe.inputs)
 
     def per_cycle(self, recipe: Recipe) -> Fraction:
         """External cans per actual craft, including coating every bonus output."""
         charges = Fraction(0)
+        loop = feedback(recipe)
         if self.target in ('inputs', 'both'):
-            charges += sum(n * (1 - self._credit(i)) for i, n in recipe.inputs.items())
+            charges += sum(n if loop and i == loop.item else n * (1 - self._credit(i))
+                           for i, n in recipe.inputs.items())
         if self.target in ('outputs', 'both'):
-            charges += sum(recipe.outputs.values()) * self.yield_factor
+            charges += sum(recipe.outputs.values()) * self.yield_factor - (loop.returned if loop else 0)
         return charges / self.uses
 
 

@@ -53,14 +53,26 @@ class RecipeSearchTests(unittest.TestCase):
         self.assertEqual(list(alternatives(1112, replace(ALL, recipes=ALL.recipes - {60}))), [{}])
         with self.assertRaisesRegex(ValueError, 'locked'):
             list(alternatives(1112, RESEARCH['early']))
+        self.assertEqual(list(alternatives(1120, ALL, recipes={1120: 58})), [{1120: 58}])
         with self.assertRaisesRegex(ValueError, 'cycle'):
-            list(alternatives(1120, ALL, recipes={1120: 58}))
+            list(alternatives(1120, ALL, inputs='raw', recipes={1120: 58, 1114: 121}))
         self.assertEqual(list(alternatives(1112, RESEARCH['mid'].without_technologies(1102))),
                          [{}, {1112: 61}])
         # The unlocked standard recipe's immediate ingredient can be locked,
         # while a feasible alternate recipe for the target avoids that ingredient.
         no_silicon = replace(ALL, recipes=ALL.recipes - {59})
         self.assertEqual(list(alternatives(1113, no_silicon, inputs='raw')), [{1113: 62}])
+
+    def test_feedback_is_opt_in_and_alternatives_still_respect_inputs(self):
+        for item in (1120, 1109, 1114, 6002, 1126):
+            for policy in alternatives(item, ALL, inputs='raw'):
+                self.assertTrue({58, 121}.isdisjoint(plan(item, 1, ALL, inputs='raw', recipes=policy).recipe_ids))
+        self.assertEqual(list(alternatives(1114, ALL, inputs='raw', recipes={1114: 121})),
+                         [{1114: 121}, {1114: 121, 1120: 32}, {1114: 121, 1120: 74}])
+        self.assertEqual(list(alternatives(1114, ALL, inputs='raw', recipes={1114: 121}, imports={1120})),
+                         [{1114: 121}])
+        with self.assertRaisesRegex(ValueError, 'Splitter'):
+            list(alternatives(1120, replace(ALL, recipes=ALL.recipes - {87}), recipes={1120: 58}))
 
     def test_supply_optional_vs_required_at_depth(self):
         args = dict(product=1112, research=ALL, inputs='raw')

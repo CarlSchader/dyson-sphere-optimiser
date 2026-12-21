@@ -46,9 +46,34 @@ For a precise allow-list, use `Research(machines=frozenset({...}), recipes=froze
 - Raw plans assume external mines, pumps and collectors. Ore, stone, coal, crude oil, water, rare veins, harvested logs/fuel, critical photons (ray receivers), and Dark Fog drops are external. The standard route mines silicon ore; joint search can also choose stone-to-silicon smelting. Use `--import 'Silicon Ore'` to require an external supply or `--recipe 'Silicon Ore=34'` to require smelting. Standard recipes manufacture sulfuric acid, organic crystals, hydrogen, and deuterium where needed; import them explicitly to use ocean pumping, crystal veins, gas giants or an existing factory. Raw Orbital Collector builds must explicitly import `Accumulator (full)`: charging isn't modeled as a crafting recipe.
 - By default `generate()` and the CLI use joint search, comparing alternative recipe graphs and layouts within a search budget. `--search rows` uses the first unlocked, supported recipe in native ID order for each item, favoring standard recipes over rare resources. Item-specific pins such as `--recipe Graphene=32` remain fixed in either mode. Rates are exact fractions of items or machine cycles per minute, not rounded integer runs.
 - Demand is aggregated before sizing shared suppliers. If a recipe makes two products, a cycle supplies both; its cycles are never counted twice. Co-products from required production reduce the shortfall before extra cycles are scheduled. `--recipe Graphene=32` credits its incidental hydrogen against other sources. `--recipe Hydrogen=32` specifically chooses fire ice to meet hydrogen demand, using its graphene too unless you explicitly select a different recipe for graphene. Conflicting overrides that introduce cyclic supplier priorities are rejected, not silently replaced. Always provide an outlet for reported surplus; a full by-product belt stops the producer.
-- X-ray cracking (58) and reformed refinement (121) consume an item they also produce. Their catalog records describe the actual **gross** I/O. The row planner rejects them: they need seeded feedback routing and cannot be treated as ordinary feed-forward stages.
+- X-ray Cracking (58) and Reformed Refinement (121) require a seeded return line. They are considered only when explicitly pinned; choosing `--inputs raw` or `--search joint` never silently introduces this startup requirement.
 
 A 60/min raw processor build using the standard recipes, for example, requires **120 iron ore, 180 copper ore and 480 silicon ore per minute**. The copper stage serves both circuit boards and microcrystalline components. Depth `2` instead imports **120 iron ingots, 180 copper ingots and 240 high-purity silicon per minute**. Neither build silently imports processors or chips because a machine/recipe is locked.
+
+## Seeded refinery loops
+
+Pin `Hydrogen=58`, `'Energetic Graphite=58'` or `'Refined Oil=121'` with `--recipe`. The refinery, its recipe and the **Splitter** (recipe 87) must be unlocked. Both recipes take 4 seconds at base speed. A priority splitter reserves the recurring ingredient before overflow goes to the station or exposed output. Its capacity and the refinery sorters must support the **gross** flow, even when the station receives much less:
+
+| Recipe | Gross inputs per craft | Gross outputs per craft | Priority return | Steady net transformation |
+| --- | --- | --- | --- | --- |
+| X-ray Cracking (58) | 1 refined oil, 2 hydrogen | 3 hydrogen, 1 energetic graphite | 2 hydrogen | 1 refined oil → 1 hydrogen + 1 energetic graphite |
+| Reformed Refinement (121) | 2 refined oil, 1 hydrogen, 1 coal | 3 refined oil | 2 refined oil | 1 hydrogen + 1 coal → 1 refined oil |
+
+At **60/min** with no spray, the raw routes balance both refineries together:
+
+| Requested product | Plasma refining (16), crafts/min | Pinned recipe, crafts/min | External supply/min | Surplus/min |
+| --- | ---: | ---: | --- | --- |
+| Hydrogen (58) | 20 | 40 | 40 crude oil | 40 graphite |
+| Energetic Graphite (58) | 30 | 60 | 60 crude oil | 90 hydrogen |
+| Refined Oil (121) | 20 | 20 | 40 crude oil + 20 coal | none |
+
+For example, plasma refining supplies all 40 refined oil consumed by cracking, **and 20 of the 60 requested hydrogen**. Making all 60 in the cracking module would overbuild. Likewise 40 of the 60 refined oil in the last example comes from plasma refining. Explicitly importing the fresh feed instead gives the direct transformation in the first table. Further recipe pins can select other coproducers; ordinary surplus and supply-cap rules still apply. A positive, single-commodity return *inside a refinery* is not permission for an arbitrary cycle between two plants. For example, pinning both `Hydrogen=58` and `'Refined Oil=121'` in a raw hydrogen chain makes each rely on the other's export; the planner rejects this inter-module cycle.
+
+**Cold start is not continuous supply.** At minimum, put two units of the return item into each refinery to start its first batch, or prime each independent loop with the equivalent stock. A real line needs transit time and enough inventory to fill the return belt and buffers; two items per machine is a first-batch minimum, not a guarantee of immediate full throughput. With `--startup manual` (the default) load the refineries or their return belt yourself. With `--startup belt`, briefly supply the labeled starter inlet, then disconnect it. With `--startup station`, stock the existing **supply** slot for the returned item (load it by hand, or temporarily demand a delivery, then restore supply). After priming, disable/disconnect the indicated **startup output port** on each station, not the belt accepting net product. Do not keep purchasing your own exported product. None of the three methods counts starter stock toward imports, throughput, co-product surplus or recurring proliferator use.
+
+**Spray and accounting.** These are speed-only recipes: input painting must coat the returning ingredient on every lap, because new machine discharge is unpainted. Output painting coats only the **net overflow** and any independently exported co-product, *after* the priority split. Painting an overflow never paints the internal return or boosts a refinery by itself, even if every fresh ingredient is already coated. At 60 direct crafts/min, X-ray Cracking paints 180 / 120 / 300 units per minute for `inputs` / `outputs` / `both`, respectively; Reformed Refinement paints 240 / 60 / 300. Previously painted fresh feed is credited normally. For the raw 60 hydrogen route with `both`, Mk.III extra products on plasma refining and speedup on cracking need **32 crude oil and 252 fresh charges/min**; the corresponding 60 oil route needs **32 crude oil, 20 coal and 172 charges/min**. Divide these charge totals by the net charges per canister below to get imported proliferator items/min. Belt stack height does not change that count.
+
+In Python `Stage.inputs` and `Stage.outputs` are per-craft **net external** quantities. `Stage.gross_inputs` and `Stage.gross_outputs` give actual machine transfers (including the return); `Stage.recipe` always retains the original catalog data. `Stage.feedback` names the return item and both the reserved and overflow quantities; it is `None` for ordinary production. `spray.coats(recipe, item, demand=True)` addresses the input/return, `demand=False` the export, even when both share an item ID.
 
 ## Proliferation
 
@@ -57,7 +82,7 @@ Without a proliferator tier, no cargo is coated. With `--proliferator 1|2|3`, th
 | `--spray-target` | What passes through a local coater |
 | --- | --- |
 | `inputs` | Incoming ingredients that are not already fully coated at this tier. |
-| `outputs` | Every unit of every produced item, after unloading and before the belt exit or station buffer. Includes intermediates, bonus units and surplus co-products. No raw inputs are painted. |
+| `outputs` | Every unit of every **exported** item, after unloading and before the belt exit or station buffer. Includes intermediates, bonus units and surplus co-products, but not a priority splitter’s internal return. No raw inputs are painted. |
 | `both` | The two directions above. A matching supplier's already-painted cargo is **not** charged or coated twice. |
 | `none` | Nothing. This disables proliferation even if a tier was supplied. |
 | `auto` | Legacy optional input painting: the optimizer may skip an individual recipe. In contrast, the other three painting targets require the specified scope. |
@@ -96,9 +121,9 @@ The planner API is `plan(product, rate, research, ..., sprays={recipe_id: Spray(
 
 ## Bounds on recipe choices
 
-`dsp.recipes.alternatives` enumerates reachable combinations of unlocked, feed-forward recipes. It includes rare recipes (even multiple substitutions in one plan), respects the selected depth and external input boundary, and treats stone-to-silicon as an alternative to mining. It does not introduce an import merely to cover a locked/missing recipe. To allow a raw ocean or gas giant source for a normally manufactured item, name that import. Supplies given as `optional_imports` may be absent from some graphs: a kimberlite cap, for example, doesn't limit a graphite-only diamond line. If the objective is maximum throughput, add a building budget or another binding supply cap to avoid an unbounded route.
+`dsp.recipes.alternatives` enumerates reachable combinations of unlocked recipes, adding the supported refinery feedback routes only for explicit pins. It includes rare recipes (even multiple substitutions in one plan), respects the selected depth and external input boundary, and treats stone-to-silicon as an alternative to mining. It does not introduce an import merely to cover a locked/missing recipe. To allow a raw ocean or gas giant source for a normally manufactured item, name that import. Supplies given as `optional_imports` may be absent from some graphs: a kimberlite cap, for example, doesn't limit a graphite-only diamond line. If the objective is maximum throughput, add a building budget or another binding supply cap to avoid an unbounded route.
 
-The search prefers the standard graph first, then graphs with fewer substitutions. Unreachable choices are never multiplied together, and the iterator can stop after a fixed number of viable graphs. Its finite space is **one primary recipe per manufactured item**, shared internal suppliers and co-product credits; it does not enumerate arbitrary mixtures of recipes for the same item, seeded recycling loops, or every possible factory. Exhausting this graph family is not a proof of global layout optimality.
+The search prefers the standard graph first, then graphs with fewer substitutions. Unreachable choices are never multiplied together, and the iterator can stop after a fixed number of viable graphs. Its finite space is **one primary recipe per manufactured item**, shared internal suppliers and co-product credits; it does not enumerate arbitrary mixtures of recipes for the same item, arbitrary recycling networks, or every possible factory. Exhausting this graph family is not a proof of global layout optimality.
 
 ## Stacking upgrades
 
