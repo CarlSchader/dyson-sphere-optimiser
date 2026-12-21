@@ -18,7 +18,7 @@
 
 ## 3. Station-limited throughput and warper service
 
-- [x] Count every station, including repeats and separate spray feeds; maximize actual product returns under station, material and building limits. At equal throughput minimize footprint, then buildings. See [allocation](docs/station-allocation.md) and `tests/test_station_allocation.py`.
+- [x] Count every station, including repeats and separate spray feeds; maximize actual product returns under station, material and building limits. At equal throughput rank automatic spray sources (reuse, box, dedicated hub, exposed belt), then minimize footprint and buildings. See [allocation](docs/station-allocation.md) and `tests/test_station_allocation.py`.
 - [x] Compare parallel [station arrays](docs/arrays.md) and per-module spray sources. Report actual port assignments, rated return belts, sustained product and full-belt equivalents. `tests/test_station_search.py` covers forced and mixed sources, simultaneous caps and ties.
 - [x] Supply each ILS with [warpers](docs/warpers.md) via regular storage, belt or distributor. External traffic, charging and carrier-engine unlocks remain assumptions, not a vessel simulation. See `tests/test_warpers.py` and `tests/test_station_flow.py`.
 

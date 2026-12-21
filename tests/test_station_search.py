@@ -14,7 +14,8 @@ class StationSearchTests(unittest.TestCase):
         module, = result.modules
         self.assertEqual((result.rate, result.stations), (18000, 1))
         self.assertEqual((module.design, module.repeat, module.array_lines), ("array", 1, 4))
-        self.assertEqual((module.stage.spray.mode, module.stage.spray.delivery), ("extra", "belt"))
+        self.assertEqual((module.stage.spray.mode, module.stage.spray.delivery), ("extra", "box"))
+        self.assertFalse(module.row.ports)
         self.assertEqual(result.plan.imports, {1301: 28800, 1302: 28800, 1143: 960})
         flow = result.station_flow
         self.assertEqual((flow.returned, flow.capacity, flow.belt_equivalents), (18000, 28800, Fraction(5, 2)))
@@ -35,13 +36,14 @@ class StationSearchTests(unittest.TestCase):
             generate("Processor", spray_delivery="pls", **args)
 
     def test_auto_delivery_is_selected_and_reported_per_module(self):
-        # A Mk.I spray feed on an exposed unstacked belt cannot supply the
-        # two most demanding stages. It can still save a depot on the third.
+        # The smelters can reuse spare station ports. All twelve production
+        # ports are busy on the final assembly stamp, so it needs a box.
         result = generate("Circuit Board", inputs="raw", optimize="throughput", max_stations=3,
                           proliferator=1, spray_mode="extra", spray_target="inputs", warpers="auto")
         self.assertEqual(result.stations, 3)
         self.assertEqual(result.rate, 28800)
-        self.assertEqual({s.spray.delivery for s in result.plan.stages}, {"belt", "box"})
+        self.assertEqual({s.spray.delivery for s in result.plan.stages}, {"ils", "box"})
+        self.assertEqual((result.auto_feeds.reused, result.auto_feeds.boxes), (2, 1))
         self.assertEqual(result.plan.imports[1141], result.spray_rate)
         for module in result.modules:
             stage = module.stage
@@ -49,7 +51,7 @@ class StationSearchTests(unittest.TestCase):
             self.assertEqual(bool(module.row.counts.get(2107)), stage.spray.delivery == "box")
         summary = report(result)
         self.assertIn("via mixed sources", summary)
-        self.assertIn("proliferator/min via belt", summary)
+        self.assertIn("proliferator/min via ils", summary)
         self.assertIn("proliferator/min via box", summary)
 
     def test_warpers_use_real_port_capacity_or_existing_storage(self):

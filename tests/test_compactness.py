@@ -15,7 +15,7 @@ from dsp.layout import Row
 
 class CompactTests(unittest.TestCase):
     options = dict(optimize="throughput", station="ils", max_stations=1,
-                   research="all-no-fog-machines", proliferator=3, warpers="auto")
+                   research="all-no-fog-machines", proliferator=3, spray_delivery="belt", warpers="auto")
 
     @classmethod
     def setUpClass(cls):

@@ -22,8 +22,8 @@ there are two Circuit Boards and two Microcrystalline Components per cycle.
 That permits 3,600 cycles/min per line. Mk.III extra products turns those
 cycles into **4,500 Processors/min per line**, or **18,000/min** overall.
 The four return belts are *rated* at 28,800/min; the larger number is not
-the production rate. Supply 28,800/min of each component and connect the
-labelled external input for 1,260/min of Proliferator Mk.III. This includes
+the production rate. Supply 28,800/min of each component and keep the
+requester box supplied with 1,260/min of Proliferator Mk.III. This includes
 coating all 18,000 outgoing Processors, which does not boost their production.
 Use `--spray-target inputs` to omit the four return coaters and reduce demand
 to 960/min. The ILS can request warpers in a regular slot without using a
@@ -113,7 +113,9 @@ spray-only ILS. A manual feed or distributor uses an incoming port and may
 reduce the number of full arms. For example, forcing `--warpers box` in the
 iron example leaves five complete lines producing 36,000/min. See [station
 allocation](station-allocation.md) for repeated stamps, simultaneous caps,
-and the footprint-then-buildings tie-break. The optional [compaction pass](compact.md)
+and the throughput tie-breaks. At the same rate, automatic spray delivery
+prefers a free slot and port on the production hub, then a requester box,
+then a separate hub, then a manual inlet. The optional [compaction pass](compact.md)
 can then refold eligible station arrays without changing their rates.
 
 `tests/test_arrays.py` reads back saturated arrays, follows all twelve

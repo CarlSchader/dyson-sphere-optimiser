@@ -68,8 +68,9 @@ def _parser() -> argparse.ArgumentParser:
     spray.add_argument("--spray-recipe", dest="spray_recipes", action="append", type=int, default=[],
                        metavar="ID", help="limit spraying to these recipe IDs (repeatable; default all)")
     spray.add_argument("--spray-delivery", choices=DELIVERIES, default="auto",
-                       help="auto matches the station or uses a belt; with --max-stations it compares "
-                            "the matching station, belt and box")
+                       help="auto normally matches the station or uses a belt. With --max-stations and "
+                            "--optimize throughput: maximize rate first; ties prefer a reused station, "
+                            "requester box, dedicated station, then exposed belt")
     spray.add_argument("--self-spray", action="store_true", help="coat the incoming proliferator too")
 
     tech = p.add_argument_group("research and equipment")
@@ -267,7 +268,15 @@ def report(result: Result, combined: bool = False) -> str:
 
         lines.extend(station_flow.lines(result))
         if capped and result.optimize == "throughput":
-            lines.append("Equal-throughput ties minimize footprint, then total buildings.")
+            feeds = result.auto_feeds
+            if feeds:
+                lines.append(f"Automatic spray feeds (including repeats): reused production hubs {feeds.reused}, "
+                             f"requester boxes {feeds.boxes}, dedicated spray hubs {feeds.dedicated}, "
+                             f"exposed belts {feeds.exposed}.")
+                lines.append("Maximize net throughput first. Ties prefer reuse, then box, then dedicated "
+                             "station, then exposed belt. Remaining ties minimize footprint, then total buildings.")
+            else:
+                lines.append("Equal-throughput ties minimize footprint, then total buildings.")
     if result.compaction:
         changed = sum(c.changed for c in result.compaction)
         lines.append(f"Compact pass ({result.compaction[0].preference}): "

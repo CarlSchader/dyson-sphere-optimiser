@@ -231,12 +231,11 @@ python -m dsp 'Circuit Board' --rate 1800 --inputs raw --proliferator 3 --spray-
   caps its total external use, including any demand as a recipe ingredient.
 - `--spray-delivery auto` normally matches the production station, or uses a
   belt for stationless production. With `--max-stations`, it compares the
-  matching hub, an exposed belt and an unlocked box for each sprayed module.
-  Check the report for each actual source. Explicit `ils` / `pls` use a free
-  slot and port or an additional hub. Supply drones and power even if
-  production itself is belt-only. `box` needs
-  logistics **bots** and an in-range supplying distributor. For `belt`, feed
-  each marked ground inlet from the north.
+  matching hub, an unlocked box and an exposed belt for each sprayed module.
+  Explicit `ils` / `pls` require a matching station with a free slot and port
+  or an additional hub. Supply drones and power even if production itself is
+  belt-only. `box` needs logistics **bots** and an in-range supplying
+  distributor. For `belt`, feed each marked ground inlet from the north.
 - Supply ordinary canisters and fill the spray line **before** starting cargo.
   `--self-spray` adds an actual coater and return loop. After priming, net
   sprays per supplied item are 12 / 27 / 74 instead of 12 / 24 / 60. Startup
@@ -283,17 +282,22 @@ python -m dsp Processor --optimize throughput --max-stations 1 --proliferator 3 
 
 The first example produces **18,000 Processors/min** with all research. The ILS
 uses eight ingredient ports and four product returns. Supply 28,800/min of each
-component, plus **1,260 Proliferator Mk.III/min on the labeled external belt**
-(960/min with `--spray-target inputs`). Each return carries 4,500/min. The four belts are rated for 28,800/min in total,
-but the factory sustains only 2½ full belts of product. The constrained example
-returns 9,000/min. These are gross flows into station buffers, **not** simulated
+component, plus **1,260 Proliferator Mk.III/min via the requester box**
+(960/min with `--spray-target inputs`). Each return carries 4,500/min. The four
+belts are rated for 28,800/min in total, but the factory sustains only 2½ full
+belts of product. The constrained example returns 9,000/min and can reuse an
+ILS port for spray. These are flows into station buffers, **not** simulated
 interstellar shipping rates.
 
 - `--max-stations N` limits all ILS and PLS in the factory, including auxiliary
   spray hubs and repeated stamps. It requires a production station; `none` is
-  not a way around the cap. At equal throughput the solver prefers the smallest
-  summed footprint, then the fewest buildings. Fixed-rate objectives keep their
-  usual priorities. See [station allocation](docs/station-allocation.md).
+  not a way around the cap. Fixed-rate objectives keep their usual priorities.
+- `--optimize throughput --max-stations N` always maximizes **net output first**.
+  At the same rate, automatic spray delivery prefers reusing a production
+  ILS/PLS, then a distributor requester box, then a dedicated spray station,
+  then a manual belt. Remaining ties favor smaller total footprint, then fewer
+  buildings. Explicit delivery selections are not overridden. See [station
+  allocation](docs/station-allocation.md) for mixed-source scoring.
 - Joint search with a station limit also compares [parallel arrays](docs/arrays.md):
   multiple physical production lines sharing a hub's 12 ports. `--search rows`
   keeps the cap but skips arrays, alternative graphs and direct-transfer groups.
@@ -307,6 +311,18 @@ interstellar shipping rates.
   depends on vessel traffic, not recipe demand, so it is not charged at a fixed
   rate. See [warper setup and prerequisites](docs/warpers.md).
 
+A free storage slot is not enough if all 12 ports are busy:
+
+```sh
+python -m dsp 'Energetic Graphite' --optimize throughput --station ils --max-stations 1 --research all-no-fog-machines --dense --warpers auto --proliferator 3 --spray-delivery auto
+```
+
+At **28,800 Graphite/min**, eight ports feed coal and four return product.
+A box supplies 1,440 Mk.III cans/min without occupying a port. Forcing `belt`
+keeps that rate but needs a manual hookup. Forcing `ils` makes room for a spray
+port, reducing the best rate found to 22,500/min. The box needs a stocked
+provider and enough bots to keep up.
+
 ## Fold a station array without losing throughput
 
 ```sh
@@ -314,14 +330,14 @@ python -m dsp 1126 --optimize throughput --station ils --max-stations 1 --resear
 ```
 
 This returns **2,250 Casimir Crystals/min** from 81 Mk.III assemblers with
-12 coaters and 487.5 Mk.III cans/min on an external belt. Omit `--compact` or
+12 coaters and 487.5 Mk.III cans/min via a requester box. Omit `--compact` or
 replace it with `--dense` to compare the same production plan:
 
 | Second pass | Tight selection | Empty ground cells | Width–height gap | Buildings |
 | --- | --- | ---: | ---: | ---: |
-| Off (default) | 245 × 41 | 7,735 | 204 | 2,071 |
-| `--compact` | 63 × 63 | 1,260 | 0 | 2,428 |
-| `--dense` | 80 × 42 | 869 | 38 | 2,196 |
+| Off (default) | 245 × 43 | 8,218 | 202 | 2,075 |
+| `--compact` | 63 × 63 | 1,250 | 0 | 2,432 |
+| `--dense` | 80 × 42 | 859 | 38 | 2,200 |
 
 The second pass reroutes eligible assembly, smelting and seeded refinery
 lines into folded layouts. `--compact` balances area and squareness; `--dense` prioritizes unused
@@ -433,7 +449,9 @@ and `stage.gross_outputs` for actual machine transfers per craft.
 For station-limited throughput, omit the rate and pass `optimize="throughput"`,
 `max_stations=1` and optionally `warpers="auto"`. `factory.stations` counts all
 placements. Inspect `factory.station_flow` for `returned`, `product_ports`,
-`capacity`, `belt_equivalents` and per-hub port roles.
+`capacity`, `belt_equivalents` and per-hub port roles. When automatic spray
+feeds are ranked for throughput, `factory.auto_feeds` reports the `reused`,
+`boxes`, `dedicated` and `exposed` counts including repeated stamps.
 Override research with `pile_sorter_level=...`, `station_stacking=...` and
 `vertical_construction=...`; `max_lab_height=...` only restricts this search.
 `module.lab_layers` gives tower heights, `module.count` includes all labs per

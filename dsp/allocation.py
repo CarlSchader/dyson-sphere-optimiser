@@ -25,6 +25,41 @@ if TYPE_CHECKING:
     from .shared import Candidate
 
 
+@dataclass(frozen=True, order=True, slots=True)
+class SprayFeeds:
+    """Automatic station-throughput tie-break, counted per physical service.
+
+    Minimize exposed inlets first, then dedicated spray-only stations, then
+    boxes. Reuse is recorded but not rewarded: an uncoated stamp costs zero
+    too, and adding another station can never earn preference points.
+    """
+
+    exposed: int = 0
+    dedicated: int = 0
+    boxes: int = 0
+    reused: int = field(default=0, compare=False)
+
+    @property
+    def total(self) -> int:
+        return self.exposed + self.dedicated + self.boxes + self.reused
+
+    def repeated(self, n: int) -> SprayFeeds:
+        if self is NO_FEEDS or n == 1:
+            return self
+        return SprayFeeds(self.exposed * n, self.dedicated * n, self.boxes * n, self.reused * n)
+
+    def __add__(self, other: SprayFeeds) -> SprayFeeds:
+        if self is NO_FEEDS:
+            return other
+        if other is NO_FEEDS:
+            return self
+        return SprayFeeds(self.exposed + other.exposed, self.dedicated + other.dedicated,
+                          self.boxes + other.boxes, self.reused + other.reused)
+
+
+NO_FEEDS = SprayFeeds()
+
+
 @dataclass(frozen=True)
 class Tile:
     machine: Machine
@@ -42,18 +77,28 @@ class Tile:
     delivery: str | None = None
     array: object | None = None
     fitted: Row | None = None
+    auto_feeds: SprayFeeds = NO_FEEDS
 
-    def run(self, demand: Fraction, objective: str) -> Choice:
+    def price(self, objective: str, *, station_cap: bool, extra: int = 0):
+        """Same ordering for pre-fit dominance and final, repeated choices."""
+        size = self.buildings + extra
+        if objective == "throughput" and station_cap:
+            return self.auto_feeds, self.footprint, size, self.footprint
+        primary = {"footprint": self.footprint, "power": self.power}.get(objective, size)
+        return NO_FEEDS, primary, size, self.footprint
+
+    def run(self, demand: Fraction, objective: str, *, station_cap: bool = False) -> Choice:
         n = math.ceil(demand / self.capacity)
-        # Throughput has already been maximized; break ties by building count.
-        primary = {"footprint": self.footprint, "power": self.power}.get(objective, self.buildings)
-        return Choice(n * primary, n * self.buildings, n * self.footprint, n, ((self, n),), n * self.stations)
+        feeds, primary, size, area = self.price(objective, station_cap=station_cap)
+        return Choice(n * primary, n * size, n * area, n, ((self, n),), n * self.stations,
+                      feeds=feeds.repeated(n))
 
 
 @dataclass(frozen=True, order=True)
 class Choice:
     """An additive, lexicographically ordered score and the stamps that achieve it."""
 
+    feeds: SprayFeeds = field(default=NO_FEEDS, kw_only=True)
     primary: int | Fraction = 0
     buildings: int = 0
     footprint: int = 0
@@ -64,7 +109,8 @@ class Choice:
     def __add__(self, other: Choice) -> Choice:
         return Choice(self.primary + other.primary, self.buildings + other.buildings,
                       self.footprint + other.footprint, self.placements + other.placements,
-                      self.runs + other.runs, self.stations + other.stations)
+                      self.runs + other.runs, self.stations + other.stations,
+                      feeds=self.feeds + other.feeds)
 
 
 def _frontier(states: Iterable[Choice]) -> list[Choice]:

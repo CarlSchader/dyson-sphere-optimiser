@@ -9,11 +9,14 @@ Neither option is needed to get the full production rate.
 
 ```sh
 python -m dsp 1126 --optimize throughput --station ils --max-stations 1 \
-  --research all-no-fog-machines --proliferator 3 --warpers auto --compact --format report
+  --research all-no-fog-machines --proliferator 3 --spray-delivery belt \
+  --warpers auto --compact --format report
 ```
 
-For this Casimir Crystal example, omit `--compact` or replace it with
-`--dense` to compare. In Python use `generate(..., compact=True)` or
+This Casimir Crystal example pins an exposed spray belt to compare the same
+hardware. Automatic delivery instead picks a requester box at the same rate.
+Omit `--compact` or replace it with `--dense` to compare. In Python use
+`generate(..., compact=True)` or
 `generate(..., compact="dense")`; the default is `False`.
 
 | Choice | Tight selection | Empty ground cells | Width–height gap | Buildings |

@@ -8,7 +8,15 @@ For a direct Processor factory with one production ILS, select Mk.III to coat bo
 python -m dsp Processor --optimize throughput --station ils --max-stations 1 --proliferator 3 --warpers auto
 ```
 
-A station cap by itself bounds throughput. `--optimize throughput` maximizes sustained **requested product per minute into stations**, not the number of output ports, their summed nameplate rates, spare ingredient capacity or co-products. Equal production rates favor the smallest summed module footprint, then the fewest buildings. Footprint counts each stamp's reserved rectangle, including repetitions, not projected area after freeform repacking. At a fixed target rate the selected objective (buildings, footprint or power) still takes priority. Without a station cap, the prior throughput tie-break and single-budget solver are unchanged.
+A station cap by itself bounds throughput. `--optimize throughput` maximizes sustained **requested product per minute into stations**, not the number of output ports, their summed nameplate rates, spare ingredient capacity or co-products. The first example needs all twelve ports for production. A requester box ties an exposed belt at 18,000 Processors/min, so automatic delivery selects the box. Reusing the production hub would require giving up an ingredient or return port and would lower throughput.
+
+## Delivery tie-breaks
+
+Only `--optimize throughput --max-stations N --spray-delivery auto` ranks services before footprint. At the maximum feasible **net** rate, reusing a production ILS/PLS is preferred to a distributor requester box, a box to a dedicated spray station, and a dedicated station to an exposed inlet. Having a free storage slot does not imply that a free port exists. Locked or over-budget hardware is never preferred to a feasible solution. Warper service is independent.
+
+For a mixed factory, minimize **in order** the total exposed spray inlets, dedicated spray-only stations, and requester boxes. Count each physical feed once per placement, including repeats, not once per coater or recipe. Reuse incurs no penalty but earns no credit: adding stations cannot improve the score merely by increasing the number of reuses. Unsprayed and inherited-only effects need no feed. Compare summed module footprint, then total buildings, after these counts tie. Footprint counts each stamp's reserved rectangle, not the projected area after repacking.
+
+Explicit spray sources retain the usual footprint-then-buildings tie-break. At a fixed target rate the selected objective (buildings, footprint or power) still takes priority. Without a station cap, the previous throughput tie-break and single-budget solver are unchanged.
 
 ## What is optimized exactly?
 

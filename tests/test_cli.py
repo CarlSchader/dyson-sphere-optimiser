@@ -165,7 +165,7 @@ class CommandTests(unittest.TestCase):
     def test_compact_and_dense_preserve_station_throughput(self):
         args = ("1126", "--research", "all-no-fog-machines", "--max-stations", "1",
                 "--optimize", "throughput", "--proliferator", "3", "--warpers", "auto",
-                "--combine")
+                "--spray-delivery", "belt", "--combine")
         square = self.run_report(*args, "--compact")
         dense = self.run_report(*args, "--dense")
         for summary in (square, dense):
@@ -197,6 +197,8 @@ class CommandTests(unittest.TestCase):
         self.assertIn("parallel production lines", summary)
         self.assertIn("warpers via regular storage", summary)
         self.assertIn("Logistics Carrier Engine Lv.4", summary)
+        self.assertIn("reused production hubs 1", summary)
+        self.assertIn("Maximize net throughput first", summary)
         self.assertIn("footprint, then total buildings", summary)
         strings = self.run_cli(*args, "--format", "blueprints").splitlines()
         self.assertEqual(len(strings), 1)
@@ -243,6 +245,19 @@ class CommandTests(unittest.TestCase):
         self.assertIn("restore Supply", station)
         self.assertIn("Keep the normal returns connected", station)
         self.assertNotIn("startup belt input", station)
+
+    def test_automatic_graphite_delivery_preference(self):
+        args = ("Energetic Graphite", "--optimize", "throughput", "--station", "ils",
+                "--max-stations", "1", "--research", "all-no-fog-machines", "--dense",
+                "--warpers", "auto", "--proliferator", "3")
+        auto = self.run_report(*args, "--spray-delivery", "auto")
+        self.assertIn("Energetic Graphite 28800/min", auto)
+        self.assertIn("requester boxes 1", auto)
+        self.assertNotIn("spray belt input", auto)
+        self.assertIn("in-range proliferator provider", auto)
+        forced = self.run_report(*args, "--spray-delivery", "belt")
+        self.assertIn("spray belt input", forced)
+        self.assertNotIn("Automatic spray feeds", forced)
 
     def test_warper_only_box_does_not_request_proliferator(self):
         summary = self.run_report("Iron Ingot", "--warpers", "box", "--search", "rows")

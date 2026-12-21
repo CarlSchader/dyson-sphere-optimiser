@@ -217,10 +217,8 @@ def max_rate(factory: Factory, budget: int | None, cap: Fraction | None, station
 
 def choose(factory: Factory, rate: Fraction, objective: str, budget: int | None, stations: int) -> Choice:
     _limits(stations, budget)
-    # At equal *delivered* target throughput prefer area first, then buildings.
-    # Explicit fixed-rate objectives retain their original priorities.
-    if objective == "throughput":
-        objective = "footprint"
+    # Capacity feasibility above is independent of delivery preference. Only
+    # now, at a fixed rate, compare automatic feeds before area and buildings.
     rate = Fraction(rate)
 
     def prune(choices):
@@ -230,7 +228,8 @@ def choose(factory: Factory, rate: Fraction, objective: str, budget: int | None,
     for node in factory.nodes:
         for b in node:
             demand = b.demand * rate
-            choices = (t.run(demand, objective) for t in b.family.tiles if 0 < t.stations <= stations)
+            choices = (t.run(demand, objective, station_cap=True) for t in b.family.tiles
+                       if 0 < t.stations <= stations)
             local[b] = prune(c for c in choices if c.stations <= stations
                              and (budget is None or c.buildings <= budget))
 

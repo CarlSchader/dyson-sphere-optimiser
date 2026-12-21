@@ -10,8 +10,10 @@ from fractions import Fraction
 from typing import TYPE_CHECKING
 
 from . import layout
-from .allocation import Choice, Factory, Family, Tile
-from .catalog import AUX_MACHINES, ITEMS, MACHINES, MASS_LIMITS, RESEARCH, Machine, Research, item_id
+from .allocation import NO_FEEDS, Choice, Factory, Family, SprayFeeds, Tile
+from .catalog import (
+    AUX_MACHINES, ITEMS, MACHINES, MASS_LIMITS, RESEARCH, STATION_SLOTS, Machine, Recipe, Research, item_id,
+)
 from .chain import Plan, Stage
 from .codec import encode
 from .search import DEFAULT_SEARCH, DEFAULT_SEARCH_BUDGET, SearchInfo, SprayPolicy, unit_plans
@@ -24,6 +26,10 @@ if TYPE_CHECKING:
     from .station_flow import StationFlow
 
 _EQUIPMENT = MACHINES | AUX_MACHINES
+_REUSED = SprayFeeds(reused=1)
+_BOX = SprayFeeds(boxes=1)
+_DEDICATED = SprayFeeds(dedicated=1)
+_EXPOSED = SprayFeeds(exposed=1)
 Item = str | int
 Rate = str | int | float | Fraction
 DEFAULT_RESEARCH = "all"
@@ -102,6 +108,7 @@ class Result:
     warpers: str = "none"
     compaction: tuple[Compaction, ...] = ()
     startup: str = "manual"
+    auto_feeds: SprayFeeds | None = None  # only for automatic station-throughput delivery
 
     @property
     def seeds(self) -> Counter[int]:
@@ -317,6 +324,21 @@ class _Layouts:
             if {86, 122} <= self.research.recipes:
                 yield "box"
 
+    def _auto_feeds(self, source: str | None, stations: int, regular: Recipe | None = None) -> SprayFeeds:
+        if not self.auto_sources or self.objective != "throughput" or not source:
+            return NO_FEEDS
+        if source == "belt":
+            return _EXPOSED
+        if source == "box":
+            return _BOX
+        # Matching the station *kind* does not mean the spray fits on an
+        # existing hub. Only standard rows can have two production hubs: they
+        # split the cargo banks when the item types exceed one hub's storage.
+        production_hubs = 1
+        if regular and len(regular.inputs | regular.outputs) > STATION_SLOTS[self.station]:
+            production_hubs = 2
+        return _DEDICATED if stations > production_hubs else _REUSED
+
     def materialize(self, tile: Tile, terminal: Stage) -> layout.Row:
         if tile.fitted is not None:
             return tile.fitted
@@ -411,9 +433,12 @@ class _Layouts:
                             power += self.upgrades.spray_power_extra(
                                 row.counts, self.station, spray, sorter=sorter, output_coaters=row.output_coaters,
                             )
+                        stations = _stations(row.counts)
+                        regular = recipe if variant is None and array is None else None
                         tile = Tile(machine, sorter, count, row.capacity, sum(row.counts.values()),
                                     row.width * row.height, power, (recipe.id,), variant, lab_layers=layers,
-                                    stations=_stations(row.counts), delivery=source, array=array)
+                                    stations=stations, delivery=source, array=array,
+                                    auto_feeds=self._auto_feeds(source, stations, regular))
                         if stage.feedback:
                             self.info.refineries += 1
                         elif array is not None:
@@ -425,14 +450,7 @@ class _Layouts:
                         yield tile, row, trial
 
     def _price(self, tile, extra=0):
-        size = tile.buildings + extra
-        if self.objective == "power":
-            primary = tile.power
-        elif self.objective == "footprint" or (self.objective == "throughput" and self.max_stations):
-            primary = tile.footprint
-        else:
-            primary = size
-        return primary, size, tile.footprint
+        return tile.price(self.objective, station_cap=self.max_stations is not None, extra=extra)
 
     def single(self, stage: Stage) -> Family:
         proposals = self._proposals(stage)
@@ -486,9 +504,11 @@ class _Layouts:
             for candidate in candidates:
                 row = candidate.row
                 part = candidate.stages[-1]
+                stations = _stations(row.counts)
                 tile = Tile(part.machine, part.sorter, part.count, row.capacity, len(row.buildings),
                             row.width * row.height, candidate.power_kw, group.recipe_ids,
-                            shared=candidate, stations=_stations(row.counts), delivery=source)
+                            shared=candidate, stations=stations, delivery=source,
+                            auto_feeds=self._auto_feeds(source, stations))
                 try:
                     tiles.append(self._check(tile, row, stages))
                 except ValueError:
@@ -661,6 +681,8 @@ def generate(
     `spray_mode` selects extra products, speedup or automatic effect selection.
     Painting outputs helps eligible consumers, not the machine producing them.
     Proliferator is supplied externally via `spray_delivery` even in raw plans.
+    With a station cap, equal throughput favors automatic sources in this order:
+    existing production hub, distributor box, dedicated hub, exposed belt.
     The default `search='joint'` compares ordinary rows, routed layouts and
     alternate recipe graphs. `search='rows'` uses only the standard or pinned
     graph and repeatable rows. `search_budget` limits graph/mode plans.
@@ -725,7 +747,8 @@ def generate(
         if sources:
             policy = replace(policy, delivery=sources.pop() if len(sources) == 1 else "auto")
     result = Result(product, rate, research, station, optimize, actual, modules, policy, info,
-                    max_lab_height, max_stations, warpers, startup=startup)
+                    max_lab_height, max_stations, warpers, startup=startup,
+                    auto_feeds=choice.feeds if choice.feeds.total else None)
     if compact:
         from .compactness import refine
 
