@@ -93,17 +93,18 @@ necessary.
 ## Optional independent check
 
 Run from the project root with Node.js 22+ and npm. This example pins
-`--search rows` to check a combined three-row factory; omit that flag to
-check the default joint layout instead. The independent reader verifies the
-checksum, payload, connections and placement. It is not an in-game test or a
-simulation of drone traffic or terrain.
+`--research late --search rows` to check a combined three-row factory;
+omit both flags for joint search with all research. The independent reader
+verifies the checksum, payload, connections and placement. It is not an
+in-game test or a simulation of drone traffic or terrain.
 
 ```sh
 (
   set -eu
   work=$(mktemp -d)
-  python3 -m dsp 'Circuit board' --rate 120 --inputs raw --search rows --proliferator 3 \
-    --spray-mode extra --spray-delivery box --self-spray --combine --format blueprints > "$work/example.txt"
+  python3 -m dsp 'Circuit board' --rate 120 --inputs raw --research late --search rows \
+    --proliferator 3 --spray-mode extra --spray-delivery box --self-spray \
+    --combine --format blueprints > "$work/example.txt"
   cd "$work"
   npm install --ignore-scripts --no-audit --no-fund @dspws/blueprint@0.1.0 @dspws/core@0.1.0
   node --input-type=module <<'JS'

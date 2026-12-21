@@ -23,7 +23,7 @@ class GenerationTests(unittest.TestCase):
     def test_expansion_overrides_and_surplus(self):
         result = generate(1303, inputs=2, imports=["Microcrystalline Component"])
         self.assertEqual(result.plan.imports, {1101: 120, 1104: 60, 1302: 120})
-        self.assertEqual([m.stage.recipe.id for m in result.modules], [50, 51])
+        self.assertEqual([stage.recipe.id for stage in result.plan.stages], [50, 51])
         raw = generate("Circuit Board", 120, inputs="raw", imports="Iron ingot")
         self.assertEqual(raw.plan.imports, {1101: 120, 1002: 60})
         alternate = generate("Graphene", "12.5", recipes={"Graphene": 32})
@@ -114,12 +114,12 @@ class OptimizationTests(unittest.TestCase):
         self.assertLess(efficient.power_kw, compact.power_kw)
 
     def test_footprint_can_trade_buildings_for_fewer_stamps(self):
-        compact = generate("Circuit Board", 5000)
-        small = generate("Circuit Board", 5000, optimize="footprint")
+        compact = generate("Circuit Board", 5000, research="late")
+        small = generate("Circuit Board", 5000, research="late", optimize="footprint")
         self.assertLess(small.footprint, compact.footprint)
         self.assertLess(small.modules[0].repeat, compact.modules[0].repeat)
         self.assertGreater(small.buildings, compact.buildings)
-        limited = generate("Circuit Board", 5000, optimize="footprint", budget=compact.buildings)
+        limited = generate("Circuit Board", 5000, research="late", optimize="footprint", budget=compact.buildings)
         self.assertEqual(limited.footprint, compact.footprint)
 
     def test_binding_budget_allocated_across_stages(self):

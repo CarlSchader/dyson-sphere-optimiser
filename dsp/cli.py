@@ -9,7 +9,7 @@ from .catalog import (
     UPGRADE_TITLES, item_id,
 )
 from .codec import bounds
-from .optimizer import OBJECTIVES, STATIONS, Result, generate, resolve_research
+from .optimizer import DEFAULT_RESEARCH, OBJECTIVES, STATIONS, Result, generate, resolve_research
 from .profiles import dumps_research, loads_research
 from .search import DEFAULT_SEARCH, DEFAULT_SEARCH_BUDGET, DELIVERIES, SEARCH_METHODS, SPRAY_MODES
 
@@ -54,7 +54,8 @@ def _parser() -> argparse.ArgumentParser:
 
     tech = p.add_argument_group("research and equipment")
     base = tech.add_mutually_exclusive_group()
-    base.add_argument("--research", choices=RESEARCH, default="late", help="default: late")
+    base.add_argument("--research", choices=RESEARCH, default=DEFAULT_RESEARCH,
+                      help="default: %(default)s (includes Dark Fog equipment and all upgrades)")
     base.add_argument("--research-file", type=Path, metavar="PATH", help="load a JSON research profile")
     for verb in ("unlock", "lock"):
         tech.add_argument(f"--{verb}-tech", metavar="TECH", action="append", default=[],

@@ -27,12 +27,20 @@ class CommandTests(unittest.TestCase):
         self.assertTrue(run.stdout.splitlines()[-1].startswith("BLUEPRINT:"))
         self.assertEqual(run.stderr, "")
 
-    def test_default_search_matches_explicit_joint(self):
+    def test_defaults_match_explicit_joint_and_all(self):
         args = ("Circuit Board", "--inputs", "raw", "--rate", "120")
         default = self.run_cli(*args)
         self.assertIn("Search: joint", default)
-        self.assertEqual(default, self.run_cli(*args, "--search", "joint"))
+        self.assertEqual(default, self.run_cli(*args, "--search", "joint", "--research", "all"))
         self.assertNotEqual(default, self.run_cli(*args, "--search", "rows"))
+        self.assertNotEqual(default, self.run_cli(*args, "--research", "late"))
+
+    def test_lists_and_export_default_to_all(self):
+        for args in (("--list", "equipment"), ("--list", "recipes"), ("--export-research",)):
+            with self.subTest(args=args):
+                default = self.run_cli(*args)
+                self.assertEqual(default, self.run_cli(*args, "--research", "all"))
+                self.assertNotEqual(default, self.run_cli(*args, "--research", "late"))
 
     def test_strings_only_match_report_rows(self):
         args = ("Circuit Board", "--inputs", "raw", "--research", "mid", "--rate", "5000",
@@ -106,7 +114,7 @@ class CommandTests(unittest.TestCase):
         self.assertIn("No spraying selected", limited)
 
     def test_stack_levels_and_physical_lab_heights(self):
-        report = self.run_cli("Blue Matrix", "--rate", "140", "--vertical-construction", "1",
+        report = self.run_cli("Blue Matrix", "--rate", "140", "--research", "late", "--vertical-construction", "1",
                               "--max-lab-height", "5", "--pile-sorter-level", "4",
                               "--station-stacking", "2", "--format", "report")
         self.assertIn("Pile Sorter L4", report)

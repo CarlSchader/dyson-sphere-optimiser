@@ -58,14 +58,14 @@ class SpraySearchTests(unittest.TestCase):
                 cost += min(math.ceil(stage.cycles / row.capacity) * sum(row.counts.values())
                             for row in estimates)
             totals.append(cost)
-        result = generate("Gear", 2000, inputs="raw", search="rows", proliferator=3,
-                          use=[2315, 2305, 2003, 2014])
+        result = generate("Gear", 2000, inputs="raw", search="rows", research="late",
+                          proliferator=3, use=[2315, 2305, 2003, 2014])
         self.assertEqual(result.buildings, min(totals))
         self.assertEqual(result.search.evaluated, 9)
         self.assertFalse(result.search.truncated)
 
     def test_mixed_seed_before_large_product_and_budget_status(self):
-        args = dict(inputs="raw", proliferator=3, search="rows")
+        args = dict(inputs="raw", proliferator=3, search="rows", research="late")
         extremes = generate("Processor", 500, **args, search_budget=3)
         mixed = generate("Processor", 500, **args, search_budget=4)
         self.assertTrue(mixed.search.truncated)
@@ -95,12 +95,13 @@ class SpraySearchTests(unittest.TestCase):
 
 
 class JointSearchTests(unittest.TestCase):
-    def test_default_matches_explicit_joint(self):
+    def test_defaults_match_explicit_joint_and_all(self):
         for item in ("Circuit Board", "Graphene"):
             with self.subTest(item=item):
                 default = generate(item, 120, inputs="raw")
-                joint = generate(item, 120, inputs="raw", search="joint")
+                joint = generate(item, 120, inputs="raw", search="joint", research="all")
                 self.assertEqual(default.search.method, "joint")
+                self.assertEqual(default.research, RESEARCH["all"])
                 self.assertEqual(default, joint)
                 self.assertEqual(default.combined_blueprint(), joint.combined_blueprint())
 
@@ -137,7 +138,7 @@ class JointSearchTests(unittest.TestCase):
         self.assertLessEqual(capped.buildings, 500)
 
     def test_multiple_shared_modules_keep_exclusive_transfers_and_topology(self):
-        result = generate("Processor", 30, inputs="raw", search="joint")
+        result = generate("Processor", 30, inputs="raw", search="joint", research="late")
         self.assertGreaterEqual(sum(bool(m.parts) for m in result.modules), 2)
         self.assertEqual(result.plan.imports, {1001: 60, 1002: 90, 1003: 240})
         self.assertEqual(Counter(s.recipe.id for m in result.modules for s in m.stages),

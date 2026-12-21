@@ -7,9 +7,9 @@ belt**, even if machines work from both sides. These modules appear as
 option for sharing between recipes.
 
 ```sh
-python -m dsp 'Circuit Board' --station pls --rate 240 --search joint --format report
-python -m dsp Gear --station none --rate 240 --search joint --format report
-python -m dsp 'Electric Motor' --station pls --rate 120 --search joint \
+python -m dsp 'Circuit Board' --station pls --rate 240 --research late --format report
+python -m dsp Gear --station none --rate 240 --research late --format report
+python -m dsp 'Electric Motor' --station pls --rate 120 --research late \
   --proliferator 3 --spray-mode speed --format report
 ```
 
@@ -20,8 +20,8 @@ spatial modules, as labelled, not the usual west-in/east-out row convention.
 Leave space for those external connections. The third example needs four
 cargo lines and an extra spray station because the PLS is full.
 
-Examples with late research, direct inputs and a PLS; change `--search`
-between `rows` and `joint` to compare. Counts include all repeats.
+Examples with `--research late`, direct inputs and a PLS; change `--search`
+between `rows` and `joint` (default) to compare. Counts include all repeats.
 
 | Goal | Recipe and constraint | Rows | Joint |
 | --- | --- | ---: | ---: |
@@ -87,7 +87,7 @@ sorter's direction- and reach-specific transfer rate divided by the item's
 quantity per craft. The solver adds those individual cycle rates, then caps
 the sum by each shared belt and spray delivery. Thus one machine can work
 faster than another. For example,
-under `--station ils --optimize throughput --budget 20 --use 2315 --use 2011`
+under `--research late --station ils --optimize throughput --budget 20 --use 2315 --use 2011`
 a spatial Iron Ingot stamp supports 135/min: one smelter's long arm limits
 it to 45/min while the terminal smelter supports 90/min. No belt gets its
 capacity counted twice. As with rows, this assumes steady supply, removal

@@ -6,14 +6,14 @@ input socket. There is **no belt to connect and no logistics trade** for that
 transfer. The stamp can be the whole factory or part of a larger chain.
 
 ```sh
-python -m dsp 'Circuit Board' --inputs raw --rate 120 --search joint --format report
-python -m dsp 'Circuit Board' --inputs raw --rate 180 --search joint --station none
-python -m dsp 'Circuit Board' --inputs raw --rate 150 --search joint \
+python -m dsp 'Circuit Board' --inputs raw --rate 120 --research late --format report
+python -m dsp 'Circuit Board' --inputs raw --rate 180 --research late --station none
+python -m dsp 'Circuit Board' --inputs raw --rate 150 --research late \
   --proliferator 3 --spray-mode extra --spray-recipe 1
-python -m dsp Processor --inputs raw --rate 60 --search joint --format report
+python -m dsp Processor --inputs raw --rate 60 --research late --format report
 ```
 
-At the default late research, the first example uses **25 buildings** instead
+With `--research late`, the first example uses **25 buildings** instead
 of the separate rows' 89. One ILS demands iron and copper ores and supplies
 circuit boards. Two smelters transfer ingots to the assembler; a single Tesla
 tower covers the group. The second example places three smelters on different

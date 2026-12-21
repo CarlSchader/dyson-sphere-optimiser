@@ -4,7 +4,7 @@ import unittest
 from dataclasses import replace
 from fractions import Fraction
 
-from dsp import RESEARCH, generate
+from dsp import generate
 from dsp.catalog import AUX_MACHINES, MACHINES
 
 
@@ -54,7 +54,7 @@ class UpgradeSearchTests(unittest.TestCase):
         # A high tower must not count as one building for either limit.
         with self.assertRaisesRegex(ValueError, "budget"):
             generate("Blue Matrix", 140, budget=tall.buildings - 1, **args)
-        restricted = replace(RESEARCH["late"], limit=tall.buildings - 1)
+        restricted = replace(tall.research, limit=tall.buildings - 1)
         split = generate("Blue Matrix", 140, research=restricted, **args)
         self.assertGreater(split.modules[0].repeat, 1)
         self.assertLess(len(split.modules[0].row.buildings), tall.buildings)

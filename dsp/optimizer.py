@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 _EQUIPMENT = MACHINES | AUX_MACHINES
 Item = str | int
 Rate = str | int | float | Fraction
+DEFAULT_RESEARCH = "all"
 OBJECTIVES = ("buildings", "footprint", "power", "throughput")
 STATIONS = ("auto", "ils", "pls", "none")
 
@@ -392,7 +393,7 @@ def generate(
     product: Item,
     rate: Rate | None = None,
     *,
-    research: str | Research = "late",
+    research: str | Research = DEFAULT_RESEARCH,
     inputs: str | int = "direct",
     imports: Iterable[Item] | Item = (),
     supply: Mapping[Item, Rate] | None = None,
@@ -423,7 +424,8 @@ def generate(
     building over all placements. For optimize='throughput', omit `rate` and
     provide at least one supply or budget constraint. `use` forces equipment
     and `caps` sets maximum speeds by kind, both within current research.
-    Upgrade levels override the research profile without unlocking equipment.
+    Research defaults to 'all', including Dark Fog equipment and all upgrades.
+    Level overrides do not unlock equipment.
     `max_lab_height` may lower its lab cap (1 forces single-layer labs).
 
     `proliferator` 1–3 allows spraying all recipes or the selected recipe IDs.

@@ -2,8 +2,8 @@
 
 Generate vanilla **factory** blueprints for a product and target rate. By default,
 **joint search** compares recipes and layouts for the final production step,
-supplied by an Interstellar Logistics Station (ILS). Run from this directory
-with Python 3.11+; there are no runtime dependencies.
+assuming **all research** and an Interstellar Logistics Station (ILS). Run from
+this directory with Python 3.11+; there are no runtime dependencies.
 
 ```sh
 python -m dsp 'Circuit Board' --rate 120
@@ -67,10 +67,12 @@ python -m dsp Graphene --rate 60 --recipe Graphene=32
 
 ## Research and station settings
 
-`--research late` is the default: normal late-game machines and ILS, not special
-Dark Fog equipment. `early` has basic Mk.I equipment and no stations, `mid` has
-Planetary Logistics Stations (PLS), and `all` includes special unlocks. These
-are presets, not save imports. See [research, resources and data sources](docs/research.md).
+`--research all` is the default for generation, catalog listings and profile
+exports. It includes Dark Fog equipment, maximum upgrades and unlimited
+facilities per paste. Use `--research late` for normal late-game machines and
+ILS without special unlocks. `early` has basic Mk.I equipment and no stations;
+`mid` has Planetary Logistics Stations (PLS). These are presets, not save
+imports. See [research, resources and data sources](docs/research.md).
 
 ```sh
 python -m dsp Processor --research mid --unlock-tech 1605 --mass-construction 3
@@ -282,7 +284,7 @@ stamp. Use `dsp.dumps_research` and `dsp.loads_research` for JSON profiles.
 
 Use `proliferator=3`, `spray_mode="auto"`, `spray_recipes=[50]`,
 `spray_delivery="box"` and `self_spray=True` for the corresponding CLI controls.
-The API also defaults to `search="joint"` and `search_budget=64`. Pass
+The API defaults to `research="all"`, `search="joint"` and `search_budget=64`. Pass
 `search="rows"` for ordinary rows only. Inspect `factory.search`
 for coverage and `factory.spray_rate` for external coater demand. A module's
 `stages` contain aggregate rates across its repetitions. For a shared module,

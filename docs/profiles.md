@@ -13,10 +13,11 @@ python3 -m dsp 'Circuit Board' --rate 120 --research-file homeworld.json
 ```
 
 `--export-research` takes no product and prints just the resolved JSON. Choose
-one starting point: `--research PRESET` **or** `--research-file PATH`. You can
-apply the usual technology, level and Mass Construction overrides to either
-one. Write changes to a different filename, since shell redirection truncates
-the output file before the program runs:
+one starting point: `--research PRESET` **or** `--research-file PATH`. Omitting
+both starts from `all`, including all upgrades and Dark Fog unlocks. You can
+apply technology, level and Mass Construction overrides to either source.
+Write changes to a different filename, since shell redirection truncates the
+output file before the program runs:
 
 ```sh
 python3 -m dsp --research-file homeworld.json --lock-tech 1605 \

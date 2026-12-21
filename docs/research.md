@@ -11,7 +11,9 @@ A preset describes **what you can build and what you can manufacture**, not just
 | `early` | First portion of blue science: electromagnetic matrix and lab, Mk.I assembler/belt/sorter, arc smelter, Tesla tower, electric motor. No processor, oil refining, or logistics station. | I / 150 |
 | `mid` | Crafting techs available through red-matrix research, including Mk.II assembler, oil refining, chemical plant, processor, structure matrix and **PLS**. The tech for PLS also unlocks Mk.III belts; Mk.III sorters come with Mk.II belts. | III / 900 |
 | `late` | Through purple-matrix research, including Mk.III assembler, plane smelter, quantum chemical plant, collider, pile sorter, **ILS** and gravity matrix. No special Dark Fog machines or universe matrix. | IV / 3,600 |
-| `all` | Every cataloged recipe/equipment unlock, including green-matrix and hidden Dark Fog technology. | VI / unlimited |
+| `all` (default) | Every cataloged recipe/equipment unlock, including green-matrix and hidden Dark Fog technology. | VI / unlimited |
+
+`generate()` and the CLI assume `all` unless given a preset or research profile. This also applies to `--list` and `--export-research`. For normal late-game equipment without hidden unlocks, use `--research late`.
 
 Mass Construction levels I–VI allow **150, 300, 900, 3,600, unlimited, unlimited** facilities respectively. Each belt tile, sorter, pole, station and machine counts. Level VI removes the remaining foundation limit, not another facility limit. Presets assume Mass Construction I or better; the game does not permit pasting before that upgrade.
 
