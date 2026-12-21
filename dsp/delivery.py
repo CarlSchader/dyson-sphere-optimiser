@@ -13,7 +13,7 @@ from math import atan2, ceil, degrees, hypot
 from .catalog import AUX_MACHINES, ITEMS, MACHINES, Machine
 from .codec import Building
 from .proliferation import Spray
-from .stations import STATION_PITCH, station_params
+from .stations import STATION_PITCH, max_charge_per_tick, station_params
 from .upgrades import Upgrades
 from .wiring import Point, coater, emit_belt
 
@@ -57,9 +57,10 @@ def depot_distributor(buildings: list[Building], x: int, y: int, item: int) -> N
     buildings.append(Building(2101, AUX_MACHINES[2101].model, x, y, params=filters,
                               output_to_slot=14, input_from_slot=15,
                               output_from_slot=15, input_to_slot=14))
+    # Player delivery off, distributor demand, maximum charge, auto-replenish bots.
+    settings = (0, 2, max_charge_per_tick(2107), 1) + (0,) * 124
     buildings.append(Building(2107, AUX_MACHINES[2107].model, x, y, z=1.875,
-                              input=base, input_from_slot=13, filter_id=item,
-                              params=(0, 2, 30000, 0) + (0,) * 124))
+                              input=base, input_from_slot=13, filter_id=item, params=settings))
 
 
 def transfer(buildings: list[Building], sorter: Machine, src: int, dst: int,

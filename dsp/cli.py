@@ -13,6 +13,7 @@ from .codec import bounds
 from .optimizer import DEFAULT_RESEARCH, OBJECTIVES, STATIONS, WARPERS, Result, generate, resolve_research
 from .profiles import dumps_research, loads_research
 from .search import DEFAULT_SEARCH, DEFAULT_SEARCH_BUDGET, DELIVERIES, SEARCH_METHODS, SPRAY_MODES, TARGETS
+from .stations import MAX_CHARGE_MW
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -272,14 +273,21 @@ def report(result: Result, combined: bool = False) -> str:
         lines.append("Manually route all labeled belt ends, including any exposed intermediates.")
     counts = result.counts
     if counts[2103] or counts[2104]:
-        lines.append("Add drones and supply the requested items. Station charging is not in the kW total.")
+        lines.append("Keep logistics drones in inventory for station auto-replenishment. Supply the requested items.")
     if counts[2104]:
-        lines.append("Local and remote trade enabled. Add vessels and warpers for interstellar shipments.")
+        lines.append("Local and remote trade enabled. Vessel auto-replenishment is off; add vessels and warpers as needed.")
+    if counts[2107]:
+        lines.append("Keep logistics bots in inventory for distributor auto-replenishment.")
+    chargers = ((2103, "PLS"), (2104, "ILS"), (2107, "distributor"))
+    limits = [f"{label} {MAX_CHARGE_MW[item]} MW" for item, label in chargers if counts[item]]
+    if limits:
+        lines.append(f"Charging limits per building: {', '.join(limits)}. "
+                     "Actual draw varies and is excluded from the kW total.")
     sources = {s.spray.delivery for s in result.plan.stages if s.spray_rate}
     if "box" in sources:
-        lines.append("Stock the distributor with logistics bots and set up a proliferator provider.")
+        lines.append("Set up an in-range proliferator provider.")
     if counts[2107] and any(b.item == 2107 and b.filter_id == 1210 for m in result.modules for b in m.row.buildings):
-        lines.append("Supply the warper distributor with logistics bots and an in-range Space Warper provider.")
+        lines.append("Set up an in-range Space Warper provider.")
     if "belt" in sources:
         lines.append("Feed the exposed spray belt(s) from the north.")
     if result.spray_rate and result.policy.self_spray:

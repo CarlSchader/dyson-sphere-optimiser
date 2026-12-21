@@ -20,9 +20,16 @@ The exporter has no third-party runtime dependencies. It targets catalog version
   Outgoing belts select a one-based storage index. Incoming belts are unfiltered.
 
 PLS uses four local slots of 5,000 each; ILS uses five of 10,000 each with
-matching local and remote modes. Charging limits are 12 and 60 MW respectively.
-Drone range is planet-wide; vessels have unlimited range and require warpers
-beyond 12 AU. Supply power, logistics drones, and any vessels/warpers needed.
+matching local and remote modes. Drone range is planet-wide; vessels have
+unlimited range and require warpers beyond 12 AU.
+
+All production and auxiliary stations enable drone auto-replenishment (word
+330); ILS vessel auto-replenishment stays off (331). Station word 320 sets the
+maximum charging limit: 60 MW for PLS and 300 MW for ILS. Logistics Distributors
+on spray and warper depots use 9 MW and bot auto-replenishment (words 2 and 3).
+The game stores the charging limits as energy per tick. Power estimates count
+standby draw, not the variable charging load. Keep logistics drones and bots
+in your inventory and supply power, vessels and warpers as needed.
 Surplus must be consumed or removed to prevent production from backing up.
 
 `--combine` uses the row's safe repeat dimensions, not just the occupied

@@ -32,7 +32,7 @@ class DeliveryTests(unittest.TestCase):
             self.assertEqual((depot.item, dist.input_from_slot, dist.input_to_slot), (2101, 13, 0))
             self.assertEqual((dist.x, dist.y, dist.z), (depot.x, depot.y, 1.875))
             self.assertEqual(dist.filter_id, 1142)
-            self.assertEqual(dist.params, (0, 2, 30000, 0) + (0,) * 124)
+            self.assertEqual(dist.params, (0, 2, 150_000, 1) + (0,) * 124)
             self.assertEqual(len(depot.params), 110)
             self.assertEqual(depot.params[1], 9)
             self.assertEqual(depot.params[10:40], (1142,) * 30)

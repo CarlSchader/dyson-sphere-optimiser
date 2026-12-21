@@ -202,6 +202,19 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(len(strings), 1)
         self.assertTrue(strings[0].startswith("BLUEPRINT:"))
 
+    def test_replenishment_and_charging_guidance_matches_placed_hardware(self):
+        raw, report = self.streams("Circuit Board", "--station", "pls", "--proliferator", "3",
+                                   "--spray-delivery", "ils", "--warpers", "box")
+        self.assertRegex(raw, r"\ABLUEPRINT:[^\r\n]+\n\Z")
+        self.assertIn("logistics drones in inventory", report)
+        self.assertIn("logistics bots in inventory", report)
+        self.assertIn("Vessel auto-replenishment is off", report)
+        self.assertIn("Charging limits per building: PLS 60 MW, ILS 300 MW, distributor 9 MW", report)
+        self.assertIn("excluded from the kW total", report)
+        bare = self.run_report("Iron Ingot", "--station", "none")
+        self.assertNotIn("auto-replenishment", bare)
+        self.assertNotIn("Charging limits", bare)
+
     def test_warper_only_box_does_not_request_proliferator(self):
         summary = self.run_report("Iron Ingot", "--warpers", "box", "--search", "rows")
         self.assertIn("Space Warper provider", summary)

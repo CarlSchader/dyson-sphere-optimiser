@@ -4,9 +4,16 @@ from .catalog import ITEMS, STATION_SLOTS, STATION_STORAGE
 
 # Center-to-center repeat pitch in grid cells including low-latitude margin.
 STATION_PITCH = {"pls": 14, "ils": 27}
+# Configured limits per building, separate from the optimizer's standby kW.
+MAX_CHARGE_MW = {2103: 60, 2104: 300, 2107: 9}
 
 _SUPPLY = 1
 _DEMAND = 2
+
+
+def max_charge_per_tick(item: int) -> int:
+    """The blueprint stores charging energy per tick at 60 ticks per second."""
+    return MAX_CHARGE_MW[item] * 1_000_000 // 60
 
 
 def station_params(
@@ -52,9 +59,10 @@ def station_params(
         else:
             params[offset:offset + 2] = 1, storage[item]
 
-    # Per-tick energy for 60/12 MW charging, global drones, unlimited vessel
-    # range, orbital collectors, warpers required past 12 AU, 10%/100% loads.
-    charge = 1_000_000 if kind == "ils" else 200_000
+    # Global drones, unlimited vessel range, orbital collectors, warpers
+    # required past 12 AU, 10%/100% minimum loads.
+    charge = max_charge_per_tick(2104 if kind == "ils" else 2103)
     params[320:328] = charge, -100_000_000, 240_000_000, 1, 480_000, 1, 10, 100
     params[328] = output_stack
+    params[330] = 1  # Replenish drones, not vessels (331).
     return tuple(params)

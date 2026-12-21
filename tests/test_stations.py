@@ -3,8 +3,21 @@ import gzip
 import struct
 import unittest
 
+from dsp import generate
 from dsp.codec import Building, encode
 from dsp.stations import station_params
+
+
+def logistics_records(text):
+    """Read item, filter and parameters from the actual single-area v1 payload."""
+    raw = gzip.decompress(base64.b64decode(text.split('"')[1], validate=True))
+    offset = 47
+    for _ in range(struct.unpack_from('<i', raw, 43)[0]):
+        item, = struct.unpack_from('<h', raw, offset + 37)
+        filter_id, size = struct.unpack_from('<hh', raw, offset + 57)
+        if item in (2101, 2103, 2104, 2107):
+            yield item, filter_id, struct.unpack_from(f'<{size}i', raw, offset + 61)
+        offset += 61 + 4 * size
 
 
 class StationTests(unittest.TestCase):
@@ -16,8 +29,9 @@ class StationTests(unittest.TestCase):
                                        1301, 1, 1, 10000, 0, 0))
         self.assertEqual(params[192:200], (1, 2, 0, 0, 1, 1, 0, 0))
         self.assertEqual(params[236:240], (2, 0, 0, 0))
-        self.assertEqual(params[320:329], (1000000, -100000000, 240000000, 1, 480000, 1, 10, 100, 0))
-        self.assertFalse(any(params[18:192] + params[200:236] + params[240:320] + params[329:]))
+        self.assertEqual(params[320:332], (5_000_000, -100000000, 240000000, 1, 480000,
+                                           1, 10, 100, 0, 0, 1, 0))
+        self.assertFalse(any(params[18:192] + params[200:236] + params[240:320] + params[332:]))
 
         station = Building(2104, 50, 0, 0, params=params)
         raw = gzip.decompress(base64.b64decode(encode([station], 'ILS', 2104).split('"')[1]))
@@ -40,7 +54,32 @@ class StationTests(unittest.TestCase):
         self.assertEqual(p[18:24], (1101, 1, 0, 5000, 0, 0))
         self.assertEqual(p[200:204], (1, 1, 0, 0))
         self.assertEqual(p[220:224], (2, 0, 0, 0))
-        self.assertEqual(p[320], 200000)
+        self.assertEqual(p[320], 1_000_000)
+        self.assertEqual(p[330:332], (1, 0))
+
+    def test_encoded_production_and_spray_hubs_replenish_only_drones(self):
+        for station, spray, primary in (('ils', 'pls', 2104), ('pls', 'ils', 2103)):
+            with self.subTest(station=station):
+                factory = generate('Circuit Board', 120, station=station, proliferator=3,
+                                   spray_mode='extra', spray_delivery=spray)
+                records = list(logistics_records(factory.modules[0].blueprint))
+                self.assertCountEqual([item for item, _, _ in records], [2103, 2104])
+                for item, _, params in records:
+                    self.assertIn(1301 if item == primary else 1143, params[:30:6])
+                    self.assertEqual(params[320], 5_000_000 if item == 2104 else 1_000_000)
+                    self.assertEqual(params[328:332], (4, 0, 1, 0))
+
+    def test_encoded_spray_and_warper_boxes_replenish_bots(self):
+        factory = generate('Circuit Board', 120, station='ils', proliferator=3,
+                           spray_mode='extra', spray_delivery='box', warpers='box')
+        records = list(logistics_records(factory.combined_blueprint()))
+        bots = {item: p for kind, item, p in records if kind == 2107}
+        self.assertEqual(bots.keys(), {1143, 1210})
+        for params in bots.values():
+            self.assertEqual(params, (0, 2, 150_000, 1) + (0,) * 124)
+        depots = [p for kind, _, p in records if kind == 2101]
+        self.assertCountEqual(depots, [(0, 9) + (0,) * 8 + (item,) * 30 + (0,) * 70
+                                        for item in (1143, 1210)])
 
     def test_station_wide_output_stack_word(self):
         for kind in ('ils', 'pls'):
