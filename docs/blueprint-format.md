@@ -1,0 +1,99 @@
+# Blueprint export and placement
+
+`dsp/codec.py` writes a vanilla factory blueprint, not a save or sphere design.
+The exporter has no third-party runtime dependencies. It targets catalog version
+`0.10.35.29659` and uses the game's backwards-compatible record format:
+
+- `BLUEPRINT:0` header, one product icon, fixed .NET timestamp (2026-01-01),
+  UTF-8 percent-escaped title and description. The body is Base64 of a gzip
+  stream with zero modification time. The uppercase MD5F **file checksum**
+  covers the header, opening quote and Base64, excluding the closing quote.
+- Little-endian version 1 payload, one equatorial area (200 segments), centered
+  cursor, zero-based building indices and `-1` for absent links. Both ends of
+  each sorter contribute to the bounding box. Normalization moves the entire
+  row by integer cells, preserving fractional sockets. No foundations or
+  terrain changes are included.
+- Each building has a 61-byte record followed by signed 32-bit parameters.
+  Belt links point downstream; the first belt leaving a station references its
+  source as well. Sorters reference both endpoints. `dsp/stations.py` fills
+  2,048 words: storage slots at 0, belt ports at 192, transport settings at 320.
+  Outgoing belts select a one-based storage index. Incoming belts are unfiltered.
+
+PLS uses four local slots of 5,000 each; ILS uses five of 10,000 each with
+matching local and remote modes. Charging limits are 12 and 60 MW respectively.
+Drone range is planet-wide; vessels have unlimited range and require warpers
+beyond 12 AU. Supply power, logistics drones, and any vessels/warpers needed.
+Surplus must be consumed or removed to prevent production from backing up.
+
+`--combine` uses the row's safe repeat dimensions, not just the occupied
+coordinates. It places whole station rows on shelves, widest first, rebases
+links and translates both sorter ends. The conservative cap is 480 by 84 grid
+cells, **centered on the equator, rows running east–west**. If packing or your
+Mass Construction limit prevents one paste, use the individual blueprints.
+The rows exchange cargo via stations, not shared belts. Connect each row's
+power network to your grid; combining does not build inter-row power lines.
+
+## Optional independent check
+
+Run from the project root with Node.js 22+ and npm. This uses an independent
+reader for the checksum, payload, connections and placement diagnostics. It
+is not an in-game test or a simulation of drone traffic or terrain.
+
+```sh
+(
+  set -eu
+  work=$(mktemp -d)
+  python3 -m dsp 'Circuit board' --rate 120 --inputs raw --combine --format blueprints > "$work/example.txt"
+  cd "$work"
+  npm install --ignore-scripts --no-audit --no-fund @dspws/blueprint@0.1.0 @dspws/core@0.1.0
+  node --input-type=module <<'JS'
+import { readFileSync } from 'node:fs';
+import { decodeBlueprint } from '@dspws/blueprint';
+import { blueprintToFactory, diagnoseFactory } from '@dspws/core';
+const bp = decodeBlueprint(readFileSync('example.txt', 'utf8').trim());
+const issues = diagnoseFactory(blueprintToFactory(bp));
+console.log(bp.buildings.length, 'buildings;', issues.length, 'issues');
+if (issues.length) { console.error(issues); process.exitCode = 1; }
+JS
+)
+```
+
+## Interoperability references and notices
+
+The Python exporter and layouts are original implementations. The following
+MIT-licensed references provided format facts, test vectors or independent
+examples; no game assets, generators or example blueprints are bundled.
+
+- [Wesmania/dspbp](https://github.com/Wesmania/dspbp) — MD5F constants and
+  vectors, v1 records and example station port order. Copyright (c) 2022 Igor Kotrasiński.
+- [DSP Workshop blueprint format](https://github.com/dsp-workshop/blueprint/blob/main/docs/format.md),
+  [core](https://github.com/dsp-workshop/core) and [catalog](https://github.com/dsp-workshop/catalog)
+  — limits, validation, geometry and current transport settings. Copyright (c) 2026 dsp-workshop.
+- [LRFalk01/DSP-Blueprint-Parser](https://github.com/LRFalk01/DSP-Blueprint-Parser)
+  — building record compatibility. Copyright (c) 2021 Lucas Falk.
+- [ovitente/DSPCalculatorFlat](https://github.com/ovitente/DSPCalculatorFlat)
+  — belt and sorter connection conventions. Copyright (c) 2026 ovitente.
+- [hanazuki/dsp-blueprints](https://github.com/hanazuki/dsp-blueprints)
+  and [direvus/dyson-sphere-program-blueprints](https://github.com/direvus/dyson-sphere-program-blueprints)
+  — observed station and sorter coordinates in published exports.
+  Copyright (c) 2022 Kasumi Hanazuki; Copyright (c) 2026 Brendan Jurd.
+
+The MIT permission notice for these references follows:
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all
+> copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+> EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+> MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+> IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+> DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+> OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE
+> OR OTHER DEALINGS IN THE SOFTWARE.

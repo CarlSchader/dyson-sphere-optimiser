@@ -1,0 +1,77 @@
+from dataclasses import replace
+from itertools import combinations
+from math import hypot
+from types import SimpleNamespace
+import unittest
+
+from dsp.catalog import MACHINES, RECIPES
+from dsp.layout import row
+from dsp.packing import MAX_HEIGHT, MAX_WIDTH, pack
+
+
+def module(recipe=1, count=1, station='ils', repeat=1):
+    machine = MACHINES[2302 if recipe == 1 else 2303]
+    layout = row(RECIPES[recipe], machine, MACHINES[2003], MACHINES[2013], station, count)
+    return SimpleNamespace(row=layout, repeat=repeat)
+
+
+class PackingTests(unittest.TestCase):
+    def test_copies_both_poses_rebases_links_and_keeps_module_order(self):
+        modules = [module(repeat=2), module(recipe=39, count=3, repeat=3)]
+        expected = [m.row for m in modules for _ in range(m.repeat)]
+        total = sum(len(t.buildings) for t in expected)
+        placed = pack(modules, total)
+        self.assertEqual(len(placed), total)
+        self.assertEqual(placed, pack(modules, None))
+        base = 0
+        for tile in expected:
+            anchor = tile.buildings[0]
+            dx = placed[base].x - anchor.x
+            dy = placed[base].y - anchor.y
+            for i, b in enumerate(tile.buildings):
+                copy = placed[base + i]
+                self.assertIsNot(b, copy)
+                self.assertEqual(copy.item, b.item)
+                self.assertEqual(copy.params, b.params)
+                self.assertEqual(copy.input, (base + b.input if b.input >= 0 else -1))
+                self.assertEqual(copy.output, (base + b.output if b.output >= 0 else -1))
+                self.assertAlmostEqual(copy.x - b.x, dx)
+                self.assertAlmostEqual(copy.y - b.y, dy)
+                if b.x2 is not None:
+                    self.assertAlmostEqual(copy.x2 - b.x2, dx)
+                    self.assertAlmostEqual(copy.y2 - b.y2, dy)
+            base += len(tile.buildings)
+        with self.assertRaisesRegex(ValueError, 'Mass Construction'):
+            pack(modules, total - 1)
+
+    def test_station_clearance_in_both_axes_including_dual_hubs(self):
+        for kind, item, pitch in [('ils', 2104, 27), ('pls', 2103, 14)]:
+            with self.subTest(kind=kind):
+                combined = pack([module(39, 1, kind, 8), module(1, 2, kind, 8)], None)
+                hubs = [b for b in combined if b.item == item]
+                self.assertEqual(len(hubs), 24)
+                self.assertGreater(len({s.y for s in hubs}), 1)
+                self.assertGreater(len({s.x for s in hubs}), 1)
+                for a, b in combinations(hubs, 2):
+                    self.assertGreaterEqual(hypot(b.x - a.x, b.y - a.y), pitch)
+                self.assertTrue(all(0 <= b.x < MAX_WIDTH and 0 <= b.y < MAX_HEIGHT for b in combined))
+
+    def test_rejects_too_close_station_pair(self):
+        dual = module(recipe=39)
+        first, second = [b for b in dual.row.buildings if b.item == 2104]
+        second.x = first.x + 1
+        with self.assertRaisesRegex(ValueError, 'station clearance'):
+            pack([dual], None)
+
+    def test_rejects_unsupported_or_oversized_pastes(self):
+        m = module()
+        wide = SimpleNamespace(row=replace(m.row, width=MAX_WIDTH + 1), repeat=1)
+        tall = SimpleNamespace(row=replace(m.row, height=MAX_HEIGHT + 1), repeat=1)
+        for modules in [[], [module(station='none')], [m, module(station='pls')],
+                        [module(repeat=10**80)], [module(repeat=0)], [wide], [tall]]:
+            with self.subTest(size=len(modules)), self.assertRaises(ValueError):
+                pack(modules, None)
+        # Rebasing must not turn a malformed module link into a cross-module link.
+        m.row.buildings[0].output = len(m.row.buildings)
+        with self.assertRaisesRegex(ValueError, 'link'):
+            pack([m, m], None)

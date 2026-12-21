@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dyson-sphere-optimiser"
+version = "0.1.0"
+description = "Generate research-aware Dyson Sphere Program factory blueprints"
+readme = "README.md"
+license-files = ["docs/*.md"]
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+dsp-opt = "dsp.cli:main"
+
+[tool.setuptools]
+packages = ["dsp"]
