@@ -11,7 +11,8 @@ from .catalog import ITEMS, RECIPES, Research
 from .chain import Plan, plan
 from .proliferation import Spray, validate_spray
 
-SEARCH_METHODS = ("rows", "joint")
+SEARCH_METHODS = ("joint", "rows")
+DEFAULT_SEARCH = SEARCH_METHODS[0]
 SPRAY_MODES = ("auto", "extra", "speed")
 DELIVERIES = ("auto", "ils", "pls", "box", "belt")
 DEFAULT_SEARCH_BUDGET = 64

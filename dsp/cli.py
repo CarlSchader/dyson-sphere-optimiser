@@ -11,7 +11,7 @@ from .catalog import (
 from .codec import bounds
 from .optimizer import OBJECTIVES, STATIONS, Result, generate, resolve_research
 from .profiles import dumps_research, loads_research
-from .search import DEFAULT_SEARCH_BUDGET, DELIVERIES, SEARCH_METHODS, SPRAY_MODES
+from .search import DEFAULT_SEARCH, DEFAULT_SEARCH_BUDGET, DELIVERIES, SEARCH_METHODS, SPRAY_MODES
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -35,8 +35,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--station", choices=STATIONS, default="auto", help="auto prefers ILS, PLS, then none")
 
     search = p.add_argument_group("search")
-    search.add_argument("--search", choices=SEARCH_METHODS, default="rows",
-                        help="joint also explores alternative recipe graphs and routed layouts")
+    search.add_argument("--search", choices=SEARCH_METHODS, default=DEFAULT_SEARCH,
+                        help="default: %(default)s (compare recipes and routed layouts); "
+                             "choose rows for standard layouts only")
     search.add_argument("--search-budget", type=int, default=DEFAULT_SEARCH_BUDGET, metavar="N",
                         help=f"maximum graph/mode plans to evaluate (default {DEFAULT_SEARCH_BUDGET})")
 

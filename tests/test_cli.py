@@ -27,8 +27,16 @@ class CommandTests(unittest.TestCase):
         self.assertTrue(run.stdout.splitlines()[-1].startswith("BLUEPRINT:"))
         self.assertEqual(run.stderr, "")
 
+    def test_default_search_matches_explicit_joint(self):
+        args = ("Circuit Board", "--inputs", "raw", "--rate", "120")
+        default = self.run_cli(*args)
+        self.assertIn("Search: joint", default)
+        self.assertEqual(default, self.run_cli(*args, "--search", "joint"))
+        self.assertNotEqual(default, self.run_cli(*args, "--search", "rows"))
+
     def test_strings_only_match_report_rows(self):
-        args = ("Circuit Board", "--inputs", "raw", "--research", "mid", "--rate", "5000")
+        args = ("Circuit Board", "--inputs", "raw", "--research", "mid", "--rate", "5000",
+                "--search", "rows")
         lines = self.run_cli(*args, "--format", "blueprints").splitlines()
         self.assertEqual(len(lines), 3)
         self.assertTrue(all(line.startswith("BLUEPRINT:") for line in lines))
@@ -45,7 +53,7 @@ class CommandTests(unittest.TestCase):
         self.assertTrue(out.startswith("BLUEPRINT:"))
 
     def test_early_belts_and_hookups(self):
-        report = self.run_cli("1301", "--research", "early", "--format", "report")
+        report = self.run_cli("1301", "--research", "early", "--search", "rows", "--format", "report")
         self.assertIn("west input", report)
         self.assertIn("east output", report)
         self.assertIn("Manually route", report)

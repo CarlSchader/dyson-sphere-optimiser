@@ -14,7 +14,7 @@ from .allocation import Choice, Factory, Family, Tile
 from .catalog import AUX_MACHINES, ITEMS, MACHINES, MASS_LIMITS, RESEARCH, Machine, Research, item_id
 from .chain import Plan, Stage
 from .codec import encode
-from .search import DEFAULT_SEARCH_BUDGET, SearchInfo, SprayPolicy, unit_plans
+from .search import DEFAULT_SEARCH, DEFAULT_SEARCH_BUDGET, SearchInfo, SprayPolicy, unit_plans
 from .upgrades import Upgrades
 
 if TYPE_CHECKING:
@@ -412,7 +412,7 @@ def generate(
     spray_delivery: str = "auto",
     spray_recipes: Iterable[int] | int = (),
     self_spray: bool = False,
-    search: str = "rows",
+    search: str = DEFAULT_SEARCH,
     search_budget: int = DEFAULT_SEARCH_BUDGET,
 ) -> Result:
     """Generate blueprints for `rate` products/min (default 60).
@@ -429,8 +429,9 @@ def generate(
     `proliferator` 1–3 allows spraying all recipes or the selected recipe IDs.
     `spray_mode` is extra, speed or auto (including no spray per stage).
     Proliferator is supplied externally via `spray_delivery` even in raw plans.
-    `search='joint'` also compares alternate recipe graphs and routed layouts.
-    `search_budget` limits graph/mode plans, not the number of buildings.
+    The default `search='joint'` compares ordinary rows, routed layouts and
+    alternate recipe graphs. `search='rows'` uses only the standard or pinned
+    graph and repeatable rows. `search_budget` limits graph/mode plans.
     """
     if optimize not in OBJECTIVES or station not in STATIONS:
         raise ValueError(f"invalid objective or station: {optimize!r}, {station!r}")

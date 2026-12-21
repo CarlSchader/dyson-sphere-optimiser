@@ -58,13 +58,14 @@ class SpraySearchTests(unittest.TestCase):
                 cost += min(math.ceil(stage.cycles / row.capacity) * sum(row.counts.values())
                             for row in estimates)
             totals.append(cost)
-        result = generate("Gear", 2000, inputs="raw", proliferator=3, use=[2315, 2305, 2003, 2014])
+        result = generate("Gear", 2000, inputs="raw", search="rows", proliferator=3,
+                          use=[2315, 2305, 2003, 2014])
         self.assertEqual(result.buildings, min(totals))
         self.assertEqual(result.search.evaluated, 9)
         self.assertFalse(result.search.truncated)
 
     def test_mixed_seed_before_large_product_and_budget_status(self):
-        args = dict(inputs="raw", proliferator=3)
+        args = dict(inputs="raw", proliferator=3, search="rows")
         extremes = generate("Processor", 500, **args, search_budget=3)
         mixed = generate("Processor", 500, **args, search_budget=4)
         self.assertTrue(mixed.search.truncated)
@@ -94,8 +95,17 @@ class SpraySearchTests(unittest.TestCase):
 
 
 class JointSearchTests(unittest.TestCase):
+    def test_default_matches_explicit_joint(self):
+        for item in ("Circuit Board", "Graphene"):
+            with self.subTest(item=item):
+                default = generate(item, 120, inputs="raw")
+                joint = generate(item, 120, inputs="raw", search="joint")
+                self.assertEqual(default.search.method, "joint")
+                self.assertEqual(default, joint)
+                self.assertEqual(default.combined_blueprint(), joint.combined_blueprint())
+
     def test_spatial_placement_offers_strict_improvements(self):
-        rows = generate("Iron Ingot", 900, station="pls")
+        rows = generate("Iron Ingot", 900, station="pls", search="rows")
         joint = generate("Iron Ingot", 900, station="pls", search="joint")
         self.assertEqual(joint.modules[0].design, "spatial")
         self.assertLess(joint.buildings, rows.buildings)

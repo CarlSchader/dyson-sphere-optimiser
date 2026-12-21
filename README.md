@@ -1,8 +1,9 @@
 # Dyson Sphere Program blueprint optimiser
 
-Generate vanilla **factory** blueprints for a product and target rate. The default
-builds only the final recipe, supplied by an Interstellar Logistics Station (ILS).
-Run from this directory with Python 3.11+; there are no runtime dependencies.
+Generate vanilla **factory** blueprints for a product and target rate. By default,
+**joint search** compares recipes and layouts for the final production step,
+supplied by an Interstellar Logistics Station (ILS). Run from this directory
+with Python 3.11+; there are no runtime dependencies.
 
 ```sh
 python -m dsp 'Circuit Board' --rate 120
@@ -18,24 +19,22 @@ For just the string, or to build the smelters too:
 
 ```sh
 python -m dsp 'Circuit Board' --rate 120 --format blueprints > circuit.txt
-python -m dsp 'Circuit Board' --rate 120 --inputs raw --combine
+python -m dsp 'Circuit Board' --rate 120 --inputs raw
 ```
 
-The second factory takes 120 Iron Ore and 60 Copper Ore per minute. `--combine`
-packs all its modules into **one paste**. Without it you get one blueprint per
-module, in supplier-first order. Stamp each as many times as the report says.
-`--format report` hides the strings; `--format blueprints` gives only the
-combined paste or one line per **distinct module**, not per repetition.
-
-Try the broader layout search on the same raw-material factory:
+The raw factory takes 120 Iron Ore and 60 Copper Ore per minute. Joint search
+finds a 25-building module with both smelters transferring directly into the
+assembler. For comparison, `--search rows` uses three independent rows (89
+buildings). This example packs those rows into **one paste**:
 
 ```sh
-python -m dsp 'Circuit Board' --rate 120 --inputs raw --search joint
+python -m dsp 'Circuit Board' --rate 120 --inputs raw --search rows --combine
 ```
 
-Instead of three independent rows (89 buildings), this finds a 25-building
-module with both smelters transferring directly into the assembler. It is a
-better candidate, **not a proof of global optimality**.
+Without `--combine` you get one blueprint per module, in supplier-first order.
+Stamp each as many times as the report says. `--format report` hides the
+strings; `--format blueprints` gives only the combined paste or one line per
+**distinct module**, not per repetition.
 
 ## Choose what to build
 
@@ -61,9 +60,10 @@ python -m dsp Graphene --rate 60 --recipe Graphene=32
   external inputs are unconstrained. Co-products offset internal demand;
   drain any remaining surplus or the producing machines can stall.
 - Use English item names or numeric item IDs. `--recipe ITEM=ID` pins a
-  **recipe ID**, even in joint search. Otherwise the default row search favors
-  standard unlocked recipes. Use `python -m dsp --list recipes` to inspect
-  the catalog; `--list items`, `--list equipment` and `--list techs` also work.
+  **recipe ID**. Joint search can select rare-resource alternatives. Use
+  `--search rows` to keep the standard unlocked recipes unless pinned.
+  Inspect the catalog with `python -m dsp --list recipes`; `--list items`,
+  `--list equipment` and `--list techs` also work.
 
 ## Research and station settings
 
@@ -204,12 +204,12 @@ python -m dsp Processor --rate 30 --inputs raw --search joint --combine
 python -m dsp Graphene --rate 240 --search joint --proliferator 3 --search-budget 32 --format report
 ```
 
-- `--search rows` (default) compares equipment tiers and repeatable rows of
+- `--search rows` compares equipment tiers and repeatable rows of
   1–40 machines or lab towers. Universe Matrix needs six inputs and uses one
   or two towers per row with dedicated output belts (`--research all`).
   The fastest allowed belt draws no power. Sorter comparisons account for both
   directions and actual reach; power optimization includes all allowed tiers.
-- `--search joint` keeps those options and also searches alternative recipes,
+- `--search joint` (default) keeps those options and searches alternative recipes,
   machine placements, orientations and belt routes. It can serve multiple
   machines from the same line, and transfer intermediates directly between
   recipes. See [spatial search](docs/spatial.md) for the bounded placement
@@ -281,8 +281,9 @@ Override research with `pile_sorter_level=...`, `station_stacking=...` and
 stamp. Use `dsp.dumps_research` and `dsp.loads_research` for JSON profiles.
 
 Use `proliferator=3`, `spray_mode="auto"`, `spray_recipes=[50]`,
-`spray_delivery="box"`, `self_spray=True`, `search="joint"` and
-`search_budget=64` for the corresponding CLI controls. Inspect `factory.search`
+`spray_delivery="box"` and `self_spray=True` for the corresponding CLI controls.
+The API also defaults to `search="joint"` and `search_budget=64`. Pass
+`search="rows"` for ordinary rows only. Inspect `factory.search`
 for coverage and `factory.spray_rate` for external coater demand. A module's
 `stages` contain aggregate rates across its repetitions. For a shared module,
 `parts` lists its equipment and `row.capacity` is terminal items/min per stamp;
