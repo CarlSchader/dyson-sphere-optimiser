@@ -1,0 +1,318 @@
+"""Whole-factory candidates with direct transfers between different recipes.
+
+Input is the exact balance for one final product/minute. Each physical transfer
+has a load in items per final product; there are no intermediate imports or
+unpriced connections. See docs/shared.md for search bounds and exclusions.
+"""
+
+from collections import Counter, defaultdict
+from collections.abc import Iterable
+from dataclasses import replace
+from fractions import Fraction
+from itertools import combinations, product
+from typing import NamedTuple
+
+from . import layout
+from .catalog import AUX_MACHINES, ITEMS, MACHINES, STATION_SLOTS, Machine
+from .chain import Plan, Stage
+from .codec import Building
+from .delivery import delivery
+from .shared_routes import heading, mouth, shapes
+from .stations import station_params
+from .wiring import belt_path, coater
+
+MAX_STAGES = 3
+MAX_MACHINES = 4
+MAX_LANES = 4
+_HUB = {"ils": 2104, "pls": 2103}
+_GRID = 1.257894  # metres per equatorial cell
+
+
+class Part(NamedTuple):
+    machine: Machine
+    count: int
+    sorter: Machine  # external arms and outgoing direct transfers of this stage
+
+
+class Candidate(NamedTuple):
+    row: layout.Row  # capacity in final products/min, NOT cycles/min
+    power_kw: Fraction
+    stages: tuple[Part, ...]
+
+
+def _supported(stage: Stage) -> bool:
+    return stage.recipe.kind in ("assembler", "smelter") and len(stage.recipe.outputs) == 1
+
+
+def _groups(children, root):
+    """Connected pairs/triples in the forest of exclusive-consumer edges."""
+    for child in children[root]:
+        yield child, root
+        for grandchild in children[child]:
+            yield grandchild, child, root
+    for a, b in combinations(children[root], 2):
+        yield a, b, root
+
+
+def subplans(unit: Plan) -> Iterable[tuple[tuple[int, ...], Fraction, Plan]]:
+    """Yield supplier-first indices, required terminal items per overall product,
+    and a normalized Plan for one terminal item. Only the terminal may export.
+    A co-product, a split source or a second consumer disqualifies a hidden
+    transfer. Spray consumption is always external, even for a matching item.
+    """
+    stages = unit.stages
+    consumers = defaultdict(list)
+    producers = Counter()
+    for i, stage in enumerate(stages):
+        producers.update(stage.recipe.outputs.keys())
+        for item in stage.recipe.inputs:
+            consumers[item].append(i)
+    children = [[] for _ in stages]
+    for i, stage in enumerate(stages):
+        if not _supported(stage):
+            continue
+        item, quantity = next(iter(stage.outputs.items()))
+        if producers[item] != 1 or len(consumers[item]) != 1 or item in unit.surplus:
+            continue
+        parent = consumers[item][0]
+        sink = stages[parent]
+        if parent > i and not sink.spray and _supported(sink):
+            if stage.cycles * quantity == sink.cycles * sink.recipe.inputs[item]:
+                children[parent].append(i)
+    for root, stage in enumerate(stages):
+        for indices in _groups(children, root):
+            output = stage.cycles * next(iter(stage.outputs.values()))
+            group = tuple(replace(stages[j], cycles=stages[j].cycles / output) for j in indices)
+            hidden = {next(iter(s.recipe.outputs)) for s in group[:-1]}
+            external = defaultdict(Fraction)
+            for s in group:
+                for item, quantity in s.recipe.inputs.items():
+                    if item not in hidden:
+                        external[item] += s.cycles * quantity
+                if s.spray:
+                    external[s.spray.item] += s.spray_rate
+            yield indices, output, Plan(group, dict(external), {}, tuple(s.recipe.id for s in group))
+
+
+class _Transfer(NamedTuple):
+    source: int | None  # physical machine indices; None is an external belt
+    sink: int | None
+    item: int
+    load: Fraction
+
+    @property
+    def owner(self):
+        return self.source if self.source is not None else self.sink
+
+
+class _Network(NamedTuple):
+    stages: tuple[Stage, ...]
+    counts: tuple[int, ...]
+    owners: tuple[int, ...]  # physical machine -> stage
+    links: list[_Transfer]
+    lanes: list[_Transfer]
+    coated: tuple[int, ...]  # indices into lanes
+    demand: list[int]
+    supply: list[int]
+    reuse: bool  # main station also feeds the spray bus
+
+
+def _network(unit, counts, station, spray):
+    """Distribute cycles equally. Each consumer draws an equal share from
+    each physical producer; each of these edges needs its own real sorter.
+    """
+    owners = tuple(i for i, count in enumerate(counts) for _ in range(count))
+    machines = tuple(unit.stages[i] for i in owners)
+    links, lanes = [], []
+    for b, stage in enumerate(machines):
+        cycles = stage.cycles / counts[owners[b]]
+        for item, quantity in stage.recipe.inputs.items():
+            suppliers = [a for a, s in enumerate(machines) if item in s.recipe.outputs]
+            if suppliers:
+                if stage.spray:  # direct sorters do not pass through a coater
+                    return None
+                for a in suppliers:
+                    links.append(_Transfer(a, b, item, cycles * quantity / len(suppliers)))
+            else:
+                lanes.append(_Transfer(None, b, item, cycles * quantity))
+        if owners[b] == len(counts) - 1:
+            item, quantity = next(iter(stage.outputs.items()))
+            lanes.append(_Transfer(b, None, item, cycles * quantity))
+    if len(lanes) > (3 if spray else MAX_LANES):
+        return None
+    coated = tuple(i for i, t in enumerate(lanes) if t.source is None and machines[t.sink].spray)
+    demand = list(dict.fromkeys(t.item for t in lanes if t.source is None))
+    supply = list(dict.fromkeys(t.item for t in lanes if t.sink is None))
+    if station != "none" and len(demand) + len(supply) > STATION_SLOTS[station]:
+        return None
+    reuse = (spray is not None and spray.delivery == station and spray.item not in supply
+             and len(set(demand) | {spray.item}) + len(supply) <= STATION_SLOTS[station])
+    if reuse and spray.item not in demand:
+        demand.append(spray.item)
+    return _Network(unit.stages, counts, owners, links, lanes, coated, demand, supply, reuse)
+
+
+def _equipment(net, equipment, sorters, cap, objective):
+    """Exact tier frontier for this topology. Capacity is the minimum of
+    independent bounds. At each attainable rate choose the cheapest eligible
+    pair per stage, without multiplying whole lists of tier combinations.
+    """
+    groups = []
+    for i, (stage, count) in enumerate(zip(net.stages, net.counts)):
+        # Central sockets at centre distances four (direct) or two (belt)
+        # give invariant reaches two and one, respectively, across all tiers.
+        loads = [2 * t.load for t in net.links if net.owners[t.owner] == i]
+        loads += [t.load for t in net.lanes if net.owners[t.owner] == i]
+        speed = stage.spray.speed_factor if stage.spray else 1
+        power = stage.spray.power_factor if stage.spray else 1
+        pairs = []
+        for machine in equipment[stage.recipe.kind]:
+            cycles = 60 * count * machine.speed * speed / stage.recipe.seconds
+            for sorter in sorters:
+                rate = min(cap, cycles / stage.cycles, 60 * sorter.speed / max(loads))
+                cost = count * machine.kw * power + len(loads) * sorter.kw
+                pairs.append((rate, cost, Part(machine, count, sorter)))
+        groups.append(pairs)
+    maximum = min(max(rate for rate, _, _ in group) for group in groups)
+    rates = {maximum}
+    if objective == "power":
+        rates.update(rate for group in groups for rate, _, _ in group if rate < maximum)
+    seen = set()
+    for target in sorted(rates, reverse=True):
+        parts = tuple(min((p for p in group if p[0] >= target), key=lambda p: p[1])[2]
+                      for group in groups)
+        if parts not in seen:
+            seen.add(parts)
+            yield target, parts
+
+
+def _endpoint(building, other):
+    if not building.recipe:
+        return building.x, building.y, -1
+    a, b = (building.x, building.y), (other.x, other.y)
+    direction = heading(a, b)
+    slot = 1 + 3 * ((direction - building.yaw // 90) % 4)
+    metres = 1 if MACHINES[building.item].kind == "smelter" else 1.1
+    dx, dy = other.x - building.x, other.y - building.y
+    scale = metres / (_GRID * (abs(dx) + abs(dy)))
+    return building.x + dx * scale, building.y + dy * scale, slot
+
+
+def _arm(buildings, source, sink, sorter, item):
+    a, b = buildings[source], buildings[sink]
+    ax, ay, src = _endpoint(a, b)
+    bx, by, dst = _endpoint(b, a)
+    yaw = 90 * heading((ax, ay), (bx, by))
+    reach = 2 if a.recipe and b.recipe else 1
+    buildings.append(Building(sorter.id, sorter.model, ax, ay, 0, yaw, bx, by, 0, yaw,
+                              input=source, output=sink, input_from_slot=src, output_to_slot=dst,
+                              input_to_slot=1, filter_id=item if a.recipe else 0, params=(reach,)))
+
+
+def _build(net, shape, belt, station, feed, rate, parts):
+    stages, owners, links, lanes = net.stages, net.owners, net.links, net.lanes
+    buildings = []
+    ports = []
+    if shape.hub:
+        hub = MACHINES[_HUB[station]]
+        bindings = {r.port: t.item if t.source is None else 0 for t, r in zip(lanes, shape.routes)}
+        if net.reuse:
+            bindings[2] = next(s.spray.item for s in stages if s.spray)
+        params = station_params(station, net.demand, net.supply, bindings)
+        buildings.append(Building(hub.id, hub.model, *shape.hub, params=params))
+    for tower in shape.towers:
+        buildings.append(Building(2201, MACHINES[2201].model, *tower))
+    base = len(buildings)
+    # The square machines have fourfold symmetry; orient each one's front
+    # towards its first downstream neighbour instead of enumerating duplicates.
+    exits = {t.source: r.cells[-1] for t, r in zip(lanes, shape.routes) if t.sink is None}
+    for t in links:
+        exits.setdefault(t.source, shape.machines[t.sink])
+    for j, i in enumerate(owners):
+        p = shape.machines[j]
+        yaw = heading(p, exits[j]) * 90
+        buildings.append(layout.facility(stages[i].recipe, parts[i].machine, *p, yaw, stages[i].spray))
+    for t in links:
+        _arm(buildings, base + t.source, base + t.sink, parts[owners[t.owner]].sorter, t.item)
+    left, bottom, right, top = shape.bounds
+    if feed:
+        left, bottom, right, top = feed.left, feed.bottom, feed.right, feed.top
+        ports.extend(feed.ports)
+    for t, r in zip(lanes, shape.routes):
+        i = owners[t.owner]
+        incoming = t.source is None
+        path = list(mouth(shape.hub, r.port)) if shape.hub else []
+        path.extend((x, y, 0) for x, y in r.cells)
+        if not incoming:
+            path.reverse()
+        first, edge = belt_path(buildings, belt, path, t.item, incoming,
+                                0 if shape.hub else -1, r.port)
+        machine = base + t.owner
+        a, b = (len(buildings) - 1, machine) if incoming else (machine, first)
+        _arm(buildings, a, b, parts[i].sorter, t.item)
+        if incoming and stages[i].spray:
+            buildings.append(coater(shape.bus + 1, r.cells[0][1]))
+        if not shape.hub:
+            side = ("north", "east", "south", "west")[heading(r.cells[1], r.cells[0])]
+            action = "input" if incoming else "output"
+            port = f"{side} {action} ({edge.x - left},{edge.y - bottom})"
+            ports.append(f"{port}: {ITEMS[t.item]} [{t.item}]")
+    if feed:
+        feed.append_to(buildings)
+    for b in buildings:
+        b.x -= left
+        b.y -= bottom
+        if b.x2 is not None:
+            b.x2 -= left
+            b.y2 -= bottom
+    counts = Counter(b.item for b in buildings)
+    power = sum((MACHINES.get(k) or AUX_MACHINES[k]).kw * v for k, v in counts.items())
+    for stage, part in zip(stages, parts):
+        if stage.spray:
+            power += part.machine.kw * part.count * (stage.spray.power_factor - 1)
+    row = layout.Row(right - left, top - bottom, rate, dict(counts), buildings, tuple(ports))
+    return Candidate(row, Fraction(power), parts)
+
+
+def _feeds(net, shape, station, spray, belt, sorters):
+    cap = 60 * belt.speed / max(t.load for t in net.lanes)
+    if not spray:
+        yield None, cap
+        return
+    ys = [shape.routes[i].cells[0][1] for i in net.coated]
+    demand = sum(s.spray_rate for s in net.stages)
+    for sorter in sorters if spray.delivery == "box" or spray.self_spray else sorters[:1]:
+        feed = delivery(spray, belt, sorter, station=station, reuse=net.reuse,
+                        stations=(shape.hub[0],) if shape.hub else (),
+                        buses=((shape.bus, min(ys), max(ys)),),
+                        towers=shape.towers, width=shape.bounds[2])
+        yield feed, min(cap, feed.max_rate / demand)
+
+
+def candidates(unit: Plan, equipment: dict[str, list[Machine]], belt: Machine,
+               station: str, *, objective: str = "buildings") -> Iterable[Candidate]:
+    """Materialize small whole-factory alternatives. Unsupported plans yield none."""
+    stages = unit.stages
+    if not 2 <= len(stages) <= MAX_STAGES or unit.surplus:
+        return
+    if any(not _supported(s) or not equipment.get(s.recipe.kind) for s in stages):
+        return
+    sprays = [s.spray for s in stages if s.spray]
+    if len({(s.tier, s.delivery, s.self_spray) for s in sprays}) > 1:
+        return
+    spray = sprays[0] if sprays else None
+    sorters = equipment["sorter"]
+    if objective != "power":
+        sorters = [max(sorters, key=lambda m: m.speed)]
+    for counts in product((1, 2), repeat=len(stages)):
+        if sum(counts) > MAX_MACHINES:
+            continue
+        net = _network(unit, counts, station, spray)
+        if net is None:
+            continue
+        adjacency = tuple((t.source, t.sink) for t in net.links)
+        docks = tuple(t.owner for t in net.lanes)
+        for shape in shapes(len(net.owners), adjacency, docks, station, net.coated):
+            for feed, cap in _feeds(net, shape, station, spray, belt, sorters):
+                for rate, parts in _equipment(net, equipment, sorters, cap, objective):
+                    yield _build(net, shape, belt, station, feed, rate, parts)

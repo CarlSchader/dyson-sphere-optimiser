@@ -1,0 +1,183 @@
+import base64
+from collections import Counter, defaultdict
+from dataclasses import replace
+from fractions import Fraction
+import gzip
+from itertools import product
+from math import hypot
+import struct
+import unittest
+
+from dsp.catalog import MACHINES, RECIPES, RESEARCH
+from dsp.chain import plan
+from dsp.codec import Building, encode
+from dsp.proliferation import Spray
+from dsp.shared import candidates, subplans
+
+
+LATE = RESEARCH["late"]
+EQUIPMENT = defaultdict(list)
+for key in sorted(LATE.machines):
+    EQUIPMENT[MACHINES[key].kind].append(MACHINES[key])
+
+
+def factory(item, station="ils", *, equipment=EQUIPMENT, objective="buildings", sprays=None):
+    unit = plan(item, 1, LATE, inputs="raw", sprays=sprays)
+    return list(candidates(unit, equipment, MACHINES[2003], station, objective=objective))
+
+
+def decoded(row):
+    """Check actual wire references, not just the in-memory costing graph."""
+    text = encode(row.buildings, "shared", 1301)
+    data = gzip.decompress(base64.b64decode(text.split('"')[1]))
+    offset = 47
+    result = []
+    for _ in range(struct.unpack_from("<i", data, 43)[0]):
+        x, y, z, u, v, w, yaw, yaw2 = struct.unpack_from("<8f", data, offset + 5)
+        item, model, out, src, dst_slot, src_slot = struct.unpack_from("<2h2i2b", data, offset + 37)
+        recipe, cargo, length = struct.unpack_from("<3h", data, offset + 55)
+        params = struct.unpack_from(f"<{length}i", data, offset + 61)
+        result.append(Building(item, model, x, y, z, yaw, u, v, w, yaw2, recipe, cargo,
+                               out, src, dst_slot, src_slot, params=params))
+        offset += 61 + 4 * length
+    return result
+
+
+class SharedTests(unittest.TestCase):
+    def test_every_board_stamp_has_physical_links_and_only_external_ports(self):
+        for station in ("none", "pls", "ils"):
+            variants = factory(1301, station)
+            self.assertTrue(variants)
+            for candidate in variants:
+                with self.subTest(station=station, stages=candidate.stages):
+                    row = candidate.row
+                    bs = decoded(row)
+                    self.assertEqual(Counter(b.item for b in bs), row.counts)
+                    self.assertEqual(Counter(b.recipe for b in bs if b.recipe),
+                                     {r: p.count for r, p in zip((1, 3, 50), candidate.stages)})
+                    self.assertEqual(sum(MACHINES[b.item].kw for b in bs), candidate.power_kw)
+                    marks = {b.params[0] for b in bs if b.item == 2003 and b.params}
+                    self.assertEqual(marks, {1001, 1002, 1301})
+                    if station == "none":
+                        self.assertTrue(row.ports)
+                        for b in row.buildings:
+                            if b.item == 2003 and b.params:
+                                self.assertTrue(any(f"({b.x},{b.y}):" in p and p.endswith(f"[{b.params[0]}]")
+                                                    for p in row.ports))
+                    else:
+                        self.assertFalse(row.ports)
+                        hub, = [b for b in bs if b.item in (2103, 2104)]
+                        self.assertEqual(dict(zip(hub.params[:18:6], hub.params[1:18:6])),
+                                         {1001: 2, 1002: 2, 1301: 1})
+                    self.check_contacts(bs)
+
+    def check_contacts(self, bs):
+        tower, = [b for b in bs if b.item == 2201]
+        used = set()
+        feeds = defaultdict(set)
+        for b in bs:
+            if b.item != 2003:
+                self.assertLessEqual(hypot(b.x - tower.x, b.y - tower.y), 8.34)
+            if MACHINES[b.item].kind != "sorter":
+                continue
+            for index, slot, turn in ((b.input, b.input_from_slot, b.yaw),
+                                      (b.output, b.output_to_slot, b.yaw + 180)):
+                self.assertTrue(0 <= index < len(bs))
+                if bs[index].recipe:
+                    self.assertNotIn((index, slot), used)
+                    used.add((index, slot))
+                    self.assertEqual(slot, 1 + 3 * (((turn - bs[index].yaw) // 90) % 4))
+                else:
+                    self.assertEqual(slot, -1)
+            direct = bool(bs[b.input].recipe and bs[b.output].recipe)
+            self.assertEqual(b.params, (2 if direct else 1,))
+            self.assertEqual(round(hypot(b.x - b.x2, b.y - b.y2) - 0.3 * direct), b.params[0])
+            if direct:
+                self.assertIn(b.filter_id, RECIPES[bs[b.input].recipe].outputs)
+                self.assertEqual(bs[b.output].recipe, 50)
+                feeds[b.output].add(b.filter_id)
+        self.assertEqual(feeds, {i: {1101, 1104} for i, b in enumerate(bs) if b.recipe == 50})
+
+    def test_two_machine_minimum_matches_exhaustive_relaxation(self):
+        # Fix the two centres at (0,0) and (0,4) by symmetry. Exhaust ALL hub
+        # sites on the ring, all ports and free central sockets. Allow paths to
+        # overlap or ignore obstacles for a lower bound on the true belt count.
+        minima = []
+        for x, y in product(range(-6, 7), range(-6, 11)):
+            if min(max(abs(x), abs(y - j)) for j in (0, 4)) != 6:
+                continue
+            ports = [(x + i, y + j) for d in (-1, 0, 1)
+                     for i, j in ((4, d), (-4, d), (d, 4), (d, -4))]
+            sockets = [[(-2, 0), (2, 0), (0, -2)], [(-2, 4), (2, 4), (0, 6)]]
+            minima.append(sum(min(abs(a - i) + abs(b - j) for a, b in ports for i, j in group)
+                              for group in sockets))
+        # Two facilities, one pole, three arms, station, two three-belt mouths.
+        lower = 7 + 6 + min(minima)
+        self.assertEqual(lower, 15)
+        for station in ("ils", "pls"):
+            self.assertEqual(min(len(c.row.buildings) for c in factory(1201, station)), lower)
+        self.assertEqual(min(len(c.row.buildings) for c in factory(1201, "none")), 10)
+
+    def test_exact_power_frontier_against_all_tier_combinations(self):
+        pairs = [c for c in factory(1201, objective="power") if all(s.count == 1 for s in c.stages)]
+        exhaustive = []
+        for m, a, s, t in product(EQUIPMENT["smelter"], EQUIPMENT["assembler"],
+                                  EQUIPMENT["sorter"], EQUIPMENT["sorter"]):
+            rate = min(m.speed, a.speed, s.speed / 2, t.speed) * 60
+            exhaustive.append((rate, m.kw + a.kw + 2 * s.kw + t.kw + 60))
+        for target, _ in exhaustive:
+            expected = min(kw for r, kw in exhaustive if r >= target)
+            self.assertEqual(min(c.power_kw for c in pairs if c.row.capacity >= target), expected)
+
+    def test_direct_arms_bound_each_fan_in_and_fan_out(self):
+        yellow = dict(EQUIPMENT, sorter=[MACHINES[2011]])
+        rates = {tuple(p.count for p in c.stages): c.row.capacity
+                 for c in factory(1201, "none", equipment=yellow)}
+        self.assertEqual(rates, {(1, 1): 45, (1, 2): 90, (2, 1): 90, (2, 2): 180})
+        steel = factory(1103, equipment=yellow)
+        self.assertEqual(next(c.row.capacity for c in steel if all(p.count == 1 for p in c.stages)), 15)
+        slow = replace(MACHINES[2001], speed=Fraction(1, 2))
+        unit = plan(1201, 1, LATE, inputs="raw")
+        self.assertEqual(max(c.row.capacity for c in candidates(unit, yellow, slow, "none")), 60)
+        best = max(factory(1301, "none"), key=lambda c: c.row.capacity)
+        self.assertEqual(best.row.capacity, 180)
+        self.assertEqual(tuple(p.count for p in best.stages), (2, 1, 1))
+        # Three suppliers feed the assembler on different faces, not a row.
+        self.assertEqual(Counter(b.filter_id for b in best.row.buildings if b.params == (2,)),
+                         {1101: 2, 1104: 1})
+
+    def test_only_upstream_ingredients_can_be_coated(self):
+        for source in ("ils", "pls", "box", "belt"):
+            spray = Spray(3, "extra", source, True)
+            self.assertFalse(factory(1301, sprays={50: spray}))
+            c, = factory(1301, sprays={1: spray})
+            self.assertEqual(c.row.capacity, 150)
+            self.assertEqual(c.row.counts[2313], 2)  # iron and self, no downstream spray
+            self.assertEqual(c.row.counts[2104], 1)
+            self.assertEqual(bool(c.row.ports), source == "belt")
+            nodes = {(b.x, b.y, b.z) for b in c.row.buildings if b.item == 2003}
+            for b in c.row.buildings:
+                if b.item == 2313:
+                    self.assertIn((b.x - 1, b.y, 1), nodes)
+                    for dx in range(-2, 3):
+                        self.assertIn((b.x + dx, b.y, 0), nodes)
+
+    def test_subplans_never_hide_a_supplier_needed_elsewhere(self):
+        raw = plan(1303, 1, LATE, inputs="raw")
+        groups = {p.recipe_ids: (ids, rate, p) for ids, rate, p in subplans(raw)}
+        # Copper ingots feed the boards AND the microcrystalline components.
+        self.assertFalse(any(3 in recipes[:-1] for recipes in groups))
+        ids, rate, pair = groups[1, 50]
+        self.assertEqual(ids, (0, 3))  # nonconsecutive stages
+        self.assertEqual(rate, 2)
+        self.assertEqual(pair.imports, {1001: 1, 1104: Fraction(1, 2)})
+        self.assertIn((1, 50, 51), groups)
+        self.assertIn((59, 53, 51), groups)
+        self.assertIn((50, 53, 51), groups)
+        spray = Spray(3, "extra", "belt")
+        raw = plan(1303, 1, LATE, inputs="raw", sprays={1: spray, 51: spray})
+        groups = {p.recipe_ids: (rate, p) for _, rate, p in subplans(raw)}
+        self.assertFalse(any(51 in recipes for recipes in groups))
+        rate, pair = groups[1, 50]
+        self.assertEqual(rate, Fraction(8, 5))
+        self.assertEqual(pair.imports, {1001: Fraction(4, 5), 1104: Fraction(1, 2), 1143: Fraction(1, 75)})
