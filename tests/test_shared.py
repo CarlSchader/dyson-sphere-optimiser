@@ -147,7 +147,7 @@ class SharedTests(unittest.TestCase):
         self.assertEqual(Counter(b.filter_id for b in best.row.buildings if b.params == (2,)),
                          {1101: 2, 1104: 1})
 
-    def test_only_upstream_ingredients_can_be_coated(self):
+    def test_input_spray_on_an_upstream_supplier(self):
         for source in ("ils", "pls", "box", "belt"):
             spray = Spray(3, "extra", source, True)
             self.assertFalse(factory(1301, sprays={50: spray}))
@@ -162,6 +162,68 @@ class SharedTests(unittest.TestCase):
                     self.assertIn((b.x - 1, b.y, 1), nodes)
                     for dx in range(-2, 3):
                         self.assertIn((b.x + dx, b.y, 0), nodes)
+
+    def test_a_required_intermediate_coater_can_never_be_bypassed(self):
+        spray = Spray(3, "extra", "belt")
+        for target in ("outputs", "both"):
+            for recipes in ((1,), (1, 5)):
+                unit = plan(1201, 1, LATE, inputs="raw", sprays=dict.fromkeys(recipes, spray),
+                            spray_target=target)
+                self.assertFalse(list(subplans(unit)))
+                self.assertFalse(list(candidates(unit, EQUIPMENT, MACHINES[2003], "ils")))
+        # Partially merge raw circuit boards: copper can still be direct-fed,
+        # but iron ingots have to arrive from the painted-output module.
+        boards = plan(1301, 1, LATE, inputs="raw", sprays={1: spray}, spray_target="outputs")
+        self.assertEqual([p.recipe_ids for _, _, p in subplans(boards)], [(3, 50)])
+
+    def test_external_outputs_cross_the_coater_after_the_sorter(self):
+        options = Upgrades(pile_sorter=5, station_stacking=1)
+        for station, source in product(("none", "ils"), ("belt", "box", "ils", "pls")):
+            spray = Spray(3, "extra", source, True)
+            unit = plan(1201, 1, LATE, inputs="raw", sprays={5: spray}, spray_target="outputs")
+            self.assertEqual(unit.stages[-1].spray.mode, "off")
+            self.assertEqual(unit.imports, {1001: 1, 1143: Fraction(1, 74)})
+            stamps = list(candidates(unit, EQUIPMENT, MACHINES[2003], station, upgrades=options))
+            self.assertTrue(stamps)
+            for c in stamps:
+                bs = decoded(c.row)
+                coaters = {(b.x, b.y, b.z) for b in bs if b.item == 2313}
+                self.assertEqual(c.row.output_coaters, c.stages[-1].count)
+                self.assertEqual(len(coaters), c.row.output_coaters + 1)  # plus self-feed
+                # The peak is set by pile unloading, not by station output.
+                base = sum((MACHINES.get(b.item) or AUX_MACHINES[b.item]).kw for b in bs if b.item != 2313)
+                feed_stack = {"box": 4, "belt": 1, "ils": 2, "pls": 2}[source]
+                self.assertEqual(c.power_kw, base + 90 * (4 * c.row.output_coaters + feed_stack))
+                returns = [b for b in bs if b.filter_id == 1201 and b.item == 2014]
+                self.assertEqual(len(returns), c.row.output_coaters)
+                for arm in returns:
+                    cargo, visits = bs[arm.output], 0
+                    for _ in range(len(bs)):
+                        visits += (cargo.x, cargo.y, cargo.z) in coaters
+                        if cargo.output == -1 or bs[cargo.output].item == 2104:
+                            break
+                        cargo = bs[cargo.output]
+                    self.assertEqual(cargo.params, (1201, 0))
+                    self.assertEqual(visits, 1)
+
+    def test_inherited_bonus_needs_no_local_supply_or_self_feed(self):
+        # Iron supplies both gear and belt production. Only the gears get all
+        # inputs pre-coated. Their own *unpainted* output can travel directly.
+        unit = plan(2001, 1, LATE, inputs="raw", sprays={1: Spray(3, "extra", "box", True)},
+                    spray_target="outputs")
+        (_, _, group), = subplans(unit)
+        self.assertEqual(group.recipe_ids, (5, 84))
+        self.assertEqual(group.imports, {1101: Fraction(14, 15)})
+        self.assertEqual(group.stages[0].spray.mode, "extra")
+        self.assertEqual(group.stages[0].spray_rate, 0)
+        stamps = list(candidates(group, EQUIPMENT, MACHINES[2003], "ils"))
+        self.assertTrue(stamps)
+        for c in stamps:
+            self.assertTrue(c.row.counts.keys().isdisjoint(AUX_MACHINES))
+            self.assertEqual(c.row.output_coaters, 0)
+            base = sum(MACHINES[b.item].kw for b in c.row.buildings)
+            gear = c.stages[0]
+            self.assertEqual(c.power_kw, base + gear.machine.kw * gear.count * Fraction(3, 2))
 
     def test_station_upgrade_only_affects_actual_incoming_belts(self):
         stone = plan(1105, 1, LATE, inputs="raw", recipes={1003: 34})

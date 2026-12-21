@@ -84,7 +84,7 @@ def _power(targets, sites) -> tuple[Cell, ...]:
 
 def _place(sketch, pitch, station, coated):
     hub = station != "none"
-    # Optional pre-roll leaves five straight cells for each ingredient coater.
+    # Optional pre-roll leaves five straight cells for each input or output coater.
     first = 9 if hub else 0  # hub at (5, 0); first full grid belt four east
     bus = 14 if hub else 2
     shift = bus + 3 if coated else first
@@ -148,7 +148,7 @@ def _shapes(lanes: int, pitch: int, count: int, station: str, coated: bool) -> t
 
 
 def _supply(shape, items, recipe, belt, sorter, station, spray, upgrades):
-    ys = [path[0][1] for item, path in zip(items, shape.sketch.paths) if item in recipe.inputs]
+    ys = [path[0][1] for item, path in zip(items, shape.sketch.paths) if spray.coats(recipe, item)]
     bus = shape.shift - 3
     reuse = (station == spray.delivery and spray.item not in recipe.outputs
              and len(set(items) | {spray.item}) <= STATION_SLOTS[station])
@@ -173,25 +173,27 @@ def _rates(spans, amounts, machine_rate, sorter, station, upgrades):
 
 
 @lru_cache(maxsize=4096)
-def _allocations(groups, amounts, machine_rate, sorter, station, upgrades):
-    """Sum the local maxima, *not* the worst machine's rate times the count.
+def _allocations(groups, amounts, machine_rate, sorter, station, upgrades, painted):
+    """Sum the local maxima, keeping rate vs. spray-belt length tradeoffs.
 
-    All permutations have identical hardware except that assigning the output
-    to the southernmost lane shortens the single transverse spray belt. Keep
-    that assignment too if the maximum-capacity assignment costs more.
+    Paths start in south-to-north order. The southernmost coater determines
+    feed length, even when it coats a return or some inputs arrive sprayed.
     """
     rates = [(_rates(spans, amounts, machine_rate, sorter, station, upgrades), n)
              for spans, n in groups]
     best = {}
-    output = len(amounts) - 1
+    # Preserve the input-only tie break on unsprayed placements.
+    mask = painted or (True,) * (len(amounts) - 1) + (False,)
     for i, order in enumerate(permutations(range(len(amounts)))):
-        short = order[0] == output
+        south = next(j for j, material in enumerate(order) if mask[material])
         rate = sum(values[i] * n for values, n in rates)
-        if short not in best or rate > best[short][0]:
-            best[short] = rate, order
-    if best[True][0] >= best[False][0]:
-        return (best[True],)
-    return best[True], best[False]
+        if south not in best or rate > best[south][0]:
+            best[south] = rate, order
+    choices = []
+    for south in sorted(best, reverse=True):
+        if not choices or best[south][0] > choices[-1][0]:
+            choices.append(best[south])
+    return tuple(choices)
 
 
 def _plans(recipe, machine, belt, sorter, station, count, spray, upgrades):
@@ -212,10 +214,13 @@ def _plans(recipe, machine, belt, sorter, station, count, spray, upgrades):
     # machine output has one shared belt fed by the actual unloading sorters.
     belt_cap = min(upgrades.belt_rate(belt, sorter, station, True) / max(quantities[:-1]),
                    upgrades.belt_rate(belt, sorter, station, False) / quantities[-1])
+    painted = ()
+    if spray is not None and spray.needs_supply(recipe):
+        painted = tuple(spray.coats(recipe, item) for item in materials)
     plans = []
-    for shape in _shapes(n, _PITCH[recipe.kind], count, station, spray is not None):
-        choices = _allocations(shape.groups, quantities, machine_rate, sorter, station, upgrades)
-        if not spray:
+    for shape in _shapes(n, _PITCH[recipe.kind], count, station, bool(painted)):
+        choices = _allocations(shape.groups, quantities, machine_rate, sorter, station, upgrades, painted)
+        if not painted:
             choices = choices[-1:]
         for local_rate, order in choices:
             items = tuple(materials[i] for i in order)
@@ -226,14 +231,15 @@ def _plans(recipe, machine, belt, sorter, station, count, spray, upgrades):
                 counts[_HUB[station]] = 1
             width, height = shape.width, shape.top - shape.bottom
             source, reuse = None, False
-            if spray:
+            if painted:
                 source, reuse = _supply(shape, items, recipe, belt, sorter, station, spray, upgrades)
                 rate = min(rate, source.max_rate / spray.per_cycle(recipe))
-                counts[2313] = len(recipe.inputs)
+                counts[2313] = sum(painted)
                 for item, amount in source.counts.items():
                     counts[item] = counts.get(item, 0) + amount
                 width, height = source.right - source.left, source.top - source.bottom
-            score = layout.Estimate(width, height, rate, counts)
+            score = layout.Estimate(width, height, rate, counts,
+                                    output_coaters=int(bool(painted) and painted[-1]))
             plans.append((score, shape, items, source, reuse))
             if rate == 60 * belt_cap:
                 break  # A longer spray bus cannot improve this assignment.
@@ -311,7 +317,7 @@ def row(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
             path.reverse()
         start, _ = belt_path(buildings, belt, path, item, demand, 0 if hub else -1, _port(y))
         indices = {(x, j): start + k for k, (x, j, _) in enumerate(path)}
-        if spray and demand:
+        if source is not None and spray.coats(recipe, item):
             buildings.append(coater(shift - 2, y))
         for j, pose in enumerate(sketch.machines):
             arm = pose.arms[i]
@@ -326,4 +332,5 @@ def row(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
         if b.x2 is not None:
             b.x2 -= left
             b.y2 -= bottom
-    return layout.Row(score.width, score.height, score.capacity, score.counts, buildings, tuple(ports))
+    return layout.Row(score.width, score.height, score.capacity, score.counts, buildings, tuple(ports),
+                      output_coaters=score.output_coaters)

@@ -9,7 +9,8 @@ transfer. The stamp can be the whole factory or part of a larger chain.
 python -m dsp 'Circuit Board' --inputs raw --rate 120 --research late --format report
 python -m dsp 'Circuit Board' --inputs raw --rate 180 --research late --station none
 python -m dsp 'Circuit Board' --inputs raw --rate 150 --research late \
-  --proliferator 3 --spray-mode extra --spray-recipe 1
+  --proliferator 3 --spray-target inputs --spray-mode extra --spray-recipe 1
+python -m dsp Gear --inputs raw --rate 90 --proliferator 3 --spray-target outputs --spray-recipe 5
 python -m dsp Processor --inputs raw --rate 60 --research late --format report
 ```
 
@@ -54,15 +55,21 @@ not user-supplied connections. A belt-only group can expose ports on any side.
   border around the occupied area, avoid direct arms and never share a cell.
   Only one shortest path per extension is tried, without rerouting earlier
   commitments. A free tower site must cover the hub, machines and arm contacts.
-- **Spray is possible on stages with only belt inputs.** A direct transfer
-  cannot coat its cargo, so a sprayed consumer forbids that merge. In a
-  sprayed group all external belts cross a reserved western strip, with at
-  most three lines. The machine centres span at most eight cells north–south.
-  Coaters on the selected ingredients share an elevated supply belt. The
-  same delivery, optional self-feed and startup rules apply as for rows. The
-  search adds a tower for the crossing and checks the link to the machine
-  tower. The spray stream is supplied externally even when the same item is
-  also manufactured. Different stages can use different effects at one tier.
+- **A direct sorter cannot coat its cargo.** If an intermediate must be
+  coated as an output or as an input, or the consumer needs a coated supply
+  to earn a bonus, the solver keeps those stages in separate modules. With
+  a tier and the default `--spray-target both` this rules out merging across
+  any selected intermediate. A scoped input-only policy can still paint ore
+  before smelting. A scoped output-only policy can paint completed gears
+  after unloading, without awarding their assembler a bonus for doing so.
+- Where local coating is needed, up to three external belts cross a western
+  strip. The machine centres span at most eight cells north–south. Coaters
+  share an elevated supply, with a tower at the crossing linked to the group.
+  Ingredients pass the strip before pickup; products pass it after discharge
+  and before returning to the station or exposed belt end. The canisters are
+  external even when the same item is made in the factory. A machine using
+  pre-coated inputs can inherit a bonus without its own local spray feed.
+  Different stages can use different effects at one tier.
 
 ## Rates, checks and limits
 

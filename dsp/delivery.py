@@ -125,7 +125,7 @@ class Delivery:
         if self._loop:
             # Divert downstream, sprayed canisters onto a return ramp to the
             # coater's upper input. Once this short buffer fills, the remaining
-            # canisters continue to the ingredient coaters.
+            # canisters continue to the cargo coaters.
             pickup_x = self._loop[0][0]
             pickup = next(i for i in range(first, len(buildings))
                           if buildings[i].x == pickup_x and buildings[i].y == _Y)

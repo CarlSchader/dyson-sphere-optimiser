@@ -101,3 +101,28 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(u.spray_power_extra(counts, 'none', mixed, sorter=MACHINES[2011]), 0)
         self.assertEqual(u.spray_power_extra(counts, 'none', mixed, sorter=MACHINES[2014]), 180)
         self.assertEqual(u.spray_power_extra(counts, 'pls', None), 0)
+
+    def test_output_and_supply_coaters_see_their_actual_source_stacks(self):
+        u = Upgrades(pile_sorter=3, station_stacking=3)
+        ordinary, pile = MACHINES[2011], MACHINES[2014]
+        # Three four-high ingredient belts, two product belts and one return
+        # loop. The unloading sorter need not match the box extractor.
+        counts = {2313: 6, 2011: 3, 2014: 4}
+        spray = Spray(3, 'extra', 'box', True, target='both')
+        for feed, unload, extra in ((pile, ordinary, 990), (ordinary, pile, 1170),
+                                    (pile, pile, 1350), (ordinary, ordinary, 810)):
+            with self.subTest(feed=feed.id, unload=unload.id):
+                self.assertEqual(u.spray_power_extra(counts, 'ils', spray, sorter=feed,
+                                                     output_coaters=2, output_sorter=unload), extra)
+        # The four output lines all draw for three-high piles, even though
+        # the output-only producer itself receives no crafting benefit.
+        output = Spray(3, 'off', 'belt', target='outputs')
+        for station in ('none', 'ils'):
+            self.assertEqual(u.spray_power_extra({2313: 4}, station, output, sorter=pile,
+                                                 output_coaters=4), 720)
+            self.assertEqual(u.spray_power_extra({2313: 4}, station, output, sorter=ordinary,
+                                                 output_coaters=4), 0)
+        self.assertEqual(u.spray_power_extra({}, 'ils', spray), 0)
+        for invalid in (-1, True, 6):
+            with self.assertRaises(ValueError):
+                u.spray_power_extra(counts, 'ils', spray, output_coaters=invalid)

@@ -46,6 +46,17 @@ def _supported(stage: Stage) -> bool:
     return stage.recipe.kind in ("assembler", "smelter") and len(stage.recipe.outputs) == 1
 
 
+def _coats(stage: Stage, item: int) -> bool:
+    return stage.spray is not None and stage.spray.coats(stage.recipe, item)
+
+
+def _direct(producer: Stage, consumer: Stage, item: int) -> bool:
+    # A slot-to-slot sorter always carries the producer's raw output. It can
+    # neither paint the item nor supply a consumer relying on painted inputs.
+    return (not _coats(producer, item) and not _coats(consumer, item)
+            and (not consumer.spray or consumer.spray.mode == "off"))
+
+
 def _groups(children, root):
     """Connected pairs/triples in the forest of exclusive-consumer edges."""
     for child in children[root]:
@@ -78,7 +89,7 @@ def subplans(unit: Plan) -> Iterable[tuple[tuple[int, ...], Fraction, Plan]]:
             continue
         parent = consumers[item][0]
         sink = stages[parent]
-        if parent > i and not sink.spray and _supported(sink):
+        if parent > i and _supported(sink) and _direct(stage, sink, item):
             if stage.cycles * quantity == sink.cycles * sink.recipe.inputs[item]:
                 children[parent].append(i)
     for root, stage in enumerate(stages):
@@ -91,7 +102,7 @@ def subplans(unit: Plan) -> Iterable[tuple[tuple[int, ...], Fraction, Plan]]:
                 for item, quantity in s.recipe.inputs.items():
                     if item not in hidden:
                         external[item] += s.cycles * quantity
-                if s.spray:
+                if s.spray and s.spray.needs_supply(s.recipe):
                     external[s.spray.item] += s.spray_rate
             yield indices, output, Plan(group, dict(external), {}, tuple(s.recipe.id for s in group))
 
@@ -119,6 +130,10 @@ class _Network(NamedTuple):
     supply: list[int]
     reuse: bool  # main station also feeds the spray bus
 
+    @property
+    def output_coaters(self) -> int:
+        return sum(self.lanes[i].sink is None for i in self.coated)
+
 
 def _network(unit, counts, station, spray):
     """Distribute cycles equally. Each consumer draws an equal share from
@@ -132,7 +147,7 @@ def _network(unit, counts, station, spray):
         for item, quantity in stage.recipe.inputs.items():
             suppliers = [a for a, s in enumerate(machines) if item in s.recipe.outputs]
             if suppliers:
-                if stage.spray:  # direct sorters do not pass through a coater
+                if any(not _direct(machines[a], stage, item) for a in suppliers):
                     return None
                 for a in suppliers:
                     links.append(_Transfer(a, b, item, cycles * quantity / len(suppliers)))
@@ -143,7 +158,7 @@ def _network(unit, counts, station, spray):
             lanes.append(_Transfer(b, None, item, cycles * quantity))
     if len(lanes) > (3 if spray else MAX_LANES):
         return None
-    coated = tuple(i for i, t in enumerate(lanes) if t.source is None and machines[t.sink].spray)
+    coated = tuple(i for i, t in enumerate(lanes) if _coats(machines[t.owner], t.item))
     demand = list(dict.fromkeys(t.item for t in lanes if t.source is None))
     supply = list(dict.fromkeys(t.item for t in lanes if t.sink is None))
     if station != "none" and len(demand) + len(supply) > STATION_SLOTS[station]:
@@ -190,6 +205,11 @@ def _equipment(net, equipment, belt, station, upgrades, feed, objective):
                 if feed:
                     rate = min(rate, feed.cap)
                 cost = count * machine.kw * power + len(arms) * sorter.kw
+                # Only the terminal stage unloads onto output belts. Its
+                # sorter tier also sets the peak draw of each return coater.
+                if i == len(net.stages) - 1 and net.output_coaters:
+                    stack = upgrades.lane_stack(sorter, station, False)
+                    cost += net.output_coaters * AUX_MACHINES[2313].kw * (stack - 1)
                 pairs.append((rate, cost, Part(machine, count, sorter)))
         groups.append(pairs)
     maximum = min(max(rate for rate, _, _ in group) for group in groups)
@@ -259,7 +279,7 @@ def _build(net, shape, belt, station, upgrades, feed, rate, parts):
         route = feed.route
         left, bottom, right, top = route.left, route.bottom, route.right, route.top
         ports.extend(route.ports)
-    for t, r in zip(lanes, shape.routes):
+    for lane, (t, r) in enumerate(zip(lanes, shape.routes)):
         i = owners[t.owner]
         incoming = t.source is None
         path = list(mouth(shape.hub, r.port)) if shape.hub else []
@@ -271,7 +291,9 @@ def _build(net, shape, belt, station, upgrades, feed, rate, parts):
         machine = base + t.owner
         a, b = (len(buildings) - 1, machine) if incoming else (machine, first)
         _arm(buildings, a, b, parts[i].sorter, t.item)
-        if incoming and stages[i].spray:
+        if lane in net.coated:
+            # Returning cargo traverses the strip in reverse, after the last
+            # machine discharge. The upper bus stays west of both coaters.
             buildings.append(coater(shape.bus + 1, r.cells[0][1]))
         if not shape.hub:
             side = ("north", "east", "south", "west")[heading(r.cells[1], r.cells[0])]
@@ -289,13 +311,16 @@ def _build(net, shape, belt, station, upgrades, feed, rate, parts):
     counts = Counter(b.item for b in buildings)
     power = sum((MACHINES.get(k) or AUX_MACHINES[k]).kw * v for k, v in counts.items())
     if feed:
-        # Ingredient and self-coaters may see different stack heights. In a
-        # mixed-tier group the box arm cannot be inferred from the total bill.
-        power += upgrades.spray_power_extra(counts, station, net.spray, sorter=feed.sorter)
+        # In a mixed-tier group neither the box arm nor the unloading tier
+        # can be inferred from the total bill.
+        power += upgrades.spray_power_extra(counts, station, net.spray, sorter=feed.sorter,
+                                            output_coaters=net.output_coaters,
+                                            output_sorter=parts[-1].sorter)
     for stage, part in zip(stages, parts):
         if stage.spray:
             power += part.machine.kw * part.count * (stage.spray.power_factor - 1)
-    row = layout.Row(right - left, top - bottom, rate, dict(counts), buildings, tuple(ports))
+    row = layout.Row(right - left, top - bottom, rate, dict(counts), buildings, tuple(ports),
+                     output_coaters=net.output_coaters)
     return Candidate(row, Fraction(power), parts)
 
 
@@ -332,7 +357,7 @@ def candidates(unit: Plan, equipment: dict[str, list[Machine]], belt: Machine,
         return
     if any(not _supported(s) or not equipment.get(s.recipe.kind) for s in stages):
         return
-    sprays = [s.spray for s in stages if s.spray]
+    sprays = [s.spray for s in stages if s.spray and s.spray.needs_supply(s.recipe)]
     if len({(s.tier, s.delivery, s.self_spray) for s in sprays}) > 1:
         return
     spray = sprays[0] if sprays else None

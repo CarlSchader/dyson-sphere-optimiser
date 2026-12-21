@@ -124,24 +124,36 @@ class Upgrades:
         return min(pickup, self.sorter_rate(sorter, reach, 'none', False))
 
     def spray_power_extra(self, counts: Mapping[int, int], station: str, spray: Spray | None,
-                         *, sorter: Machine | None = None) -> int:
-        """Additional kW beyond 90/coater in the bill for unstacked cargo.
+                          *, sorter: Machine | None = None, output_coaters: int = 0,
+                          output_sorter: Machine | None = None) -> int:
+        """Peak kW above the 90 kW per coater already counted in the bill.
 
-        Ingredient coaters draw for their *cargo* stack, not the spray-bus
-        height. Only the self-coater sprays canisters. With mixed sorter tiers
-        pass the delivery's box extraction sorter instead of inferring its tier.
+        Count physical output coaters, including parallel belts, not product
+        types. Ingredient stacks come from stations; output stacks are created
+        by the unloading arms. Only a self-coater sees the canister stack.
+        Mixed-tier layouts supply both the box extractor and output sorter.
         """
         n = counts.get(2313, 0)
-        if not spray or not n:
+        if not spray or not n:  # inherited coating without local hardware
             return 0
+        cargo_coaters = n - int(spray.self_spray)
+        if type(output_coaters) is not int or not 0 <= output_coaters <= cargo_coaters:
+            raise ValueError('output coater count conflicts with installed equipment')
         ingredient_height = self.station_stack if station in STATION_KINDS else 1
-        extra = (n - int(spray.self_spray)) * (ingredient_height - 1)
+        extra = (cargo_coaters - output_coaters) * (ingredient_height - 1)
+        # Without an explicit tier, infer a homogeneous layout from the bill.
+        unload = output_sorter or sorter
+        if unload is not None:
+            height = self.lane_stack(unload, station, False)
+        else:
+            height = self.pile_unload if counts.get(2014) else 1
+        extra += output_coaters * (height - 1)
         if spray.self_spray:
             if sorter is not None:
                 feed_height = self.spray_stack(sorter, spray.delivery)
             elif spray.delivery in STATION_KINDS:
                 feed_height = self.station_stack
             else:
-                feed_height = self.pile_unload if spray.delivery == 'box' and 2014 in counts else 1
+                feed_height = self.pile_unload if spray.delivery == 'box' and counts.get(2014) else 1
             extra += feed_height - 1
         return 90 * extra

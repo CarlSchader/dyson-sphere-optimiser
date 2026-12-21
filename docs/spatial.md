@@ -10,15 +10,16 @@ option for sharing between recipes.
 python -m dsp 'Circuit Board' --station pls --rate 240 --research late --format report
 python -m dsp Gear --station none --rate 240 --research late --format report
 python -m dsp 'Electric Motor' --station pls --rate 120 --research late \
-  --proliferator 3 --spray-mode speed --format report
+  --proliferator 3 --spray-target both --spray-mode speed --format report
 ```
 
 The first stamp has two assemblers facing each other across three belts.
 The second has two facing assemblers and a third facing west at the end of
 both belts. **Connect both inputs and outputs on the west** of stationless
-spatial modules, as labelled, not the usual west-in/east-out row convention.
-Leave space for those external connections. The third example needs four
-cargo lines and an extra spray station because the PLS is full.
+spatial modules, as labelled. Ordinary rows also route coated products west,
+except for the second tower of a two-base Universe Matrix row. Leave space
+for those external connections. The third example needs four cargo lines,
+one coater on each, and an extra spray station because the PLS is full.
 
 Examples with `--research late`, direct inputs and a PLS; change `--search`
 between `rows` and `joint` (default) to compare. Counts include all repeats.
@@ -26,7 +27,7 @@ between `rows` and `joint` (default) to compare. Counts include all repeats.
 | Goal | Recipe and constraint | Rows | Joint |
 | --- | --- | ---: | ---: |
 | Buildings | Circuit Board, 240/min | 55 | 28 |
-| Buildings | Electric Motor, 120/min, Mk.III speedup | 148 | 128 |
+| Buildings | Electric Motor, 120/min, Mk.III speedup, both sides | 150 | 132 |
 | Footprint | Iron Ingot, 900/min | 644 cells | 308 cells |
 | Power | Iron Ingot, 130/min, budget 45 | 3,012 kW | 1,248 kW |
 | Throughput | Iron Ingot, budget 120 | 1,080/min | 1,920/min |
@@ -74,7 +75,7 @@ between `rows` and `joint` (default) to compare. Counts include all repeats.
   the leftmost uncovered load, it greedily covers as many remaining loads
   as possible within eight cells, maintaining three-cell separation and
   links of at most seventeen cells. Loads include both arm ends, machines,
-  the cargo station and possible ingredient coaters. A bare belt layout can
+  the cargo station and possible input and output coaters. A bare belt layout can
   widen its clearance twice to find tower sites. Unpowered placements are
   rejected. The bill and repeat pitch include towers, station exclusion
   margins and any [spray hardware](blueprint-format.md).
@@ -103,11 +104,14 @@ Energetic Graphite with Mk.I belts and Mk.III sorters are limited to 180
 crafts/min by single-height coal. Two-high PLS output reaches 360 crafts/min;
 raising the PLS to four-high cannot raise the 360/min graphite belt limit.
 
-Sprayed variants reserve five straight cells per coater before the first
-split in the routes. All four delivery methods and optional self-feed use
-the same hardware and startup assumptions as rows. Assigning the output to
-the southernmost lane shortens the elevated supply belt. When this trades
-capacity for fewer buildings, both alternatives compete.
+The spray strip reserves five straight cells per coater, on the station side
+of every sorter contact. Ingredients cross the strip **before** pickup and
+products cross it **after** the last unload. No hardware is installed on
+already-coated inputs or on stages inheriting a bonus without local coating.
+All four delivery methods and optional self-feed use the same hardware and
+startup assumptions as ordinary rows. The southernmost lane needing a coater
+determines the elevated feed length. The search keeps the fastest item
+assignment at each useful feed length so saving belts can compete with rate.
 
 `tests/test_spatial.py` checks every obstacle pattern between two fixed
 endpoints on a three-by-three grid against exhaustive simple-path search.
@@ -116,7 +120,9 @@ straight tracks with side or end sockets, arm clearance and one tower. The
 search attains its minima of eight and fourteen buildings. Other tests read
 back the blueprint records, check actual paths, power, reach, attachment
 and costs, and recompute rates under every lane assignment for selected
-layouts. Representative exports also passed the independent offline
+layouts. `tests/test_target_layout.py` traces every machine contact toward
+its ingredient source or product sink to check coater order and coverage.
+Representative exports also passed the independent offline
 [placement diagnostics](blueprint-format.md). No in-game paste test is
 implied.
 

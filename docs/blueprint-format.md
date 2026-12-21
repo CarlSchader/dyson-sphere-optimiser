@@ -57,9 +57,25 @@ and power bill.
 
 A spray coater attaches by position, not by a link in the coater record. Its
 lower cargo belt runs straight under it; an elevated belt crosses one cell
-behind the coater at level 1. `dsp/delivery.py` runs one feed across the
-ingredient belts, continuing around the south side for a second bank. Delivery
-is external even when the production plan starts from raw materials:
+behind the coater at level 1. The lower belt can run **either direction**
+through it. This lets a single raised supply feed both incoming ingredients
+and returning products. In an ordinary row, `dsp/delivery.py` continues the
+feed around the south side for a second bank when needed.
+
+With a proliferator tier selected, `--spray-target both` is the default.
+Coat each requested ingredient before any pickup and each requested product
+(including by-products) after every machine has unloaded, before collection.
+A product coater never speeds up the machine that made that product. A fully
+pre-coated input needs no local coater. If a stage inherits a bonus without
+local coating, the stamp also omits the spray source and self-feed loop.
+Coater power follows the **cargo** stack at that position: station-fed inputs
+can have different stack heights from machine outputs.
+
+For ordinary stationless rows, follow the reported labels: outputs being
+coated return to the west, while plain outputs normally run east. When two
+Universe Matrix towers unload through opposite ends, each returning belt
+gets its own product coater if requested. Delivery of proliferator is external
+even when the production plan starts from raw materials:
 
 - **ILS or PLS:** if the west production hub has room and is the requested
   kind, it supplies proliferator through its north-west port. Otherwise a
@@ -79,7 +95,7 @@ is external even when the production plan starts from raw materials:
 
 **Self-spray:** an extra coater sprays the proliferator itself. A sorter after
 it diverts some sprayed items onto a short return belt feeding the coater's
-upper socket; excess continues to the ingredient coaters. Supply ordinary
+upper socket; excess continues to the cargo coaters. Supply ordinary
 proliferator and let this loop fill before starting cargo. The modeled steady
 rate accounts for the return sorter and the charge spent coating each item,
 not the initial buffer fill. A returned canister supplies its full sprayed
@@ -103,7 +119,7 @@ in-game test or a simulation of drone traffic or terrain.
   set -eu
   work=$(mktemp -d)
   python3 -m dsp 'Circuit board' --rate 120 --inputs raw --research late --search rows \
-    --proliferator 3 --spray-mode extra --spray-delivery box --self-spray \
+    --proliferator 3 --spray-target both --spray-mode extra --spray-delivery box --self-spray \
     --combine --format blueprints > "$work/example.txt"
   cd "$work"
   npm install --ignore-scripts --no-audit --no-fund @dspws/blueprint@0.1.0 @dspws/core@0.1.0
