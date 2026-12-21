@@ -9,11 +9,12 @@ from itertools import chain, product
 
 from .catalog import ITEMS, RECIPES, Research
 from .chain import Plan, plan
-from .proliferation import Spray, validate_spray
+from .proliferation import SPRAY_TARGETS, Spray, validate_spray
 
 SEARCH_METHODS = ("joint", "rows")
 DEFAULT_SEARCH = SEARCH_METHODS[0]
 SPRAY_MODES = ("auto", "extra", "speed")
+TARGETS = (*SPRAY_TARGETS, "auto")
 DELIVERIES = ("auto", "ils", "pls", "box", "belt")
 DEFAULT_SEARCH_BUDGET = 64
 
@@ -54,13 +55,21 @@ class SprayPolicy:
     delivery: str
     recipes: frozenset[int]
     self_spray: bool
+    target: str = "both"
+
+    @property
+    def physical_target(self) -> str:
+        # Legacy target=auto lets the optimizer skip individual input coatings.
+        return "inputs" if self.target == "auto" else self.target
 
     @classmethod
-    def resolve(cls, tier, mode, delivery, recipes, self_spray, station) -> SprayPolicy:
+    def resolve(cls, tier, mode, delivery, recipes, self_spray, station, target="both") -> SprayPolicy:
         if type(tier) is not int or tier not in (0, 1, 2, 3):
             raise ValueError("proliferator tier must be 0 (off), 1, 2 or 3")
         if mode not in SPRAY_MODES or delivery not in DELIVERIES:
             raise ValueError("invalid spray mode or delivery")
+        if target not in TARGETS:
+            raise ValueError(f"invalid spray target: {target!r}")
         if type(self_spray) is not bool:
             raise ValueError("self_spray must be a boolean")
         if type(recipes) is int:
@@ -72,11 +81,14 @@ class SprayPolicy:
             if type(rid) is not int or rid not in RECIPES:
                 raise ValueError(f"unknown spray recipe ID: {rid!r}")
             scope.add(rid)
-        if not tier and (scope or self_spray or mode != "auto" or delivery != "auto"):
+        if not tier and (scope or self_spray or mode != "auto" or delivery != "auto"
+                         or target not in ("both", "none")):
             raise ValueError("spray options require a proliferator tier")
         if delivery == "auto":
             delivery = station if station != "none" else "belt"
-        return cls(tier, mode, delivery, frozenset(scope), self_spray)
+        if not tier or target == "none":
+            return cls(0, "auto", delivery, frozenset(), False, "none")
+        return cls(tier, mode, delivery, frozenset(scope), self_spray, target)
 
     def choices(self, ids: tuple[int, ...], research: Research,
                 info: SearchInfo) -> Iterator[dict[int, Spray]]:
@@ -87,43 +99,57 @@ class SprayPolicy:
         if missing:
             raise ValueError(f"spray recipe {min(missing)} is not in this production graph")
         scope = [i for i in reversed(ids) if not self.recipes or i in self.recipes]
-        speed = Spray(self.tier, "speed", self.delivery, self.self_spray)
-        extra = Spray(self.tier, "extra", self.delivery, self.self_spray)
-        # Even automatic mode cannot silently ignore unavailable research or hardware.
-        validate_spray(RECIPES[scope[0]], speed, research)
-        if self.mode != "auto":
-            if self.mode == "extra":
-                for rid in scope:
-                    if not RECIPES[rid].productive:
-                        raise ValueError(f"recipe {rid} allows speedup only, not extra products; "
-                                         "use --spray-recipe to narrow the scope or choose auto")
-            yield dict.fromkeys(scope, extra if self.mode == "extra" else speed)
-            return
+        modes = {m: Spray(self.tier, m, self.delivery, self.self_spray, target=self.physical_target)
+                 for m in ("extra", "speed", "off")}
+        # Even automatic mode cannot silently ignore locked research or hardware.
+        validate_spray(RECIPES[scope[0]], modes["speed"], research)
+        painted = {item for i in scope for item in RECIPES[i].outputs}
+        domains = []
+        for rid in scope:
+            recipe = RECIPES[rid]
+            if self.target == "outputs" and not recipe.inputs.keys() <= painted:
+                # At least one ingredient has no coated source. Painting the
+                # output cannot benefit its producer, so don't spend evaluations
+                # comparing ineffective modes. Pooled co-products are resolved
+                # separately in plan(), where the exact source amounts are known.
+                domains.append(("off",))
+            elif self.mode != "auto":
+                domains.append((self.mode,))
+            else:
+                eligible = ("extra", "speed") if recipe.productive else ("speed",)
+                domains.append((None, *eligible) if self.target == "auto" else eligible)
 
-        # Seed large searches with baseline/extremes and mixed policies: extra
-        # downstream can shrink the entire factory, speed upstream saves machines.
-        domains = [(None, extra, speed) if RECIPES[i].productive else (None, speed) for i in scope]
+        # Seed large searches with extremes and mixed policies. Only an
+        # optional target has an unpainted baseline, never a required target.
         outputs = {item for i in ids for item in RECIPES[i].outputs}
-        seeds = [(None,) * len(scope), tuple(d[1] for d in domains), (speed,) * len(scope)]
-        for upstream in (speed, None):
-            seeds.append(tuple(d[1] if outputs.intersection(RECIPES[i].inputs) else upstream
-                               for i, d in zip(scope, domains)))
+        baseline = tuple(d[0] for d in domains)
+        preferred = tuple("extra" if "extra" in d else d[-1] for d in domains)
+        fastest = tuple(d[-1] for d in domains)
+        seeds = [baseline, preferred, fastest]
+        for upstream in (fastest, baseline):
+            seeds.append(tuple(p if outputs.intersection(RECIPES[i].inputs) else u
+                               for i, p, u in zip(scope, preferred, upstream)))
 
         def neighbors():
-            # Scoring resumes this generator with the latest best policy. Each
-            # accepted improvement seeds the next one-coordinate mutation.
+            # Carry only the incumbent's effect, never its source credits or
+            # equipment. These are recalculated for each material balance.
             for j, domain in enumerate(domains):
                 for mode in domain:
-                    yield tuple(mode if k == j else info.selected_modes.get(rid)
-                                for k, rid in enumerate(scope))
+                    trial = []
+                    for k, rid in enumerate(scope):
+                        previous = info.selected_modes.get(rid)
+                        value = previous.mode if previous else None
+                        trial.append(value if value in domains[k] else baseline[k])
+                    trial[j] = mode
+                    yield tuple(trial)
 
         # Always finish with the full product, skipping evaluated states. Small
         # searches remain exhaustive regardless of which seeds performed best.
         seen = set()
-        for modes in chain(seeds, neighbors(), product(*domains)):
-            if modes not in seen:
-                seen.add(modes)
-                yield {i: s for i, s in zip(scope, modes) if s is not None}
+        for assignment in chain(seeds, neighbors(), product(*domains)):
+            if assignment not in seen:
+                seen.add(assignment)
+                yield {i: modes[m] for i, m in zip(scope, assignment) if m is not None}
 
 
 def _interleave(streams):
@@ -189,7 +215,7 @@ def unit_plans(
             continue
         try:
             unit = plan(target, Fraction(1), research, inputs=inputs, recipes=graph, sprays=modes,
-                        imports=imports, optional_imports=frozenset(supplies))
+                        spray_target=policy.physical_target, imports=imports, optional_imports=frozenset(supplies))
         except ValueError as exc:
             info.reject(exc)
             continue

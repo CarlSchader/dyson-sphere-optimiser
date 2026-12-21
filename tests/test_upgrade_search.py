@@ -72,7 +72,7 @@ class UpgradeSearchTests(unittest.TestCase):
 
     def test_stacked_coater_power_and_all_layer_machine_penalty(self):
         result = generate("Blue Matrix", 120, use=2901, proliferator=3, spray_mode="speed",
-                          station_stacking=3, vertical_construction=1)
+                          spray_target="inputs", station_stacking=3, vertical_construction=1)
         self.assertEqual(result.counts[2901], 3)
         self.assertEqual(result.counts[2313], 2)
         self.assertEqual(result.spray_rate, 4)

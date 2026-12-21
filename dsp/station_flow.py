@@ -108,7 +108,8 @@ def _hubs(index, module, product, upgrades):
                 todo.extend([bs[i].output] if outgoing else previous.get(i, ()))
         return path
 
-    spray_items = {s.spray.item for s in module.stages if s.spray}
+    # A machine can inherit a bonus from upstream without any local spray.
+    spray_items = {s.spray.item for s in module.stages if s.spray and s.spray.needs_supply(s.recipe)}
     for number, (i, hub) in enumerate(hubs.items(), 1):
         kind = _HUBS[hub.item]
         params = hub.params

@@ -19,6 +19,7 @@ from .upgrades import Upgrades
 from .warpers import POLICIES as WARPERS
 
 if TYPE_CHECKING:
+    from .compactness import Compaction
     from .shared import Part
     from .station_flow import StationFlow
 
@@ -39,7 +40,8 @@ def _base_power(counts: Mapping[int, int]) -> int:
 
 
 def _delivered(stage: Stage, delivery: str | None) -> Stage:
-    if stage.spray is None or delivery is None or delivery == stage.spray.delivery:
+    if (stage.spray is None or delivery is None or delivery == stage.spray.delivery
+            or not stage.spray.needs_supply(stage.recipe)):
         return stage
     return replace(stage, spray=replace(stage.spray, delivery=delivery))
 
@@ -91,6 +93,7 @@ class Result:
     max_lab_height: int
     max_stations: int | None = None
     warpers: str = "none"
+    compaction: tuple[Compaction, ...] = ()
 
     @property
     def counts(self) -> Counter[int]:
@@ -262,7 +265,7 @@ class _Layouts:
         for sorter in sorted(available, key=lambda s: s.speed, reverse=True):
             limits = [u.sorter_rate(sorter, r, self.station, d) for d in (True, False) for r in (1, 2, 3)]
             limits.extend(u.belt_rate(self.belt, sorter, self.station, d) for d in (True, False))
-            if stage.spray:
+            if stage.spray and stage.spray.needs_supply(stage.recipe):
                 stack = u.spray_stack(sorter, stage.spray.delivery)
                 limits.extend((stack, u.return_rate(sorter, 1, stack)))
             if not any(all(a >= b for a, b in zip(other, limits)) for other in selected.values()):
@@ -287,7 +290,7 @@ class _Layouts:
     def _sources(self, stages):
         # Delivery changes the physical bill and capacity, never the material
         # balance. Compare it inside the family, not as another mode graph.
-        spray = next((s.spray for s in stages if s.spray), None)
+        spray = next((s.spray for s in stages if s.spray and s.spray.needs_supply(s.recipe)), None)
         yield spray.delivery if spray else None
         if self.auto_sources and spray:
             yield "belt"
@@ -329,7 +332,7 @@ class _Layouts:
             items.update(stage.recipe.inputs)
         for stage in stages[:-1]:
             items.difference_update(stage.recipe.outputs)
-        spray = next((s.spray for s in stages if s.spray), None)
+        spray = next((s.spray for s in stages if s.spray and s.spray.needs_supply(s.recipe)), None)
         # A free storage slot has no physical cost; only the selected layout
         # needs materializing in that case. External service must be priced.
         if not needs_fit(estimate, self.warpers, items, spray):
@@ -373,7 +376,9 @@ class _Layouts:
                         power = _base_power(row.counts)
                         if spray:
                             power += machine.kw * row.counts[machine.id] * (spray.power_factor - 1)
-                            power += self.upgrades.spray_power_extra(row.counts, self.station, spray, sorter=sorter)
+                            power += self.upgrades.spray_power_extra(
+                                row.counts, self.station, spray, sorter=sorter, output_coaters=row.output_coaters,
+                            )
                         tile = Tile(machine, sorter, count, row.capacity, sum(row.counts.values()),
                                     row.width * row.height, power, (recipe.id,), variant, lab_layers=layers,
                                     stations=_stations(row.counts), delivery=source, array=array)
@@ -457,7 +462,7 @@ class _Layouts:
 
     def factory(self, unit: Plan) -> Factory:
         if self.warpers not in ("none", "auto") and self.station != "ils":
-            if not any(s.spray and s.spray.delivery == "ils" for s in unit.stages):
+            if not any(s.spray_rate and s.spray.delivery == "ils" for s in unit.stages):
                 raise ValueError("explicit warper delivery requires an ILS")
         if self.max_stations is not None:
             # Even a fully merged factory needs a production hub per group.
@@ -586,12 +591,14 @@ def generate(
     vertical_construction: int | None = None,
     max_lab_height: int | None = None,
     proliferator: int = 0,
+    spray_target: str = "both",
     spray_mode: str = "auto",
     spray_delivery: str = "auto",
     spray_recipes: Iterable[int] | int = (),
     self_spray: bool = False,
     search: str = DEFAULT_SEARCH,
     search_budget: int = DEFAULT_SEARCH_BUDGET,
+    compact: bool | str = False,
 ) -> Result:
     """Generate blueprints for `rate` products/min (default 60).
 
@@ -607,13 +614,19 @@ def generate(
     Level overrides do not unlock equipment.
     `max_lab_height` may lower its lab cap (1 forces single-layer labs).
 
-    `proliferator` 1–3 allows spraying all recipes or the selected recipe IDs.
-    `spray_mode` is extra, speed or auto (including no spray per stage).
+    `proliferator` 1–3 coats selected recipes' inputs and outputs by default.
+    `spray_target` also accepts inputs, outputs, none and auto (optional inputs).
+    `spray_mode` selects extra products, speedup or automatic effect selection.
+    Painting outputs helps eligible consumers, not the machine producing them.
     Proliferator is supplied externally via `spray_delivery` even in raw plans.
     The default `search='joint'` compares ordinary rows, routed layouts and
     alternate recipe graphs. `search='rows'` uses only the standard or pinned
     graph and repeatable rows. `search_budget` limits graph/mode plans.
+    `compact=True` folds winning arrays toward a square without reducing output;
+    `compact='dense'` prioritizes less unused ground instead.
     """
+    if type(compact) is not bool and compact != "dense":
+        raise ValueError("compact must be a boolean or 'dense'")
     if optimize not in OBJECTIVES or station not in STATIONS:
         raise ValueError(f"invalid objective or station: {optimize!r}, {station!r}")
     if warpers not in WARPERS:
@@ -651,7 +664,8 @@ def generate(
     else:
         requested = _rate(60 if rate is None else rate)
 
-    policy = SprayPolicy.resolve(proliferator, spray_mode, spray_delivery, spray_recipes, self_spray, station)
+    policy = SprayPolicy.resolve(proliferator, spray_mode, spray_delivery, spray_recipes,
+                                 self_spray, station, spray_target)
     info = SearchInfo(search, search_budget)
     plans = unit_plans(product, research, inputs, frozenset(_ids(imports)), supplies,
                        _by_id(recipes), policy, info)
@@ -661,10 +675,15 @@ def generate(
     actual, modules = _build(product, rate, choice, unit, layouts)
     info.selected_modes = {s.recipe.id: s.spray for s in actual.stages if s.spray}
     if layouts.auto_sources and info.selected_modes:
-        sources = {spray.delivery for spray in info.selected_modes.values()}
-        policy = replace(policy, delivery=sources.pop() if len(sources) == 1 else "auto")
+        sources = {s.spray.delivery for s in actual.stages if s.spray_rate}
+        if sources:
+            policy = replace(policy, delivery=sources.pop() if len(sources) == 1 else "auto")
     result = Result(product, rate, research, station, optimize, actual, modules, policy, info,
                     max_lab_height, max_stations, warpers)
+    if compact:
+        from .compactness import refine
+
+        result = refine(result, choice, budget, dense=compact == "dense")
     if max_stations is not None or warpers != "none":
         flow = result.station_flow
         if max_stations is not None and (flow.stations > max_stations or flow.returned != rate

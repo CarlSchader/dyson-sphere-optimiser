@@ -141,29 +141,43 @@ python -m dsp 'Universe Matrix' --rate 60 --research all --use 'Matrix Lab' --ve
 ## Proliferation
 
 ```sh
-# Mk.III extra products everywhere; supply spray by the production stations.
+# Mk.III extra products; coat inputs AND outputs throughout the chain.
 python -m dsp 'Circuit Board' --rate 500 --inputs raw --proliferator 3 --spray-mode extra
+
+# Coat both smelters' outputs. The board assembler receives coated inputs.
+python -m dsp 'Circuit Board' --rate 500 --inputs raw --proliferator 3 --spray-target outputs --spray-recipe 1 --spray-recipe 3 --format report
 
 # Only recipe 50; a distributor on a depot supplies the self-spray loop.
 python -m dsp 'Circuit Board' --inputs raw --proliferator 2 --spray-mode extra --spray-recipe 50 --spray-delivery box --self-spray
 
-# Force speedup and expose a separate proliferator belt.
-python -m dsp Processor --rate 700 --proliferator 3 --spray-mode speed --spray-delivery belt
+# Force speedup, coat only incoming ingredients and expose a spray belt.
+python -m dsp Processor --rate 700 --proliferator 3 --spray-target inputs --spray-mode speed --spray-delivery belt
 
 # Optimize the mode of each stage subject to the ore supply.
 python -m dsp 'Circuit Board' --rate 1800 --inputs raw --proliferator 3 --spray-mode auto --supply 'Iron Ore=1200' --format report
 ```
 
-- `--proliferator 1`, `2` or `3` selects the tier. Omit it to disable spraying.
-  The default `--spray-mode auto` compares **off, extra products and speedup**
-  per stage. A forced mode applies everywhere unless you repeat `--spray-recipe`
-  to specify a subset. `extra` rejects speed-only recipes; check `--list recipes`.
-- Coaters cover every ingredient of each sprayed stage. The planner recalculates
-  the entire chain, not just the final machine count. The first example consumes
-  320 Iron Ore, 160 Copper Ore and **18 Proliferator Mk.III per minute**.
-  Coater spray is always an **external consumable**, even with `--inputs raw`.
-  Cap it with e.g. `--supply 'Proliferator Mk.III=18'`. The cap includes any
-  other external demand for the same item.
+- Select `--proliferator 1`, `2` or `3`. With a tier, `--spray-target both`
+  is the default: coat inputs and **all outputs**, including intermediates,
+  bonus products and by-products. `inputs` or `outputs` coats just that side;
+  `none` or omitting the tier disables spraying. Repeat `--spray-recipe ID`
+  to restrict **where coaters go**. `--spray-target auto` retains the earlier
+  behavior: consider optional input coating per stage with automatic mode.
+- `--spray-mode auto` chooses the manufacturing effect, not the coating side.
+  It compares speedup and extra products where eligible. `speed` and `extra`
+  force an effect on selected stages receiving fully coated ingredients.
+  `extra` cannot boost a speed-only recipe. Painting an output **does not boost
+  its producer**; a downstream machine receiving all coated ingredients can
+  benefit even outside the selected scope, without a new coater. The report
+  distinguishes this inherited effect from local spray hardware.
+- Coated intermediates aren't charged twice. In the first example, 320 Iron Ore
+  and 160 Copper Ore/min become ingots and then boards. Including the final
+  boards, 1,580 units/min are painted, costing **79/3 Mk.III cans/min**. Use
+  `--spray-target inputs` to leave outputs plain and reduce demand to 18/min.
+  Imports are assumed uncoated; mixed pools get proportional credit. A direct
+  sorter transfer cannot replace a required coater. Spray is an **external
+  consumable** even with `--inputs raw`; `--supply 'Proliferator Mk.III=30'`
+  caps its total external use, including any demand as a recipe ingredient.
 - `--spray-delivery auto` normally matches the production station, or uses a
   belt for stationless production. With `--max-stations`, it compares the
   matching hub, an exposed belt and an unlocked box for each sprayed module.
@@ -201,8 +215,8 @@ limits, the optimizer reports an error instead of reducing the rate.
 | `throughput` | Highest sustainable target rate under `--max-stations`, `--budget`, `--supply` or any combination. Omit `--rate`. |
 
 Throughput is **unbounded** if a feasible plan bypasses every capped input
-and neither buildings nor stations are limited. For example, auto mode can
-avoid a spray-only cap by not spraying; a fire-ice recipe can avoid a sulfuric
+and neither buildings nor stations are limited. For example, `--spray-target auto`
+can avoid a spray-only cap by not spraying; a fire-ice recipe can avoid a sulfuric
 acid cap. Add a construction limit, pin a route or constrain an ingredient all
 plans consume. Throughput ties favor fewer buildings unless a station cap is set.
 
@@ -218,8 +232,8 @@ python -m dsp Processor --optimize throughput --max-stations 1 --proliferator 3 
 
 The first example produces **18,000 Processors/min** with all research. The ILS
 uses eight ingredient ports and four product returns. Supply 28,800/min of each
-component, plus **960 Proliferator Mk.III/min on the labeled external belt**.
-Each return carries 4,500/min. The four belts are rated for 28,800/min in total,
+component, plus **1,260 Proliferator Mk.III/min on the labeled external belt**
+(960/min with `--spray-target inputs`). Each return carries 4,500/min. The four belts are rated for 28,800/min in total,
 but the factory sustains only 2½ full belts of product. The constrained example
 returns 9,000/min. These are gross flows into station buffers, **not** simulated
 interstellar shipping rates.
@@ -241,6 +255,31 @@ interstellar shipping rates.
   research profile. Regular storage refills the tank internally. Warper usage
   depends on vessel traffic, not recipe demand, so it is not charged at a fixed
   rate. See [warper setup and prerequisites](docs/warpers.md).
+
+## Fold a station array without losing throughput
+
+```sh
+python -m dsp 1126 --optimize throughput --station ils --max-stations 1 --research all-no-fog-machines --proliferator 3 --warpers auto --compact
+```
+
+This returns **2,250 Casimir Crystals/min** from 81 Mk.III assemblers with
+12 coaters and 487.5 Mk.III cans/min on an external belt. Omit `--compact` or
+replace it with `--dense` to compare the same production plan:
+
+| Second pass | Tight selection | Empty ground cells | Width–height gap | Buildings |
+| --- | --- | ---: | ---: | ---: |
+| Off (default) | 245 × 41 | 7,735 | 204 | 2,071 |
+| `--compact` | 63 × 63 | 1,260 | 0 | 2,428 |
+| `--dense` | 80 × 42 | 869 | 38 | 2,196 |
+
+The second pass reroutes eligible assembly and smelting arrays into folded
+lines. `--compact` balances area and squareness; `--dense` prioritizes unused
+ground area. Extra belts cannot earn space credit. Both keep throughput and
+service roles, respect the building budget and per-paste limits, and retain
+the original stamp if no eligible alternative improves it. Read the new belt
+hookups after folding. The report measures the actual selection **per stamp**,
+not its repeat pitch or the result of `--combine` packing. See [folding and
+scoring](docs/compact.md) for the geometry, occupancy and fallback rules.
 
 ## How far does the search go?
 
@@ -329,8 +368,11 @@ Override research with `pile_sorter_level=...`, `station_stacking=...` and
 `module.lab_layers` gives tower heights, `module.count` includes all labs per
 stamp. Use `dsp.dumps_research` and `dsp.loads_research` for JSON profiles.
 
-Use `proliferator=3`, `spray_mode="auto"`, `spray_recipes=[50]`,
-`spray_delivery="box"` and `self_spray=True` for the corresponding CLI controls.
+Use `proliferator=3`, `spray_target="both"`, `spray_mode="auto"`,
+`spray_recipes=[50]`, `spray_delivery="box"` and `self_spray=True` for the
+corresponding CLI controls. `compact=True` or `compact="dense"` enables a
+second pass. Inspect `factory.compaction` for each module's before/after
+shape, number of alternatives tested and fallback reason.
 The API defaults to `research="all"`, `search="joint"` and `search_budget=64`. Pass
 `search="rows"` for ordinary rows only. Inspect `factory.search`
 for coverage and `factory.spray_rate` for external coater demand. A module's

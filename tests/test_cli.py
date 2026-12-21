@@ -120,7 +120,7 @@ class CommandTests(unittest.TestCase):
         self.assertIn("not a proven global optimum", result)
         self.assertIn("1:off, 3:off, 50:off", result)
         limited = self.run_cli("Gear", "--inputs", "raw", "--proliferator", "2", "--search-budget", "1",
-                               "--spray-mode", "auto", "--format", "report")
+                               "--spray-mode", "auto", "--spray-target", "auto", "--format", "report")
         self.assertIn("plans remain untested", limited)
         self.assertIn("No spraying selected", limited)
 
@@ -133,6 +133,31 @@ class CommandTests(unittest.TestCase):
         self.assertIn("Vertical Construction L1", report)
         self.assertIn("Lab heights: 4, 3", report)
         self.assertIn("input stacks 3, output stacks 3", report)
+
+    def test_compact_and_dense_preserve_station_throughput(self):
+        args = ("1126", "--research", "all-no-fog-machines", "--max-stations", "1",
+                "--optimize", "throughput", "--proliferator", "3", "--warpers", "auto",
+                "--combine", "--format", "report")
+        square = self.run_cli(*args, "--compact")
+        dense = self.run_cli(*args, "--dense")
+        for summary in (square, dense):
+            self.assertIn("Casimir Crystal returned to stations: 2250/min", summary)
+            self.assertIn("12 x Spray Coater", summary)
+            self.assertIn("empty ground cells", summary)
+        self.assertIn("245 x 41 -> 63 x 63", square)
+        self.assertIn("245 x 41 -> 80 x 42", dense)
+        self.assertIn("not a parallel array", self.run_cli("Gear", "--compact", "--format", "report"))
+
+    def test_spray_targets_describe_physical_coating_and_inherited_bonus(self):
+        args = ("Circuit Board", "--proliferator", "3", "--rate", "500", "--format", "report")
+        self.assertEqual(self.run_cli(*args), self.run_cli(*args, "--spray-target", "both"))
+        direct = self.run_cli(*args, "--spray-target", "outputs")
+        self.assertIn("no machine boost", direct)
+        self.assertIn("coat outputs: Circuit Board", direct)
+        inherited = self.run_cli(*args, "--inputs", "raw", "--spray-target", "outputs",
+                                 "--spray-recipe", "1", "--spray-recipe", "3")
+        self.assertIn("inherited extra", inherited)
+        self.assertIn("Proliferator Mk.III 10/min", inherited)
 
     def test_station_throughput_with_input_limit(self):
         args = ("Processor", "--optimize", "throughput", "--station", "ils", "--max-stations", "1",
@@ -202,6 +227,8 @@ class CommandTests(unittest.TestCase):
                      ("Gear", "--self-spray"), ("Gear", "--search-budget", "0"),
                      ("Gear", "--proliferator", "3", "--spray-recipe", "1"),
                      ("Gear", "--proliferator", "2", "--spray-delivery", "bad"),
+                     ("Gear", "--proliferator", "2", "--spray-target", "bad"),
+                     ("Gear", "--compact", "--dense"),
                      ("Gear", "--export-research"), ("Gear", "--station-stacking", "4"),
                      ("Gear", "--research-file", "absent.json", "--research", "mid"),
                      ("--export-research", "--research-file", "absent.json")]:

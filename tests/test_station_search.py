@@ -10,7 +10,7 @@ from dsp.cli import report
 class StationSearchTests(unittest.TestCase):
     def test_single_processor_hub_chooses_true_return_rate(self):
         result = generate("Processor", optimize="throughput", station="ils", max_stations=1,
-                          proliferator=3, warpers="auto")
+                          proliferator=3, spray_target="inputs", warpers="auto")
         module, = result.modules
         self.assertEqual((result.rate, result.stations), (18000, 1))
         self.assertEqual((module.design, module.repeat, module.array_lines), ("array", 1, 4))
@@ -38,7 +38,7 @@ class StationSearchTests(unittest.TestCase):
         # A Mk.I spray feed on an exposed unstacked belt cannot supply the
         # two most demanding stages. It can still save a depot on the third.
         result = generate("Circuit Board", inputs="raw", optimize="throughput", max_stations=3,
-                          proliferator=1, spray_mode="extra", warpers="auto")
+                          proliferator=1, spray_mode="extra", spray_target="inputs", warpers="auto")
         self.assertEqual(result.stations, 3)
         self.assertEqual(result.rate, 28800)
         self.assertEqual({s.spray.delivery for s in result.plan.stages}, {"belt", "box"})

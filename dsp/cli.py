@@ -11,7 +11,7 @@ from .catalog import (
 from .codec import bounds
 from .optimizer import DEFAULT_RESEARCH, OBJECTIVES, STATIONS, WARPERS, Result, generate, resolve_research
 from .profiles import dumps_research, loads_research
-from .search import DEFAULT_SEARCH, DEFAULT_SEARCH_BUDGET, DELIVERIES, SEARCH_METHODS, SPRAY_MODES
+from .search import DEFAULT_SEARCH, DEFAULT_SEARCH_BUDGET, DELIVERIES, SEARCH_METHODS, SPRAY_MODES, TARGETS
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -42,14 +42,21 @@ def _parser() -> argparse.ArgumentParser:
     search.add_argument("--search", choices=SEARCH_METHODS, default=DEFAULT_SEARCH,
                         help="default: %(default)s (compare recipes and routed layouts); "
                              "choose rows for standard layouts only")
+    shape = search.add_mutually_exclusive_group()
+    shape.add_argument("--compact", action="store_true",
+                       help="fold selected station arrays toward a square without losing throughput")
+    shape.add_argument("--dense", dest="compact", action="store_const", const="dense",
+                       help="prioritize unused ground area over squareness when folding arrays")
     search.add_argument("--search-budget", type=int, default=DEFAULT_SEARCH_BUDGET, metavar="N",
                         help=f"maximum graph/mode plans to evaluate (default {DEFAULT_SEARCH_BUDGET})")
 
     spray = p.add_argument_group("proliferation")
     spray.add_argument("--proliferator", choices=(0, 1, 2, 3), type=int, default=0,
                        help="externally supplied tier; 0 disables spraying (default)")
+    spray.add_argument("--spray-target", choices=TARGETS, default="both",
+                       help="coat inputs and/or outputs (default both with a tier); auto permits skipping inputs")
     spray.add_argument("--spray-mode", choices=SPRAY_MODES, default="auto",
-                       help="auto compares extra products, speedup and no spray at each stage")
+                       help="effect for machines receiving fully coated ingredients (default: compare eligible modes)")
     spray.add_argument("--spray-recipe", dest="spray_recipes", action="append", type=int, default=[],
                        metavar="ID", help="limit spraying to these recipe IDs (repeatable; default all)")
     spray.add_argument("--spray-delivery", choices=DELIVERIES, default="auto",
@@ -147,17 +154,18 @@ def _search_summary(result: Result) -> list[str]:
         f"(graphs: {info.graphs}, feasible plans: {info.feasible}); {coverage}.",
         f"Layout candidates: {info.rows} rows, {info.spatial} spatial, {info.shared} shared{arrays}. "
         "Bounded search, not a proven global optimum.",
-        f"Chosen recipes (ID:spray mode): {graph}",
+        f"Chosen recipes (ID:machine effect): {graph}",
     ]
     if info.unobserved_caps:
         names = ", ".join(ITEMS[i] for i in info.unobserved_caps)
         lines.append(f"No evaluated plan used these capped inputs: {names}.")
     if policy.tier:
-        spray = next((s.spray for s in result.plan.stages if s.spray), None)
+        lines.append(f"Spray target: {policy.target}; requested machine mode: {policy.mode}.")
+        spray = next((s.spray for s in result.plan.stages if s.spray_rate), None)
         if spray:
             rates = {}
             for stage in result.plan.stages:
-                if stage.spray:
+                if stage.spray_rate:
                     key = stage.spray.delivery
                     rates[key] = rates.get(key, 0) + stage.spray_rate
             source = spray.delivery if len(rates) == 1 else "mixed sources"
@@ -173,9 +181,16 @@ def _search_summary(result: Result) -> list[str]:
 def _flows(stage, show_source: bool) -> str:
     line = f"{_rates(stage.recipe.inputs, stage.cycles)} -> {_rates(stage.outputs, stage.cycles)}"
     if stage.spray:
-        line += f"; {stage.spray.mode}, {stage.spray_rate} proliferator/min"
+        if not stage.spray_rate:
+            return line + f"; inherited {stage.spray.mode} from coated inputs (no local spray)"
+        effect = "no machine boost" if stage.spray.mode == "off" else stage.spray.mode
+        line += f"; {effect}, {stage.spray_rate} proliferator/min"
         if show_source:
             line += f" via {stage.spray.delivery}"
+        for direction, amounts in (("inputs", stage.recipe.inputs), ("outputs", stage.outputs)):
+            coated = [ITEMS[i] for i in amounts if stage.spray.coats(stage.recipe, i)]
+            if coated:
+                line += f"; coat {direction}: {', '.join(coated)}"
     return line
 
 
@@ -201,6 +216,11 @@ def report(result: Result, combined: bool = False) -> str:
         lines.extend(station_flow.lines(result))
         if capped and result.optimize == "throughput":
             lines.append("Equal-throughput ties minimize footprint, then total buildings.")
+    if result.compaction:
+        changed = sum(c.changed for c in result.compaction)
+        lines.append(f"Compact pass ({result.compaction[0].preference}): "
+                     f"{changed}/{len(result.modules)} module designs folded. "
+                     "Metrics per stamp before packing; rates unchanged.")
     lines.append("Paste once. Included modules:" if combined else "Stamp each module as indicated, suppliers first:")
     for i, m in enumerate(result.modules, 1):
         pitch = f"{len(m.row.buildings)} buildings, {m.row.width} x {m.row.height} grid pitch"
@@ -220,6 +240,13 @@ def report(result: Result, combined: bool = False) -> str:
                 f"{cycles} cycles/min required, {m.row.capacity * m.repeat} capacity",
                 f"   {_flows(m.stage, capped)}",
             ])
+        if result.compaction:
+            c = result.compaction[i - 1]
+            old, new = c.before, c.after
+            lines.append(f"   Compact: {c.reason} ({c.tested} tried); tight selection "
+                         f"{old.width} x {old.height} -> {new.width} x {new.height}; "
+                         f"empty ground cells {old.empty} -> {new.empty}; "
+                         f"width-height gap {old.imbalance} -> {new.imbalance}")
         if m.array_lines:
             lines.append(f"   {m.array_lines} parallel production lines per hub")
         if m.lab_layers:
@@ -244,7 +271,7 @@ def report(result: Result, combined: bool = False) -> str:
         lines.append("Add drones and supply the requested items. Station charging is not in the kW total.")
     if counts[2104]:
         lines.append("Local and remote trade enabled. Add vessels and warpers for interstellar shipments.")
-    sources = {s.spray.delivery for s in result.plan.stages if s.spray}
+    sources = {s.spray.delivery for s in result.plan.stages if s.spray_rate}
     if "box" in sources:
         lines.append("Stock the distributor with logistics bots and set up a proliferator provider.")
     if counts[2107] and any(b.item == 2107 and b.filter_id == 1210 for m in result.modules for b in m.row.buildings):
@@ -283,9 +310,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             warpers=args.warpers, imports=args.imports,
             supply=_mapping(args.supply, "--supply", str), recipes=_mapping(args.recipe, "--recipe", int),
             use=args.use, caps=args.cap, max_lab_height=args.max_lab_height,
-            proliferator=args.proliferator, spray_mode=args.spray_mode, spray_delivery=args.spray_delivery,
+            proliferator=args.proliferator, spray_target=args.spray_target,
+            spray_mode=args.spray_mode, spray_delivery=args.spray_delivery,
             spray_recipes=args.spray_recipes, self_spray=args.self_spray,
-            search=args.search, search_budget=args.search_budget,
+            search=args.search, search_budget=args.search_budget, compact=args.compact,
         )
         strings = []
         if args.combine:

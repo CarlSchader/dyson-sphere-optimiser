@@ -16,7 +16,7 @@ from dsp.proliferation import Spray
 
 class SpraySearchTests(unittest.TestCase):
     def test_all_stages_or_selected_recipe(self):
-        options = dict(inputs="raw", proliferator=3, spray_mode="extra")
+        options = dict(inputs="raw", proliferator=3, spray_mode="extra", spray_target="inputs")
         all_stages = generate("Circuit Board", 500, **options)
         self.assertEqual(all_stages.plan.imports, {1001: 320, 1002: 160, 1143: 18})
         self.assertEqual(all_stages.counts[2313], 4)
@@ -29,7 +29,8 @@ class SpraySearchTests(unittest.TestCase):
 
     def test_self_feed_external_supply_and_power(self):
         result = generate("Iron Ingot", optimize="throughput", supply={1143: "3/2"}, proliferator=3,
-                          self_spray=True, spray_mode="extra", spray_delivery="box", station="none")
+                          self_spray=True, spray_mode="extra", spray_target="inputs",
+                          spray_delivery="box", station="none")
         self.assertEqual(result.spray_rate, Fraction(3, 2))
         self.assertEqual(result.plan.imports[1001], 111)  # 74 usable charges per supplied item
         self.assertEqual(result.rate, Fraction(555, 4))
@@ -59,13 +60,13 @@ class SpraySearchTests(unittest.TestCase):
                             for row in estimates)
             totals.append(cost)
         result = generate("Gear", 2000, inputs="raw", search="rows", research="late",
-                          proliferator=3, use=[2315, 2305, 2003, 2014])
+                          proliferator=3, spray_target="auto", use=[2315, 2305, 2003, 2014])
         self.assertEqual(result.buildings, min(totals))
         self.assertEqual(result.search.evaluated, 9)
         self.assertFalse(result.search.truncated)
 
     def test_mixed_seed_before_large_product_and_budget_status(self):
-        args = dict(inputs="raw", proliferator=3, search="rows", research="late")
+        args = dict(inputs="raw", proliferator=3, spray_target="auto", search="rows", research="late")
         extremes = generate("Processor", 500, **args, search_budget=3)
         mixed = generate("Processor", 500, **args, search_budget=4)
         self.assertTrue(mixed.search.truncated)
@@ -90,7 +91,7 @@ class SpraySearchTests(unittest.TestCase):
                 generate("Iron Ingot", **args)
         with self.assertRaisesRegex(ValueError, "speedup only"):
             generate("Deuterium", proliferator=2, spray_mode="extra")
-        auto = generate("Deuterium", proliferator=2)
+        auto = generate("Deuterium", proliferator=2, spray_target="auto")
         self.assertEqual(auto.search.evaluated, 2)
 
 
@@ -131,7 +132,7 @@ class JointSearchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unbounded"):
             generate("Graphene", optimize="throughput", search="joint", supply={"Sulfuric Acid": 10})
         with self.assertRaisesRegex(ValueError, "unbounded"):
-            generate("Gear", optimize="throughput", proliferator=1, supply={1141: 1})
+            generate("Gear", optimize="throughput", proliferator=1, spray_target="auto", supply={1141: 1})
         capped = generate("Graphene", optimize="throughput", search="joint", budget=500,
                           supply={"Sulfuric Acid": 10})
         self.assertNotIn(1116, capped.plan.imports)
@@ -168,7 +169,7 @@ class JointSearchTests(unittest.TestCase):
 
     def test_sprayed_shared_supplier_is_costed_once(self):
         result = generate("Gear", 60, inputs="raw", search="joint", proliferator=3,
-                          spray_mode="extra", spray_recipes=[1])
+                          spray_mode="extra", spray_target="inputs", spray_recipes=[1])
         m, = result.modules
         self.assertEqual(m.design, "shared")
         self.assertEqual(result.plan.imports, {1001: 48, 1143: Fraction(4, 5)})

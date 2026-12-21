@@ -28,7 +28,7 @@ class StationFlowTests(unittest.TestCase):
 
     def test_parallel_return_belts_report_only_sustained_product(self):
         result = generate("Processor", optimize="throughput", max_stations=1, warpers="auto",
-                          proliferator=3, spray_mode="extra", spray_delivery="belt")
+                          proliferator=3, spray_mode="extra", spray_delivery="belt", spray_target="inputs")
         flow = result.station_flow
         hub, = flow.hubs
         self.assertEqual((hub.unused, hub.free_storage, flow.product_ports), (0, 1, 4))
@@ -74,12 +74,39 @@ class StationFlowTests(unittest.TestCase):
             self.assertNotIn((1210, "demand"), hub.storage)
             self.assertEqual((p.product_ports, p.returned), (1, 60))
             self.assertEqual(sum(port.role == "warper" for port in hub.ports), int(source != "auto"))
-        mixed = generate(1142, 60, search="rows", proliferator=1, spray_mode="extra").station_flow
+        mixed = generate(1142, 60, search="rows", proliferator=1, spray_mode="extra",
+                         spray_target="inputs").station_flow
         roles = [p.role for p in mixed.hubs[0].ports if p.item == 1141]
         self.assertCountEqual(roles, ["ingredient", "spray"])
 
+    def test_inherited_bonus_does_not_report_a_phantom_spray_source(self):
+        result = generate("Gear", 60, inputs="raw", search="rows", max_stations=3,
+                          proliferator=3, spray_target="outputs", spray_recipes=[1],
+                          spray_delivery="pls", self_spray=True)
+        iron, gear = result.modules
+        self.assertEqual((iron.row.output_coaters, gear.row.output_coaters), (1, 0))
+        self.assertEqual(gear.stage.spray_rate, 0)
+        self.assertEqual(result.plan.imports, {1001: 48, 1143: Fraction(48, 74)})
+        flow = result.station_flow
+        self.assertEqual((flow.returned, flow.product_ports, flow.stations), (60, 1, 3))
+        feeds = [(h.module, h.kind) for h in flow.hubs for p in h.ports if p.role == "spray"]
+        self.assertEqual(feeds, [(1, "pls")])
+
+    def test_painted_product_and_coproduct_are_separate_from_service_belts(self):
+        result = generate(1123, 120, recipes={1123: 32}, search="rows", proliferator=3,
+                          spray_target="outputs", spray_delivery="ils", warpers="auto")
+        module, = result.modules
+        self.assertEqual(module.row.output_coaters, 2)
+        self.assertEqual(result.counts[2313], 2)
+        self.assertEqual(result.plan.imports, {1011: 120, 1143: 3})
+        flow = result.station_flow
+        self.assertEqual((flow.returned, flow.product_ports, flow.capacity), (120, 1, 7200))
+        self.assertEqual({p.item: p.role for p in flow.hubs[0].ports},
+                         {1011: "ingredient", 1120: "other", 1123: "product", 1143: "spray"})
+
     def test_auxiliary_hubs_count_but_loose_belts_do_not(self):
-        options = dict(search="rows", proliferator=3, spray_mode="extra", spray_delivery="ils")
+        options = dict(search="rows", proliferator=3, spray_mode="extra", spray_delivery="ils",
+                       spray_target="inputs")
         exposed = generate(1143, 60, station="none", **options).station_flow
         self.assertEqual((exposed.stations, exposed.returned, exposed.product_ports), (1, 0, 0))
         station = generate(1143, 60, station="ils", warpers="box", **options).station_flow
