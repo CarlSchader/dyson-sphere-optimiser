@@ -24,12 +24,13 @@ matching local and remote modes. Drone range is planet-wide; vessels have
 unlimited range and require warpers beyond 12 AU.
 
 All production and auxiliary stations enable drone auto-replenishment (word
-330); ILS vessel auto-replenishment stays off (331). Station word 320 sets the
-maximum charging limit: 60 MW for PLS and 300 MW for ILS. Logistics Distributors
-on spray and warper depots use 9 MW and bot auto-replenishment (words 2 and 3).
+330). ILS also enables vessel auto-replenishment (word 331 is 1 for ILS and
+0 for PLS). Station word 320 sets the maximum charging limit: 60 MW for PLS
+and 300 MW for ILS. Logistics Distributors on spray and warper depots use
+9 MW and bot auto-replenishment (words 2 and 3).
 The game stores the charging limits as energy per tick. Power estimates count
-standby draw, not the variable charging load. Keep logistics drones and bots
-in your inventory and supply power, vessels and warpers as needed.
+standby draw, not the variable charging load. Keep logistics drones, vessels
+and bots in your inventory and supply power and warpers as needed.
 Surplus must be consumed or removed to prevent production from backing up.
 
 `--combine` uses the row's safe repeat dimensions, not just the occupied

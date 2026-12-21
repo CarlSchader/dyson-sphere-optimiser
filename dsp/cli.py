@@ -275,7 +275,8 @@ def report(result: Result, combined: bool = False) -> str:
     if counts[2103] or counts[2104]:
         lines.append("Keep logistics drones in inventory for station auto-replenishment. Supply the requested items.")
     if counts[2104]:
-        lines.append("Local and remote trade enabled. Vessel auto-replenishment is off; add vessels and warpers as needed.")
+        lines.append("Local and remote trade enabled. Keep logistics vessels in inventory for ILS "
+                     "auto-replenishment and supply warpers as needed.")
     if counts[2107]:
         lines.append("Keep logistics bots in inventory for distributor auto-replenishment.")
     chargers = ((2103, "PLS"), (2104, "ILS"), (2107, "distributor"))

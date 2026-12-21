@@ -64,5 +64,6 @@ def station_params(
     charge = max_charge_per_tick(2104 if kind == "ils" else 2103)
     params[320:328] = charge, -100_000_000, 240_000_000, 1, 480_000, 1, 10, 100
     params[328] = output_stack
-    params[330] = 1  # Replenish drones, not vessels (331).
+    params[330] = 1  # Auto-replenish drones on both station types.
+    params[331] = int(kind == "ils")  # Only interstellar stations use vessels.
     return tuple(params)

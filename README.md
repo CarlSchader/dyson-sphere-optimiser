@@ -14,8 +14,8 @@ flows per minute and placement instructions go to **stderr**. Copy the
 **entire blueprint line**, including the final checksum, into DSP's import UI.
 This example needs 120 Iron Ingots and 60 Copper Ingots per minute. It places
 one assembler, belts, sorters, a Tesla Tower and a configured ILS. Connect the
-power grid, keep logistics drones in your inventory for auto-replenishment,
-supply the ingots and collect the boards.
+power grid, keep logistics drones and vessels in your inventory for
+auto-replenishment, supply the ingots and collect the boards.
 
 Redirect or pipe stdout without filtering out the report:
 
@@ -341,12 +341,11 @@ python -m dsp Graphene --rate 240 --search joint --proliferator 3 --search-budge
 - Stations use local demand/supply, plus remote demand/supply for ILS. These
   settings also trade intermediates with the wider network. For an isolated
   raw chain, isolate that network or change remote intermediate slots to
-  storage as needed. Add vessels and warpers for interstellar shipments;
-  vessel auto-replenishment stays off.
-- **Auto-replenishment is on** for station drones and distributor bots, including
-  proliferator and warper delivery. Keep the corresponding drones or bots in
-  your inventory; blueprints do not supply them. Charging is set to the maximum
-  per building: **300 MW per ILS, 60 MW per PLS, 9 MW per distributor**. These
+  storage as needed. Supply warpers for interstellar shipments.
+- **Auto-replenishment is on** for station drones, ILS vessels and distributor
+  bots, including proliferator and warper delivery. Keep the corresponding
+  vehicles in your inventory; blueprints do not supply them. Charging is set
+  to the maximum: **300 MW per ILS, 60 MW per PLS, 9 MW per distributor**. These
   are limits, not constant loads. Allow grid headroom for charging peaks; the
   reported power includes standby draw but excludes variable charging.
 - Rates assume sustained supply, output removal, enough power and adequate
