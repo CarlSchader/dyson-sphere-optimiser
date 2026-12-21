@@ -218,6 +218,32 @@ class CommandTests(unittest.TestCase):
         self.assertNotIn("auto-replenishment", bare)
         self.assertNotIn("Charging limits", bare)
 
+    def test_dense_hydrogen_reports_net_flow_and_one_time_stock(self):
+        out, summary = self.streams("Hydrogen", "--recipe", "Hydrogen=58", "--optimize", "throughput",
+                                    "--station", "ils", "--max-stations", "1", "--research",
+                                    "all-no-fog-machines", "--dense")
+        self.assertRegex(out, r"\ABLUEPRINT:[^\r\n]+\n\Z")
+        self.assertIn("Hydrogen returned to stations: 4440/min", summary)
+        self.assertIn("Hydrogen 13320/min", summary)
+        self.assertIn("Hydrogen 8880/min recycled", summary)
+        self.assertIn("only overflow (4440/min) exported", summary)
+        self.assertIn("Minimum 2 Hydrogen per loop", summary)
+        self.assertIn("148 Hydrogen per loop (592 per stamp)", summary)
+        self.assertIn("Hand-load", summary)
+
+    def test_seeded_combined_stamp_reports_only_actual_startup_inlets(self):
+        args = ("Refined Oil", "--recipe", "Refined Oil=121", "--recipe", "Hydrogen=16",
+                "--inputs", "raw", "--combine")
+        belt = self.run_report(*args, "--startup", "belt")
+        self.assertEqual(belt.count("startup belt input"), 1)
+        self.assertIn("Remove the temporary feed", belt)
+        station = self.run_report(*args, "--startup", "station")
+        self.assertIn("Refined Oil startup output ports", station)
+        self.assertIn("Prime one startup port at a time", station)
+        self.assertIn("restore Supply", station)
+        self.assertIn("Keep the normal returns connected", station)
+        self.assertNotIn("startup belt input", station)
+
     def test_warper_only_box_does_not_request_proliferator(self):
         summary = self.run_report("Iron Ingot", "--warpers", "box", "--search", "rows")
         self.assertIn("Space Warper provider", summary)
@@ -268,6 +294,9 @@ class CommandTests(unittest.TestCase):
                      ("Gear", "--supply", "Iron Ingot=50", "--supply", "1101=80"),
                      ("Gear", "--station", "ils", "--research", "early"),
                      ("Gear", "--station", "none", "--combine"),
+                     ("Gear", "--startup", "manual"), ("Gear", "--startup", "belt"),
+                     ("Hydrogen", "--recipe", "Hydrogen=58", "--station", "none", "--startup", "station"),
+                     ("--list", "recipes", "--startup", "station"),
                      ("Gear", "--station", "none", "--max-stations", "1"),
                      ("Gear", "--max-stations", "0"), ("Gear", "--warpers", "bad"),
                      ("Gear", "--station", "pls", "--warpers", "ils"),

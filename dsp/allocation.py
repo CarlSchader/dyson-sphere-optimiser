@@ -133,11 +133,11 @@ class Factory:
         hidden = {i for indices, _, _ in groups for i in indices[:-1]}
         consumers = defaultdict(list)
         for i, stage in enumerate(plan.stages):
-            for item in stage.recipe.inputs:
+            for item in stage.inputs:
                 consumers[item].append(i)
         children = defaultdict(list)
         for i in sorted(hidden):
-            item, = plan.stages[i].recipe.outputs
+            item, = plan.stages[i].outputs
             parent, = consumers[item]
             children[parent].append(i)
 

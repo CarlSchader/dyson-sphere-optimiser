@@ -104,6 +104,55 @@ class StationFlowTests(unittest.TestCase):
         self.assertEqual({p.item: p.role for p in flow.hubs[0].ports},
                          {1011: "ingredient", 1120: "other", 1123: "product", 1143: "spray"})
 
+    def test_feedback_startup_is_not_a_continuous_ingredient_or_return(self):
+        for item, rid in ((1120, 58), (1109, 58), (1114, 121)):
+            result = generate(item, 2000, recipes={item: rid}, search="rows", startup="station")
+            module, = result.modules
+            flow = result.station_flow
+            hub, = flow.hubs
+            loop = module.stage.feedback
+            start, = [p for p in hub.ports if p.role == "startup"]
+            self.assertGreater(module.repeat, 1)
+            self.assertEqual((flow.startup_ports, flow.product_ports), (module.repeat, module.repeat))
+            self.assertEqual((start.item, start.stack, start.capacity), (loop.item, 4, 0))
+            self.assertIn((loop.item, "supply"), hub.storage)
+            self.assertNotIn(loop.item, result.plan.imports)
+            self.assertEqual(flow.returned, result.rate)
+            # Confirm the reported native slot is the actual outlet to disable.
+            bs = module.row.buildings
+            edge, = [b for b in bs if b.input == 0 and b.input_from_slot == start.slot]
+            self.assertEqual(edge.params, (loop.item, 0))
+            params = bs[0].params
+            storage = (params[193 + start.slot * 4] - 1) * 6
+            self.assertEqual(params[storage:storage + 2], (loop.item, 1))
+            self.assertIn("one-time seed", "\n".join(lines(result)))
+
+    def test_mixed_plasma_and_loop_returns_use_net_quantities_once(self):
+        for item, rid, normal, surplus in ((1120, 58, 20, 40), (1114, 121, 40, 20)):
+            p = generate(item, 60, recipes={item: rid}, inputs="raw", search="rows", max_stations=2)
+            flow = p.station_flow
+            self.assertEqual([m.stage.recipe.id for m in p.modules], [16, rid])
+            self.assertEqual((flow.returned, flow.product_ports, flow.startup_ports), (60, 2, 0))
+            ratings = [port.capacity for h in flow.hubs for port in h.ports if port.role == "product"]
+            self.assertEqual(flow.belt_equivalents, normal / ratings[0] + surplus / ratings[1])
+            self.assertEqual(p.modules[-1].stage.gross_outputs[item], 3)
+            self.assertEqual(p.modules[-1].stage.outputs[item], 1)
+
+    def test_priority_must_actually_return_cargo_before_export(self):
+        p = generate(1120, 60, recipes={1120: 58}, startup="belt", search="rows")
+        module, = p.modules
+        self.assertEqual(p.station_flow.returned, 60)
+        # Keep every item marker and arm intact. Removing either the return
+        # priority or its precedence over the temporary seed breaks the loop.
+        junctions = [i for i, b in enumerate(module.row.buildings) if b.item == 2020]
+        self.assertEqual(len(junctions), 2)
+        for i in junctions:
+            bs = list(module.row.buildings)
+            bs[i] = replace(bs[i], params=(0,) * 6)
+            broken = replace(module, row=replace(module.row, buildings=bs))
+            flow = summarize(replace(p, modules=(broken,)))
+            self.assertEqual((flow.returned, flow.product_ports), (0, 0))
+
     def test_auxiliary_hubs_count_but_loose_belts_do_not(self):
         options = dict(search="rows", proliferator=3, spray_mode="extra", spray_delivery="ils",
                        spray_target="inputs")

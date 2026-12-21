@@ -10,7 +10,8 @@ from .catalog import (
     UPGRADE_TITLES, item_id,
 )
 from .codec import bounds
-from .optimizer import DEFAULT_RESEARCH, OBJECTIVES, STATIONS, WARPERS, Result, generate, resolve_research
+from .feedback import feedback
+from .optimizer import DEFAULT_RESEARCH, OBJECTIVES, STARTUPS, STATIONS, WARPERS, Result, generate, resolve_research
 from .profiles import dumps_research, loads_research
 from .search import DEFAULT_SEARCH, DEFAULT_SEARCH_BUDGET, DELIVERIES, SEARCH_METHODS, SPRAY_MODES, TARGETS
 from .stations import MAX_CHARGE_MW
@@ -38,7 +39,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--supply", metavar="ITEM=RATE", action="append", default=[],
                    help="import this item with a per-minute cap (repeatable)")
     p.add_argument("--recipe", metavar="ITEM=ID", action="append", default=[],
-                   help="select a specific recipe for an item (repeatable)")
+                   help="pin a recipe (repeatable); e.g. Hydrogen=58 opts into a seeded return loop")
+    p.add_argument("--startup", choices=STARTUPS,
+                   help="one-time seed for a pinned feedback recipe (default: manual)")
     p.add_argument("--station", choices=STATIONS, default="auto", help="auto prefers ILS, PLS, then none")
     p.add_argument("--warpers", choices=WARPERS, default="none",
                    help="supply every ILS via a regular slot, belt or distributor (default: none)")
@@ -130,6 +133,8 @@ def _listing(kind, research):
         for i, recipe in sorted(RECIPES.items()):
             state = "unlocked" if i in research.recipes else "locked"
             eligibility = "" if recipe.productive else ", speed only"
+            if feedback(recipe):
+                eligibility += ", seeded feedback; pin with --recipe; gross flows"
             print(i, recipe.name, f"({recipe.kind}, {state}{eligibility}):",
                   _items(recipe.inputs), "->", _items(recipe.outputs))
     else:
@@ -154,6 +159,8 @@ def _search_summary(result: Result) -> list[str]:
     modes = {s.recipe.id: s.spray.mode if s.spray else "off" for s in result.plan.stages}
     graph = ", ".join(f"{i}:{modes.get(i, 'idle')}" for i in result.plan.recipe_ids)
     arrays = f", {info.arrays} arrays" if result.max_stations is not None else ""
+    if info.refineries:
+        arrays += f", {info.refineries} feedback layouts"
     lines = [
         f"Search: {info.method}, {info.evaluated}/{info.budget} plans "
         f"(graphs: {info.graphs}, feasible plans: {info.feasible}); {coverage}.",
@@ -184,7 +191,9 @@ def _search_summary(result: Result) -> list[str]:
 
 
 def _flows(stage, show_source: bool) -> str:
-    line = f"{_rates(stage.recipe.inputs, stage.cycles)} -> {_rates(stage.outputs, stage.cycles)}"
+    line = f"{_rates(stage.inputs, stage.cycles)} -> {_rates(stage.outputs, stage.cycles)}"
+    if stage.feedback:
+        line = "Net: " + line
     if stage.spray:
         if not stage.spray_rate:
             return line + f"; inherited {stage.spray.mode} from coated inputs (no local spray)"
@@ -192,11 +201,46 @@ def _flows(stage, show_source: bool) -> str:
         line += f"; {effect}, {stage.spray_rate} proliferator/min"
         if show_source:
             line += f" via {stage.spray.delivery}"
-        for direction, amounts in (("inputs", stage.recipe.inputs), ("outputs", stage.outputs)):
-            coated = [ITEMS[i] for i in amounts if stage.spray.coats(stage.recipe, i)]
+        for direction, amounts in (("inputs", stage.gross_inputs), ("outputs", stage.outputs)):
+            coated = [ITEMS[i] for i in amounts if stage.spray.coats(stage.recipe, i, demand=direction == "inputs")]
             if coated:
                 line += f"; coat {direction}: {', '.join(coated)}"
     return line
+
+
+def _feedback_lines(result, module, index) -> list[str]:
+    """Keep net, gross and one-time quantities distinct for each refinery stamp."""
+    stage, arms = module.stage, module.array_lines
+    loop, cycles = stage.feedback, stage.cycles
+    item = ITEMS[loop.item]
+    lines = [
+        f"   Gross machine flow: {_rates(stage.gross_inputs, cycles)} -> {_rates(stage.gross_outputs, cycles)}",
+        f"   Priority return: {item} {loop.returned * cycles}/min recycled; "
+        f"only overflow ({loop.net * cycles}/min) exported.",
+        f"   Startup ({result.startup}): {arms} independent loop(s) per stamp. "
+        f"Minimum {loop.seed} {item} per loop to start one refinery.",
+        f"   Recommend {module.seed // arms} {item} per loop ({module.seed} per stamp) "
+        "for one batch in each refinery. Allow extra for belt buffers.",
+    ]
+    if result.startup == "manual":
+        lines.append("   Hand-load each refinery's recycle input, or place the seed on each return belt "
+                     "before its coater if fitted.")
+    elif result.startup == "belt":
+        lines.append("   Pulse the labeled startup belt on each loop once. Remove the temporary feed "
+                     "as soon as the return starts circulating.")
+    else:
+        for hub in result.station_flow.hubs:
+            if hub.module != index:
+                continue
+            slots = [str(p.slot) for p in hub.ports if p.role == "startup" and p.item == loop.item]
+            if slots:
+                lines.append(f"   {hub.kind.upper()} {hub.number}: {item} startup output ports "
+                             f"(numbered 0-11): {', '.join(slots)}.")
+        lines.append(f"   Hand-fill the {item} supply slot or temporarily request a batch, then restore "
+                     "Supply. Prime one startup port at a time and verify each loop circulates. On every "
+                     "stamp, clear the output filters on the listed startup ports or remove their first "
+                     "belt segments. Keep the normal returns connected.")
+    return lines
 
 
 def report(result: Result, combined: bool = False) -> str:
@@ -214,8 +258,11 @@ def report(result: Result, combined: bool = False) -> str:
         f"Build list: {_items(result.counts)}",
         *_search_summary(result),
     ]
+    seeds = result.seeds
+    if seeds:
+        lines.append(f"One-time startup stock for all placements (not a steady import): {_items(seeds)}")
     capped = result.max_stations is not None
-    if capped or result.warpers != "none":
+    if capped or result.warpers != "none" or seeds:
         from . import station_flow
 
         lines.extend(station_flow.lines(result))
@@ -252,7 +299,9 @@ def report(result: Result, combined: bool = False) -> str:
                          f"{old.width} x {old.height} -> {new.width} x {new.height}; "
                          f"empty ground cells {old.empty} -> {new.empty}; "
                          f"width-height gap {old.imbalance} -> {new.imbalance}")
-        if m.array_lines:
+        if m.stage.feedback:
+            lines.extend(_feedback_lines(result, m, i))
+        elif m.array_lines:
             lines.append(f"   {m.array_lines} parallel production lines per hub")
         if m.lab_layers:
             lines.append(f"   Lab heights: {', '.join(map(str, m.lab_layers))}; sorters on ground labs only")
@@ -271,6 +320,8 @@ def report(result: Result, combined: bool = False) -> str:
     lines.append("Center near the equator, rows east-west. Connect each module to power and remove surplus.")
     if result.station == "none":
         lines.append("Manually route all labeled belt ends, including any exposed intermediates.")
+    if seeds:
+        lines.append("Prime each loop separately; never leave a continuous seed supply connected.")
     counts = result.counts
     if counts[2103] or counts[2104]:
         lines.append("Keep logistics drones in inventory for station auto-replenishment. Supply the requested items.")
@@ -300,6 +351,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     try:
+        if args.startup and (args.list or args.export_research):
+            parser.error("--startup applies only when generating a feedback blueprint")
         research = (loads_research(args.research_file.read_text(encoding="utf-8"))
                     if args.research_file else RESEARCH[args.research])
         research = research.with_technologies(*args.unlock_tech).without_technologies(*args.lock_tech)
@@ -319,6 +372,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         depth = int(args.inputs) if args.inputs.isdecimal() else args.inputs
         result = generate(
             args.product, args.rate, research=research, inputs=depth, station=args.station,
+            startup=args.startup or "manual",
             optimize=args.optimize, budget=args.budget, max_stations=args.max_stations,
             warpers=args.warpers, imports=args.imports,
             supply=_mapping(args.supply, "--supply", str), recipes=_mapping(args.recipe, "--recipe", int),
@@ -328,6 +382,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             spray_recipes=args.spray_recipes, self_spray=args.self_spray,
             search=args.search, search_budget=args.search_budget, compact=args.compact,
         )
+        if args.startup and not result.seeds:
+            parser.error("--startup requires a running feedback recipe selected with --recipe")
         strings = []
         if args.combine:
             strings = [result.combined_blueprint()]

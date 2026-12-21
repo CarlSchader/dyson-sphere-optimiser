@@ -19,13 +19,14 @@ if TYPE_CHECKING:
 
 _HUBS = {2103: "pls", 2104: "ils"}
 _WARPER = 1210
+_SPLITTER = 2020
 
 
 @dataclass(frozen=True)
 class Port:
     slot: int
     item: int
-    role: str  # ingredient, product, other (intermediate/surplus), spray, warper
+    role: str  # ingredient, product, other (intermediate/surplus), spray, warper, startup
     stack: int  # height at the source of this belt
     capacity: Fraction = Fraction(0)  # rated product-return belt items/min
 
@@ -68,8 +69,42 @@ class StationFlow:
         return sum(h.repeat for h in self.hubs for p in h.ports if p.role == "product")
 
     @property
+    def startup_ports(self):
+        """Temporary outlets sharing a production supply slot, including repeats."""
+        return sum(h.repeat for h in self.hubs for p in h.ports if p.role == "startup")
+
+    @property
     def capacity(self):
         return sum((p.capacity * h.repeat for h in self.hubs for p in h.ports), Fraction(0))
+
+
+def _overflows(bs, inputs, outputs, chain, sources, pickups):
+    """Map each true overflow outlet to its gross machine-discharge belt.
+
+    Check that the *other*, priority branch feeds the producing machines,
+    possibly through the priority input of a separate startup merger. Never
+    traverse a non-priority seed inlet backwards as a source of production.
+    """
+    result = {}
+    for splitter, outlets in outputs.items():
+        if len(outlets) != 2 or len(inputs[splitter]) != 1 or bs[splitter].filter_id:
+            continue
+        priority = [i for i in outlets if bs[splitter].params[bs[i].input_from_slot]]
+        if len(priority) != 1:
+            continue
+        overflow, = [i for i in outlets if i != priority[0]]
+        discharge = chain(inputs[splitter][0], False)
+        returning = chain(priority[0], True)
+        for i in tuple(returning):
+            merge = bs[i].output
+            if (merge in outputs and len(outputs[merge]) == 1 and len(inputs[merge]) == 2
+                    and bs[merge].params[bs[i].output_to_slot]
+                    and sum(bs[merge].params[bs[j].output_to_slot] for j in inputs[merge]) == 1):
+                returning.update(chain(outputs[merge][0], True))
+        machines = {s.input for i in discharge for s in sources.get(i, ()) if bs[s.input].recipe}
+        if machines and machines == {m for i in returning for m in pickups.get(i, ())}:
+            result[overflow] = discharge
+    return result
 
 
 def _hubs(index, module, product, upgrades):
@@ -83,20 +118,25 @@ def _hubs(index, module, product, upgrades):
     # Each port owns a simple belt chain. Read signals and physical attachments
     # anywhere along that chain, irrespective of building order in the blueprint.
     sources = defaultdict(list)
-    pickups = set()
+    pickups = defaultdict(set)
+    split_in, split_out = defaultdict(list), defaultdict(list)
     for i, b in enumerate(bs):
         if i in belts:
             if b.output in belts:
                 previous[b.output].append(i)
             if b.input in hubs:
                 contacts[b.input].append((b.input_from_slot, i, True))
+            elif b.input >= 0 and bs[b.input].item == _SPLITTER:
+                split_out[b.input].append(i)
             if b.output in hubs:
                 contacts[b.output].append((b.output_to_slot, i, False))
+            elif b.output >= 0 and bs[b.output].item == _SPLITTER:
+                split_in[b.output].append(i)
         elif b.item in MACHINES and MACHINES[b.item].kind == "sorter":
             if b.output in belts:
                 sources[b.output].append(b)
             if b.input in belts and bs[b.output].recipe:
-                pickups.add(b.input)
+                pickups[b.input].add(b.output)
 
     def chain(start, outgoing):
         path = set()
@@ -108,6 +148,8 @@ def _hubs(index, module, product, upgrades):
                 todo.extend([bs[i].output] if outgoing else previous.get(i, ()))
         return path
 
+    loop = module.stage.feedback
+    overflow = _overflows(bs, split_in, split_out, chain, sources, pickups)
     # A machine can inherit a bonus from upstream without any local spray.
     spray_items = {s.spray.item for s in module.stages if s.spray and s.spray.needs_supply(s.recipe)}
     for number, (i, hub) in enumerate(hubs.items(), 1):
@@ -121,13 +163,18 @@ def _hubs(index, module, product, upgrades):
             path = chain(edge, outgoing)
             if outgoing:
                 item = params[6 * (params[193 + 4 * slot] - 1)]
-                # A proliferator can also be a recipe ingredient. Only the
-                # separate canister bus has no sorter into a production machine.
-                spray = item in spray_items and pickups.isdisjoint(path)
-                ports.append(Port(slot, item, "spray" if spray else "ingredient",
-                                  params[328] or upgrades.station_stack))
+                # The seed draws from an existing *supply* slot, not a
+                # continuous ingredient demand. It still uses a physical port.
+                if loop and item == loop.item and (item, "supply") in storage:
+                    role = "startup"
+                elif item in spray_items and pickups.keys().isdisjoint(path):
+                    role = "spray"  # not a recipe ingredient of the same ID
+                else:
+                    role = "ingredient"
+                ports.append(Port(slot, item, role, params[328] or upgrades.station_stack))
                 continue
-            arms = [s for j in path for s in sources.get(j, ())]
+            discharge = next((overflow[j] for j in path if j in overflow), None)
+            arms = [s for j in (discharge or path) for s in sources.get(j, ())]
             producers = [s for s in arms if bs[s.input].recipe]
             item = next((bs[j].params[0] for j in path if bs[j].params), 0)
             # The station stack setting applies in the opposite direction.
@@ -139,6 +186,7 @@ def _hubs(index, module, product, upgrades):
             if producers:
                 item = producers[0].filter_id or item
                 if (item == product and (item, "supply") in storage and params[192 + 4 * slot] == 2
+                        and (not loop or item != loop.item or discharge is not None)
                         and all(bs[s.input].recipe == module.stage.recipe.id for s in producers)):
                     role = "product"
                     capacity = 60 * stack * min(MACHINES[bs[j].item].speed for j in path)
@@ -158,15 +206,15 @@ def summarize(result: Result) -> StationFlow:
         hubs.extend(stamp)
         ratings = [p.capacity for hub in stamp for p in hub.ports if p.role == "product"]
         if ratings:
-            # Stage rates already include all repetitions. A stamp has a
-            # uniform terminal belt/sorter tier even with parallel lines.
+            # Stage.outputs is NET of recycle. Several stages may contribute
+            # the same requested item; rates already include every repetition.
             quantity = module.stage.outputs[result.product]
-            gross = module.stage.cycles * quantity
+            scheduled = module.stage.cycles * quantity
             # Row/array capacity is in cycles; a shared stamp already reports
             # terminal items/min. Check both production and return ceilings.
             produced = module.row.capacity * (1 if module.parts else quantity)
             rated = sum(ratings)
-            actual = min(result.rate - returned, gross, min(produced, rated) * module.repeat)
+            actual = min(result.rate - returned, scheduled, min(produced, rated) * module.repeat)
             returned += actual
             equivalents += actual * len(ratings) / rated
     return StationFlow(tuple(hubs), returned, equivalents)
@@ -175,7 +223,7 @@ def summarize(result: Result) -> StationFlow:
 def _belts(hub):
     grouped = Counter((p.role, p.item, p.stack) for p in hub.ports)
     labels = {"ingredient": "feed", "spray": "spray feed", "warper": "tank feed",
-              "product": "return", "other": "other return"}
+              "product": "return", "other": "other return", "startup": "one-time seed"}
     return ", ".join(f"{n}× {ITEMS[item]} {labels[role]} (stack {stack})"
                      for (role, item, stack), n in sorted(grouped.items()))
 
@@ -194,16 +242,21 @@ def lines(result: Result) -> list[str]:
     for hub in flow.hubs:
         counts = Counter(p.role for p in hub.ports)
         note = ""
+        seed = f", startup: {counts['startup']}" if counts["startup"] else ""
         if hub.kind == "ils" and result.warpers != "none":
             note = "; warpers via " + {"ils": "regular storage", "belt": "external belt",
                                        "box": "distributor + box", "none": "no feed"}[hub.warpers]
         text.append(f"  Stamp {hub.module} (x{hub.repeat}), {hub.kind.upper()} {hub.number}: "
                     f"{len(hub.ports)}/12 ports used (ingredient feeds: {counts['ingredient']}, "
                     f"product returns: {counts['product']}, other returns: {counts['other']}, "
-                    f"spray: {counts['spray']}, warper: {counts['warper']}, unused: {hub.unused}); "
+                    f"spray: {counts['spray']}, warper: {counts['warper']}{seed}, unused: {hub.unused}); "
                     f"storage {len(hub.storage)}/{STATION_SLOTS[hub.kind]} ({hub.free_storage} free){note}.")
         text.append(f"    Belts: {_belts(hub)}.")
-    text.append("Returns are gross station inputs, not simulated drone or vessel throughput.")
+    if any(m.stage.feedback for m in result.modules):
+        text.append("Station returns exclude internal recycling and the one-time seed. "
+                    "Drone and vessel transport rates are not simulated.")
+    else:
+        text.append("Returns are gross station inputs, not simulated drone or vessel throughput.")
     if ils and result.warpers != "none":
         text.append("Dedicated warper tanks require Logistics Carrier Engine Lv.4; "
                     "supply warpers for actual traffic.")

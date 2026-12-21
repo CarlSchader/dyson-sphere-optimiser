@@ -9,6 +9,7 @@ from itertools import chain, product
 
 from .catalog import ITEMS, RECIPES, Research
 from .chain import Plan, plan
+from .feedback import external_inputs, feedback
 from .proliferation import SPRAY_TARGETS, Spray, validate_spray
 
 SEARCH_METHODS = ("joint", "rows")
@@ -33,6 +34,7 @@ class SearchInfo:
     spatial: int = 0
     shared: int = 0
     arrays: int = 0
+    refineries: int = 0
     first_failure: str = ""
     unobserved_caps: tuple[int, ...] = ()
     selected_modes: dict[int, Spray] = field(default_factory=dict, repr=False)
@@ -107,9 +109,10 @@ class SprayPolicy:
         domains = []
         for rid in scope:
             recipe = RECIPES[rid]
-            if self.target == "outputs" and not recipe.inputs.keys() <= painted:
-                # At least one ingredient has no coated source. Painting the
-                # output cannot benefit its producer, so don't spend evaluations
+            if self.target == "outputs" and (feedback(recipe) or not recipe.inputs.keys() <= painted):
+                # A priority return branches before any export coater and comes
+                # back unpainted. Like any uncoated ingredient, that rules out
+                # a whole-machine bonus, so don't spend evaluations
                 # comparing ineffective modes. Pooled co-products are resolved
                 # separately in plan(), where the exact source amounts are known.
                 domains.append(("off",))
@@ -127,7 +130,7 @@ class SprayPolicy:
         fastest = tuple(d[-1] for d in domains)
         seeds = [baseline, preferred, fastest]
         for upstream in (fastest, baseline):
-            seeds.append(tuple(p if outputs.intersection(RECIPES[i].inputs) else u
+            seeds.append(tuple(p if outputs.intersection(external_inputs(RECIPES[i])) else u
                                for i, p, u in zip(scope, preferred, upstream)))
 
         def neighbors():
@@ -194,7 +197,7 @@ def unit_plans(
         try:
             seed = plan(target, Fraction(1), research, recipes=graph, **discovery)
             if info.method == "rows":
-                possible = {item for rid in seed.recipe_ids for item in RECIPES[rid].inputs}
+                possible = {item for rid in seed.recipe_ids for item in external_inputs(RECIPES[rid])}
                 unknown = supplies.keys() - possible - spray
                 if unknown:
                     raise ValueError(f"{ITEMS[min(unknown)]} is not an external input at this depth")

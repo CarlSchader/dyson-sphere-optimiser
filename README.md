@@ -75,6 +75,47 @@ python -m dsp Graphene --rate 60 --recipe Graphene=32
   Inspect the catalog with `python -m dsp --list recipes`; `--list items`,
   `--list equipment` and `--list techs` also work.
 
+## Seeded refinery loops
+
+Pin **X-ray Cracking (58)** for Hydrogen or Energetic Graphite, or **Reformed
+Refinement (121)** for Refined Oil. Neither route is selected implicitly. Both
+need an unlocked refinery, the recipe and Splitter research (recipe 87).
+
+```sh
+python -m dsp Hydrogen --recipe Hydrogen=58 --optimize throughput --station ils --max-stations 1 --research all-no-fog-machines --dense
+python -m dsp 'Energetic Graphite' --recipe 'Energetic Graphite=58' --station none --startup belt
+python -m dsp 'Refined Oil' --recipe 'Refined Oil=121' --recipe Hydrogen=16 --inputs raw --startup station --combine
+```
+
+The first example returns **4,440 Hydrogen/min** to one ILS. It consumes
+4,440 Refined Oil/min and also exports 4,440 Energetic Graphite/min. Four
+independent lines discharge 13,320 Hydrogen/min in total, but priority
+splitters return 8,880/min to the refineries. Only overflow is available to
+export. Drain both products so the machines don't stall.
+
+**Prime every loop once.** Use Hydrogen for cracking or Refined Oil for
+reformation. Two units on each loop can start one refinery. For one batch in
+every refinery, supply two per machine (148 per loop, 592 total in the first
+example). Allow extra for belt and machine buffers. Startup stock is separate
+from steady inputs and is never credited as output.
+
+- `--startup manual` (default): load the refinery inputs or their return belts
+  by hand. With spray, fill the spray line first and seed upstream of its coater.
+- `--startup belt`: pulse each labeled starter inlet, then **disconnect** it.
+- `--startup station`: hand-fill the recycled item's existing supply slot or
+  temporarily request a batch, then restore Supply. Enable **one startup port
+  at a time** and verify each loop circulates; a single pile can all go down
+  one branch. Disable each listed startup output port or remove its first belt
+  segment after priming, on every stamp. Leave normal product returns connected.
+  Do not keep importing the seed.
+
+With `--inputs raw`, upstream co-products can supply some of the target. In
+that last example, Plasma Refining supplies 40 of the 60 Refined Oil/min and
+Reformed Refinement adds 20 net. Input coating must cover the recycle stream
+on every lap; output coating happens **after** the split. These recipes allow
+speedup, not extra products. See [physical routing](docs/refinery.md) and
+[material balances](docs/research.md#seeded-refinery-loops).
+
 ## Research and station settings
 
 `--research all` is the default for generation, catalog listings and profile
@@ -282,8 +323,8 @@ replace it with `--dense` to compare the same production plan:
 | `--compact` | 63 × 63 | 1,260 | 0 | 2,428 |
 | `--dense` | 80 × 42 | 869 | 38 | 2,196 |
 
-The second pass reroutes eligible assembly and smelting arrays into folded
-lines. `--compact` balances area and squareness; `--dense` prioritizes unused
+The second pass reroutes eligible assembly, smelting and seeded refinery
+lines into folded layouts. `--compact` balances area and squareness; `--dense` prioritizes unused
 ground area. Extra belts cannot earn space credit. Both keep throughput and
 service roles, respect the building budget and per-paste limits, and retain
 the original stamp if no eligible alternative improves it. Read the new belt
@@ -299,7 +340,9 @@ python -m dsp Graphene --rate 240 --search joint --proliferator 3 --search-budge
 ```
 
 - `--search rows` compares equipment tiers and repeatable rows of
-  1–40 machines or lab towers. Universe Matrix needs six inputs and uses one
+  1–40 machines or lab towers. Pinned feedback recipes use a dedicated
+  single-loop layout instead; joint search with a station cap also compares
+  multiple independent loops on one station. Universe Matrix needs six inputs and uses one
   or two towers per row with dedicated output belts (`--research all`).
   The fastest allowed belt draws no power. Sorter comparisons account for both
   directions and actual reach; power optimization includes all allowed tiers.
@@ -357,8 +400,9 @@ python -m dsp Graphene --rate 240 --search joint --proliferator 3 --search-budge
   model does not simulate vessel travel, drone loading, bot range, charging
   or terrain. Stack heights are limits; actual loads depend on ongoing flow.
 - Extraction and charging full accumulators are external. Stochastic
-  fractionation and feedback oil recipes need different layouts and are not
-  generated. Locked or unsupported requests fail with an explanation.
+  fractionation and arbitrary cycles between machines are unsupported. Only
+  the explicitly selected positive-return refinery loops above are modeled.
+  Locked or unsupported requests fail with an explanation.
 - Targets vanilla `0.10.35.29659`. See [format, independent checks and third-party
   notices](docs/blueprint-format.md). Offline validation is not an in-game test.
 
@@ -379,6 +423,13 @@ print(factory.combined_blueprint())  # alternative: one paste for a small statio
 
 `generate` also accepts `imports=[...]`, `recipes={item: recipe_id}`,
 `supply={item: rate}`, `budget=...`, `use=[...]` and `mass_construction=...`.
+For a seeded refinery, for example, use `generate("Hydrogen", 60,
+recipes={"Hydrogen": 58}, startup="manual")`. `factory.seeds` gives the
+recommended one-time stock by item across all repetitions; `module.seed` is
+per stamp. `module.stage.feedback` describes the recycled item and priority
+return. `stage.inputs` and `stage.outputs` are net; use `stage.gross_inputs`
+and `stage.gross_outputs` for actual machine transfers per craft.
+
 For station-limited throughput, omit the rate and pass `optimize="throughput"`,
 `max_stations=1` and optionally `warpers="auto"`. `factory.stations` counts all
 placements. Inspect `factory.station_flow` for `returned`, `product_ports`,

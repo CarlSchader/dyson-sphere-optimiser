@@ -68,10 +68,12 @@ respect the displayed repeat pitches.
   staggered banks for two or three lanes or one bank between two pairs of
   belts for four lanes. A second three-lane option duplicates the limiting
   side of a two-material recipe as described above. Two- and three-lane
-  chemical production and three-lane oil refining use a single wide bank
-  (up to 25 plants). Three-lane matrix lines permit up to 33 grounded lab
-  towers per arm, with balanced heights limited by research and any
-  requested `--max-lab-height`.
+  chemical production and ordinary three-lane Plasma Refining use a single
+  wide bank (up to 25 plants). Pinned X-ray Cracking and Reformed Refinement
+  use [separate seeded banks](refinery.md) with internal priority returns;
+  only net overflow reaches the station. Three-lane matrix lines permit up
+  to 33 grounded lab towers per arm, with balanced heights limited by research
+  and any requested `--max-lab-height`.
 - Material permutations are compared for the actual local sorter reaches,
   directions, [stack levels](research.md) and adjusted quantities. A
   shared belt is charged once across the full arm. Duplicated outer belts

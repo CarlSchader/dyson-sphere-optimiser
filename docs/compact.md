@@ -3,7 +3,8 @@
 `--compact` and `--dense` are optional **second passes**. The optimizer
 first solves the normal production and layout problem, including the station
 and building budgets. Only then does it try other physical routes for each
-selected [parallel array](arrays.md). The original stamp is always a candidate.
+selected [parallel array](arrays.md) or [seeded refinery loop](refinery.md).
+The original stamp is always a candidate.
 Neither option is needed to get the full production rate.
 
 ```sh
@@ -54,11 +55,14 @@ transport delays are not simulated.
   follows the same route in reverse. There are no new merges or unconnected
   ends at the bends. In the 63-cell square each of three lines visits three
   passes of nine assemblers each.
-- Only two-, three- and four-lane smelting and assembly arrays are refolded.
-  Each line uses the same pass counts. Other modules, including lab towers,
-  chemical plants, oil refineries, ordinary rows and direct-transfer groups,
-  keep their original layouts. A service conflict, a facility or building
-  limit, or no qualifying improvement can also leave a stamp unchanged.
+- The general array folds support two-, three- and four-lane smelting and
+  assembly. Each line uses the same pass counts. Separately, [seeded refinery
+  loops](refinery.md#bounds-and-compaction) can fold each bank into two or
+  three passes, retaining its own priority split, recycle path and startup
+  method. Ordinary plasma refining, lab towers, chemical plants, conventional
+  rows and direct-transfer groups keep their original layouts. A service
+  conflict, facility or building limit, or no qualifying improvement can
+  also leave a stamp unchanged.
   Replacements must fit within the 480 by 84 equatorial bounds.
 
 ## How shapes are compared

@@ -29,6 +29,7 @@ Rate = str | int | float | Fraction
 DEFAULT_RESEARCH = "all"
 OBJECTIVES = ("buildings", "footprint", "power", "throughput")
 STATIONS = ("auto", "ils", "pls", "none")
+STARTUPS = ("manual", "belt", "station")
 
 
 def _stations(counts: Mapping[int, int]) -> int:
@@ -63,7 +64,7 @@ class Module:
     row: layout.Row
     icon: int
     power_kw: int | Fraction  # per stamp
-    design: str  # row, spatial, shared or array
+    design: str  # row, spatial, shared, array or refinery
     parts: tuple[Part, ...] = ()
     lab_layers: tuple[int, ...] = ()  # height at each horizontal base; count includes every layer
     array_lines: int = 0  # separate production lines sharing one hub, per array stamp
@@ -72,6 +73,12 @@ class Module:
     def stage(self) -> Stage:
         """The sole stage for ordinary rows; the terminal stage for shared layouts."""
         return self.stages[-1]
+
+    @property
+    def seed(self) -> int:
+        """Recommended one-time stock per stamp: one returned batch per refinery."""
+        loop = self.stage.feedback
+        return loop.seed * self.count if loop else 0
 
     @property
     def blueprint(self) -> str:
@@ -94,6 +101,16 @@ class Result:
     max_stations: int | None = None
     warpers: str = "none"
     compaction: tuple[Compaction, ...] = ()
+    startup: str = "manual"
+
+    @property
+    def seeds(self) -> Counter[int]:
+        """Recommended initial stock across all stamps, separate from steady-state imports."""
+        totals = Counter()
+        for module in self.modules:
+            if loop := module.stage.feedback:
+                totals[loop.item] += module.seed * module.repeat
+        return totals
 
     @property
     def counts(self) -> Counter[int]:
@@ -245,6 +262,7 @@ class _Layouts:
     warpers: str
     auto_sources: bool
     building_budget: int | None
+    startup: str
     cache: dict[tuple, Family] = field(default_factory=dict)
 
     @property
@@ -258,7 +276,9 @@ class _Layouts:
     def _sorters(self, stage: Stage) -> list[Machine]:
         """Only prune when another sorter matches or beats every relevant rate."""
         available = self.equipment["sorter"]
-        if self.objective == "power":
+        # The refinery's internal arm lifts cargo from its own discharge,
+        # not the station. Ordinary open-lane dominance doesn't apply.
+        if self.objective == "power" or stage.feedback:
             return available
         selected = {}
         u = self.upgrades
@@ -327,11 +347,11 @@ class _Layouts:
             return tile
         from .warpers import needs_fit, regular_belts
 
-        items = set(stages[-1].recipe.outputs)
+        items = set(stages[-1].outputs)
         for stage in stages:
-            items.update(stage.recipe.inputs)
+            items.update(stage.inputs)
         for stage in stages[:-1]:
-            items.difference_update(stage.recipe.outputs)
+            items.difference_update(stage.outputs)
         spray = next((s.spray for s in stages if s.spray and s.spray.needs_supply(s.recipe)), None)
         # A free storage slot has no physical cost; only the selected layout
         # needs materializing in that case. External service must be priced.
@@ -351,10 +371,22 @@ class _Layouts:
                        fitted=row if tile.shared is not None else None)
 
     def _single_tiles(self, stage: Stage, machine: Machine, sorter: Machine):
+        multi = self.max_stations is not None and self.info.method == "joint"
+        if stage.feedback:
+            from . import refinery
+
+            # A plain recipe row would export the gross discharge, without a
+            # priority return or a way to prime it. Only real loops are valid.
+            candidates = refinery.candidates(stage, machine, self.belt, sorter, self.station,
+                                               upgrades=self.upgrades, startup=self.startup,
+                                               warpers=self.warpers, limit=self.limit, multi=multi)
+            for loop in candidates:
+                yield loop.count, None, (), loop.estimate, loop
+            return
         for count in range(1, layout.MAX_COUNT + 1):
             for variant, layers, row in self._estimates(stage, machine, sorter, count):
                 yield count, variant, layers, row, None
-        if self.max_stations is not None and self.info.method == "joint":
+        if multi:
             from . import arrays
 
             for array in arrays.candidates(stage.recipe, machine, self.belt, sorter, self.station,
@@ -382,7 +414,9 @@ class _Layouts:
                         tile = Tile(machine, sorter, count, row.capacity, sum(row.counts.values()),
                                     row.width * row.height, power, (recipe.id,), variant, lab_layers=layers,
                                     stations=_stations(row.counts), delivery=source, array=array)
-                        if array is not None:
+                        if stage.feedback:
+                            self.info.refineries += 1
+                        elif array is not None:
                             self.info.arrays += 1
                         elif variant is None:
                             self.info.rows += 1
@@ -436,6 +470,8 @@ class _Layouts:
                 best[key] = price
             tiles.append(tile)
         if not tiles:
+            if stage.feedback and not problem:
+                problem = f"no feasible feedback layout for {self.startup} startup within the selected limits"
             self.info.reject(ValueError(f"{stage.recipe.name}: {problem or 'no feasible row'}"))
         return Family(tiles)
 
@@ -461,6 +497,8 @@ class _Layouts:
         return Family(tiles)
 
     def factory(self, unit: Plan) -> Factory:
+        if self.startup != "manual" and not any(stage.feedback for stage in unit.stages):
+            raise ValueError("--startup requires a running feedback recipe selected with --recipe")
         if self.warpers not in ("none", "auto") and self.station != "ils":
             if not any(s.spray_rate and s.spray.delivery == "ils" for s in unit.stages):
                 raise ValueError("explicit warper delivery requires an ILS")
@@ -555,12 +593,12 @@ def _build(product: int, rate: Fraction, solution: Choice, unit: Plan, layouts: 
         stage = stages[-1]
         row = layouts.materialize(tile, stage)
         parts = tile.shared.stages if tile.shared is not None else ()
-        design = ("shared" if parts else "array" if tile.array is not None
+        design = ("refinery" if stage.feedback else "shared" if parts else "array" if tile.array is not None
                   else "spatial" if tile.variant is not None else "row")
         if (len(row.buildings) != tile.buildings or row.capacity != tile.capacity
                 or row.width * row.height != tile.footprint or _stations(row.counts) != tile.stations):
             raise ValueError(f"{design} placement differs from its estimated cost or capacity")
-        outputs = stage.recipe.outputs
+        outputs = stage.outputs
         icon = product if product in outputs else next(iter(outputs))
         installed = sum(tile.lab_layers) if tile.lab_layers else tile.count
         lines = tile.array.arms if tile.array is not None else 0
@@ -579,6 +617,7 @@ def generate(
     supply: Mapping[Item, Rate] | None = None,
     recipes: Mapping[Item, int] | None = None,
     station: str = "auto",
+    startup: str = "manual",
     optimize: str = "buildings",
     budget: int | None = None,
     max_stations: int | None = None,
@@ -610,6 +649,9 @@ def generate(
     for all ILS. For optimize='throughput', omit `rate` and provide a supply,
     station or building constraint. `use` forces equipment
     and `caps` sets maximum speeds by kind, both within current research.
+    Pin a positive-return refinery recipe to opt into a feedback loop. Choose
+    `startup='manual'`, 'belt' or 'station' for its one-time seed. Requested
+    rates count only exported production, not the internal return flow.
     Research defaults to 'all', including Dark Fog equipment and all upgrades.
     Level overrides do not unlock equipment.
     `max_lab_height` may lower its lab cap (1 forces single-layer labs).
@@ -631,6 +673,8 @@ def generate(
         raise ValueError(f"invalid objective or station: {optimize!r}, {station!r}")
     if warpers not in WARPERS:
         raise ValueError(f"invalid warper delivery: {warpers!r}")
+    if startup not in STARTUPS:
+        raise ValueError(f"invalid startup mode: {startup!r}")
     for value, label in ((budget, "building budget"), (max_stations, "station limit")):
         if value is not None and (type(value) is not int or value <= 0 or value.bit_length() > 256):
             raise ValueError(f"{label} must be a positive integer of at most 256 bits")
@@ -650,6 +694,8 @@ def generate(
         raise ValueError(f"{station.upper()} is locked by research")
     if max_stations is not None and station == "none":
         raise ValueError("a station limit requires ILS or PLS production, not belt-only output")
+    if startup == "station" and station == "none":
+        raise ValueError("station startup requires an ILS or PLS production station")
     if warpers == "box" and not {86, 122} <= research.recipes:
         raise ValueError("box warper delivery requires Depot Mk.I and Logistics Distributor research")
     belt = max(equipment["belt"], key=lambda m: m.speed)
@@ -670,7 +716,7 @@ def generate(
     plans = unit_plans(product, research, inputs, frozenset(_ids(imports)), supplies,
                        _by_id(recipes), policy, info)
     layouts = _Layouts(equipment, belt, station, research, optimize, info, max_lab_height,
-                       max_stations, warpers, max_stations is not None and spray_delivery == "auto", budget)
+                       max_stations, warpers, max_stations is not None and spray_delivery == "auto", budget, startup)
     rate, choice, unit = _select(plans, requested, supplies, budget, layouts)
     actual, modules = _build(product, rate, choice, unit, layouts)
     info.selected_modes = {s.recipe.id: s.spray for s in actual.stages if s.spray}
@@ -679,16 +725,30 @@ def generate(
         if sources:
             policy = replace(policy, delivery=sources.pop() if len(sources) == 1 else "auto")
     result = Result(product, rate, research, station, optimize, actual, modules, policy, info,
-                    max_lab_height, max_stations, warpers)
+                    max_lab_height, max_stations, warpers, startup=startup)
     if compact:
         from .compactness import refine
 
         result = refine(result, choice, budget, dense=compact == "dense")
-    if max_stations is not None or warpers != "none":
+    loops = [m for m in result.modules if m.stage.feedback]
+    for module in loops:
+        lines = module.array_lines
+        if not lines or module.count % lines:
+            raise ValueError("feedback layout requires equal, nonempty refinery banks")
+        inlets = sum(port.startswith("startup belt input ") for port in module.row.ports)
+        if inlets != (lines if startup == "belt" else 0):
+            raise ValueError("feedback layout is missing a dedicated startup belt")
+    if max_stations is not None or warpers != "none" or loops:
         flow = result.station_flow
         if max_stations is not None and (flow.stations > max_stations or flow.returned != rate
                                          or flow.stations != choice.stations):
             raise ValueError("station connections cannot sustain the selected product rate within the cap")
+        if loops and station != "none" and flow.returned != rate:
+            raise ValueError("station returns cannot sustain net production after priority recycling")
+        if loops:
+            starters = sum(m.array_lines * m.repeat for m in loops) if startup == "station" else 0
+            if flow.startup_ports != starters:
+                raise ValueError("each station-seeded loop needs one dedicated supply-slot outlet")
         if warpers != "none":
             for hub in flow.hubs:
                 if hub.kind == "ils" and (hub.warpers == "none" or warpers not in ("auto", hub.warpers)):

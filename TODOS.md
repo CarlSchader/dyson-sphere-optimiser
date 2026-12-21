@@ -31,3 +31,8 @@
 - [x] **Sorter stacking:** `dsp/upgrades.py` distinguishes current Pile Sorter levels from ordinary sorters and obsolete upgrades. Directional pickup, discharge and direct rates use actual reaches; `tests/test_upgrades.py` and shared/spatial tests cover transport bottlenecks. Some rates are conservative estimates, not in-game measurements by this project.
 - [x] **Station stacking:** configure ILS/PLS outgoing cargo per research, independently of machine outputs and exposed belt inputs. `tests/test_stations.py` and `tests/test_upgrade_search.py` check station parameters, actual rate limits and coater power.
 - [x] **Vertical labs:** `dsp/layout.py` and `dsp/_row_rates.py` build and evaluate linked, balanced towers within research. `tests/test_layout.py` and `tests/test_upgrade_search.py` check elevations, recipe and mode settings, ground-only arms, uneven heights, shared belt capacity, layer power and placement limits. Offline decoding and geometry checks only.
+
+## 6. Seeded refinery feedback
+
+- [x] Opt in with recipe pins for X-ray Cracking (58) and Reformed Refinement (121). `dsp/feedback.py` and `tests/test_feedback.py` distinguish gross output, priority return, net exports and coupled upstream co-products. Arbitrary inter-module cycles remain unsupported.
+- [x] Generate [physical loops](docs/refinery.md) using priority splitters, optional starter mergers and separate return/overflow coating paths. `tests/test_feedback_optimizer.py` and `tests/test_cli.py` exercise research, dense layouts, startup labels, one-time seed quantities, actual station returns and rate constraints. Prime every loop before expecting steady rates; offline validation is not a cold-start simulation.

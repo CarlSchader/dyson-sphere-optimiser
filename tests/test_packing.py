@@ -4,6 +4,7 @@ from math import hypot
 from types import SimpleNamespace
 import unittest
 
+from dsp import generate
 from dsp.catalog import MACHINES, RECIPES
 from dsp.codec import bounds
 from dsp.layout import row
@@ -87,6 +88,36 @@ class PackingTests(unittest.TestCase):
             self.assertNotIn('[1142]', note)  # no manual hookup for the box
             self.assertFalse(any(b.x == inlet.x and inlet.y < b.y <= inlet.y + 3
                                  and b.z == 0 for b in bs))
+
+    def test_seed_inlets_trace_to_mergers_not_internal_discharge_markers(self):
+        options = dict(search='rows', proliferator=3, spray_delivery='belt', warpers='belt')
+        for item, recipe in ((1120, 58), (1114, 121)):
+            for startup in ('manual', 'station', 'belt'):
+                result = generate(item, 60, recipes={item: recipe}, startup=startup, **options)
+                modules = [replace(result.modules[0], repeat=2)]
+                bs = pack(modules, None)
+                x0, y0, _, _ = bounds(bs)
+                labels = packed_ports(modules, None)
+                for kind in ('spray', 'warper'):
+                    self.assertEqual(sum(s.startswith(kind + ' belt input ') for s in labels), 2)
+                seeds = [s for s in labels if s.startswith('startup belt input ')]
+                self.assertEqual(len(seeds), 2 if startup == 'belt' else 0)
+                self.assertEqual(len(labels), len(set(labels)))
+                for text in seeds:
+                    x, y = map(int, text.split('(')[1].split(')')[0].split(','))
+                    inlet, = [b for b in bs if b.item == 2003 and (b.x, b.y, b.z) == (x0 + x, y0 + y, 0)]
+                    self.assertEqual((inlet.input, inlet.params), (-1, (item, 0)))
+                    self.assertIn('from west', text)
+                    for _ in range(len(bs)):
+                        self.assertGreaterEqual(inlet.output, 0)
+                        if bs[inlet.output].item != 2003:
+                            break
+                        inlet = bs[inlet.output]
+                    junction = bs[inlet.output]
+                    self.assertEqual(junction.item, 2020)
+                    self.assertEqual(junction.params[inlet.output_to_slot], 0)
+                    self.assertTrue(any(b.output == inlet.output and junction.params[b.output_to_slot]
+                                        for b in bs))
 
     def test_rejects_too_close_station_pair(self):
         dual = module(recipe=39)
