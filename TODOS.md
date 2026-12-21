@@ -14,11 +14,17 @@
 - [x] Verify small routing and layout optima, improvements over rows, material balance, direct transfers and physical placement offline. See `tests/test_spatial.py`, `tests/test_shared.py`, [spatial bounds](docs/spatial.md) and [shared bounds](docs/shared.md).
 - [ ] **Unrestricted global optimality remains open.** Current search returns the best candidate found, not a proof: one primary recipe per item, bounded graph/mode evaluations, finite placement and routing beams, shared groups of 2–3 stages and up to four machines. Search arbitrary recipe mixtures, layouts and routes and establish matching lower bounds or an exhaustive certificate before claiming global optimality.
 
-## 3. Per-save research profiles
+## 3. Station-limited throughput and warper service
+
+- [x] Count every station, including repeats and separate spray feeds; maximize actual product returns under station, material and building limits. At equal throughput minimize footprint, then buildings. See [allocation](docs/station-allocation.md) and `tests/test_station_allocation.py`.
+- [x] Compare parallel [station arrays](docs/arrays.md) and per-module spray sources. Report actual port assignments, rated return belts, sustained product and full-belt equivalents. `tests/test_station_search.py` covers forced and mixed sources, simultaneous caps and ties.
+- [x] Supply each ILS with [warpers](docs/warpers.md) via regular storage, belt or distributor. External traffic, charging and carrier-engine unlocks remain assumptions, not a vessel simulation. See `tests/test_warpers.py` and `tests/test_station_flow.py`.
+
+## 4. Per-save research profiles
 
 - [x] Export and reload validated JSON (`--export-research`, `--research-file`, `dsp/profiles.py`). `tests/test_cli.py` checks technology and upgrade overrides, facility limits, invalid input and byte-identical blueprints after a round trip. See [profiles](docs/profiles.md).
 
-## 4. Research-level stacking
+## 5. Research-level stacking
 
 - [x] **Sorter stacking:** `dsp/upgrades.py` distinguishes current Pile Sorter levels from ordinary sorters and obsolete upgrades. Directional pickup, discharge and direct rates use actual reaches; `tests/test_upgrades.py` and shared/spatial tests cover transport bottlenecks. Some rates are conservative estimates, not in-game measurements by this project.
 - [x] **Station stacking:** configure ILS/PLS outgoing cargo per research, independently of machine outputs and exposed belt inputs. `tests/test_stations.py` and `tests/test_upgrade_search.py` check station parameters, actual rate limits and coater power.

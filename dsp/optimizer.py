@@ -16,9 +16,11 @@ from .chain import Plan, Stage
 from .codec import encode
 from .search import DEFAULT_SEARCH, DEFAULT_SEARCH_BUDGET, SearchInfo, SprayPolicy, unit_plans
 from .upgrades import Upgrades
+from .warpers import POLICIES as WARPERS
 
 if TYPE_CHECKING:
     from .shared import Part
+    from .station_flow import StationFlow
 
 _EQUIPMENT = MACHINES | AUX_MACHINES
 Item = str | int
@@ -26,6 +28,20 @@ Rate = str | int | float | Fraction
 DEFAULT_RESEARCH = "all"
 OBJECTIVES = ("buildings", "footprint", "power", "throughput")
 STATIONS = ("auto", "ils", "pls", "none")
+
+
+def _stations(counts: Mapping[int, int]) -> int:
+    return counts.get(2103, 0) + counts.get(2104, 0)
+
+
+def _base_power(counts: Mapping[int, int]) -> int:
+    return sum(_EQUIPMENT[i].kw * n for i, n in counts.items())
+
+
+def _delivered(stage: Stage, delivery: str | None) -> Stage:
+    if stage.spray is None or delivery is None or delivery == stage.spray.delivery:
+        return stage
+    return replace(stage, spray=replace(stage.spray, delivery=delivery))
 
 
 @dataclass(frozen=True)
@@ -45,9 +61,10 @@ class Module:
     row: layout.Row
     icon: int
     power_kw: int | Fraction  # per stamp
-    design: str  # row, spatial or shared
+    design: str  # row, spatial, shared or array
     parts: tuple[Part, ...] = ()
     lab_layers: tuple[int, ...] = ()  # height at each horizontal base; count includes every layer
+    array_lines: int = 0  # separate production lines sharing one hub, per array stamp
 
     @property
     def stage(self) -> Stage:
@@ -72,6 +89,8 @@ class Result:
     policy: SprayPolicy
     search: SearchInfo
     max_lab_height: int
+    max_stations: int | None = None
+    warpers: str = "none"
 
     @property
     def counts(self) -> Counter[int]:
@@ -85,6 +104,18 @@ class Result:
     @property
     def buildings(self) -> int:
         return self.counts.total()
+
+    @property
+    def stations(self) -> int:
+        """All production and auxiliary stations across all stamp repetitions."""
+        return _stations(self.counts)
+
+    @property
+    def station_flow(self) -> StationFlow:
+        """Inspect physical station ports and scheduled product returns."""
+        from .station_flow import summarize
+
+        return summarize(self)
 
     @property
     def footprint(self) -> int:
@@ -203,12 +234,23 @@ class _Layouts:
     equipment: dict[str, list[Machine]]
     belt: Machine
     station: str
-    limit: int | None
+    research: Research
     objective: str
     info: SearchInfo
-    upgrades: Upgrades
     max_lab_height: int
+    max_stations: int | None
+    warpers: str
+    auto_sources: bool
+    building_budget: int | None
     cache: dict[tuple, Family] = field(default_factory=dict)
+
+    @property
+    def limit(self) -> int | None:
+        return self.research.limit
+
+    @property
+    def upgrades(self) -> Upgrades:
+        return self.research.upgrades
 
     def _sorters(self, stage: Stage) -> list[Machine]:
         """Only prune when another sorter matches or beats every relevant rate."""
@@ -242,52 +284,190 @@ class _Layouts:
                 for variant, estimate in enumerate(spatial.candidates(*args, **kwargs)):
                     yield variant, (), estimate
 
-    def single(self, stage: Stage) -> Family:
-        recipe, spray = stage.recipe, stage.spray
+    def _sources(self, stages):
+        # Delivery changes the physical bill and capacity, never the material
+        # balance. Compare it inside the family, not as another mode graph.
+        spray = next((s.spray for s in stages if s.spray), None)
+        yield spray.delivery if spray else None
+        if self.auto_sources and spray:
+            yield "belt"
+            if {86, 122} <= self.research.recipes:
+                yield "box"
+
+    def materialize(self, tile: Tile, terminal: Stage) -> layout.Row:
+        if tile.fitted is not None:
+            return tile.fitted
+        args = terminal.recipe, tile.machine, self.belt, tile.sorter, self.station, tile.count
+        if tile.shared is not None:
+            row = tile.shared.row
+        elif tile.array is not None:
+            row = tile.array.row()
+        elif tile.variant is not None:
+            from . import spatial
+
+            row = spatial.row(*args, tile.variant, spray=terminal.spray, upgrades=self.upgrades)
+        else:
+            row = layout.row(*args, spray=terminal.spray, upgrades=self.upgrades,
+                             lab_layers=tile.lab_layers or None)
+        if self.warpers != "none" and row.counts.get(2104) and not getattr(tile.array, "warpers_fitted", False):
+            from .warpers import fit
+
+            row = fit(row, self.warpers, self.belt, tile.sorter, self.research)
+        return row
+
+    def _check(self, tile: Tile, estimate: layout.Estimate, stages: tuple[Stage, ...]) -> Tile:
+        if self.max_stations is not None and tile.stations > self.max_stations:
+            raise ValueError(f"stamp needs {tile.stations} stations; station limit is {self.max_stations}")
+        if self.limit is not None and tile.buildings > self.limit:
+            raise ValueError(f"module exceeds the {self.limit}-building research limit")
+        if self.warpers == "none" or not estimate.counts.get(2104) or getattr(tile.array, "warpers_fitted", False):
+            return tile
+        from .warpers import needs_fit, regular_belts
+
+        items = set(stages[-1].recipe.outputs)
+        for stage in stages:
+            items.update(stage.recipe.inputs)
+        for stage in stages[:-1]:
+            items.difference_update(stage.recipe.outputs)
+        spray = next((s.spray for s in stages if s.spray), None)
+        # A free storage slot has no physical cost; only the selected layout
+        # needs materializing in that case. External service must be priced.
+        if not needs_fit(estimate, self.warpers, items, spray):
+            return tile
+        if tile.shared is None and tile.array is None:
+            extra = regular_belts(estimate, self.warpers, items, spray, self.station)
+            if extra is not None:
+                if self.limit is not None and tile.buildings + extra > self.limit:
+                    raise ValueError(f"warper delivery exceeds the {self.limit}-building research limit")
+                return replace(tile, buildings=tile.buildings + extra) if extra else tile
+        row = self.materialize(tile, stages[-1])
+        if self.limit is not None and len(row.buildings) > self.limit:
+            raise ValueError(f"warper delivery exceeds the {self.limit}-building research limit")
+        return replace(tile, buildings=len(row.buildings), footprint=row.width * row.height,
+                       power=tile.power + _base_power(row.counts) - _base_power(estimate.counts),
+                       fitted=row if tile.shared is not None else None)
+
+    def _single_tiles(self, stage: Stage, machine: Machine, sorter: Machine):
+        for count in range(1, layout.MAX_COUNT + 1):
+            for variant, layers, row in self._estimates(stage, machine, sorter, count):
+                yield count, variant, layers, row, None
+        if self.max_stations is not None and self.info.method == "joint":
+            from . import arrays
+
+            for array in arrays.candidates(stage.recipe, machine, self.belt, sorter, self.station,
+                                           spray=stage.spray, upgrades=self.upgrades, limit=self.limit,
+                                           max_lab_height=self.max_lab_height, warpers=self.warpers):
+                yield array.count, None, array.lab_layers, array.estimate, array
+
+    def _proposals(self, stage: Stage):
+        recipe = stage.recipe
         if recipe.kind not in self.equipment:
             raise ValueError(f"{recipe.name}: no unlocked {recipe.kind} available")
-        sorters = self._sorters(stage)
-        tiles = []
-        problem = None
-        for machine in self.equipment[recipe.kind]:
-            for sorter in sorters:
-                for count in range(1, layout.MAX_COUNT + 1):
-                    for variant, layers, row in self._estimates(stage, machine, sorter, count):
-                        size = sum(row.counts.values())
-                        if self.limit is not None and size > self.limit:
-                            problem = f"module exceeds the {self.limit}-building research limit"
-                            continue
-                        power = sum(_EQUIPMENT[i].kw * n for i, n in row.counts.items())
+        for source in self._sources((stage,)):
+            trial = _delivered(stage, source)
+            spray = trial.spray
+            sorters = self._sorters(trial)
+            for machine in self.equipment[recipe.kind]:
+                for sorter in sorters:
+                    for count, variant, layers, row, array in self._single_tiles(trial, machine, sorter):
+                        power = _base_power(row.counts)
                         if spray:
                             power += machine.kw * row.counts[machine.id] * (spray.power_factor - 1)
                             power += self.upgrades.spray_power_extra(row.counts, self.station, spray, sorter=sorter)
-                        tiles.append(Tile(machine, sorter, count, row.capacity, size, row.width * row.height,
-                                          power, (recipe.id,), variant, lab_layers=layers))
-                        if variant is None:
+                        tile = Tile(machine, sorter, count, row.capacity, sum(row.counts.values()),
+                                    row.width * row.height, power, (recipe.id,), variant, lab_layers=layers,
+                                    stations=_stations(row.counts), delivery=source, array=array)
+                        if array is not None:
+                            self.info.arrays += 1
+                        elif variant is None:
                             self.info.rows += 1
                         else:
                             self.info.spatial += 1
+                        yield tile, row, trial
+
+    def _price(self, tile, extra=0):
+        size = tile.buildings + extra
+        if self.objective == "power":
+            primary = tile.power
+        elif self.objective == "footprint" or (self.objective == "throughput" and self.max_stations):
+            primary = tile.footprint
+        else:
+            primary = size
+        return primary, size, tile.footprint
+
+    def single(self, stage: Stage) -> Family:
+        proposals = self._proposals(stage)
+        # A fitted, no-slower stamp with the same resources and a better score
+        # dominates at every repeat count. Forced warper feeds add >=3 belt
+        # cells per ILS (plus a depot, distributor and arm for box); they can
+        # never shrink the footprint or reduce power. Use these lower bounds
+        # before expensive physical port fitting. Do not prune on estimates alone.
+        prune = self.max_stations is not None or self.warpers in ("belt", "box")
+        if prune:
+            proposals = sorted(proposals, key=lambda p: (-p[0].capacity, self._price(p[0])))
+        best = {}
+        tiles = []
+        problem = None
+        for tile, row, trial in proposals:
+            if prune:
+                extra = 0
+                if tile.array is None:
+                    extra = {"belt": 3, "box": 6}.get(self.warpers, 0) * row.counts.get(2104, 0)
+                spend = tile.buildings + extra if self.building_budget is not None else 0
+                known = best.get((tile.stations, spend))
+                if known is not None and known <= self._price(tile, extra):
+                    continue
+            try:
+                tile = self._check(tile, row, (trial,))
+            except ValueError as exc:
+                problem = problem or str(exc)
+                continue
+            if prune:
+                spend = tile.buildings if self.building_budget is not None else 0
+                key = tile.stations, spend
+                price = self._price(tile)
+                if key in best and best[key] <= price:
+                    continue
+                best[key] = price
+            tiles.append(tile)
         if not tiles:
-            self.info.reject(ValueError(f"{recipe.name}: {problem or 'no feasible row'}"))
+            self.info.reject(ValueError(f"{stage.recipe.name}: {problem or 'no feasible row'}"))
         return Family(tiles)
 
     def merged(self, group: Plan) -> Family:
         from . import shared
 
         tiles = []
-        for candidate in shared.candidates(group, self.equipment, self.belt, self.station,
-                                           objective=self.objective, upgrades=self.upgrades):
-            row = candidate.row
-            size = sum(row.counts.values())
-            if self.limit is None or size <= self.limit:
+        for source in self._sources(group.stages):
+            stages = tuple(_delivered(s, source) for s in group.stages)
+            candidates = shared.candidates(replace(group, stages=stages), self.equipment, self.belt,
+                                           self.station, objective=self.objective, upgrades=self.upgrades)
+            for candidate in candidates:
+                row = candidate.row
                 part = candidate.stages[-1]
-                tiles.append(Tile(part.machine, part.sorter, part.count, row.capacity, size,
-                                  row.width * row.height, candidate.power_kw, group.recipe_ids,
-                                  shared=candidate))
+                tile = Tile(part.machine, part.sorter, part.count, row.capacity, len(row.buildings),
+                            row.width * row.height, candidate.power_kw, group.recipe_ids,
+                            shared=candidate, stations=_stations(row.counts), delivery=source)
+                try:
+                    tiles.append(self._check(tile, row, stages))
+                except ValueError:
+                    continue  # The constituent stages can still use separate stamps.
         self.info.shared += len(tiles)
         return Family(tiles)
 
     def factory(self, unit: Plan) -> Factory:
+        if self.warpers not in ("none", "auto") and self.station != "ils":
+            if not any(s.spray and s.spray.delivery == "ils" for s in unit.stages):
+                raise ValueError("explicit warper delivery requires an ILS")
+        if self.max_stations is not None:
+            # Even a fully merged factory needs a production hub per group.
+            max_group = 1
+            if self.info.method == "joint":
+                from .shared import MAX_STAGES
+
+                max_group = MAX_STAGES
+            if len(unit.stages) > self.max_stations * max_group:
+                raise ValueError("too many recipe stages for the station limit")
         groups = []
         for i, stage in enumerate(unit.stages):
             key = stage.recipe.id, stage.spray
@@ -327,12 +507,12 @@ def _select(plans: Iterable[Plan], requested: Fraction | None, supplies: dict[in
             continue
         # Only a physically realizable plan bypassing every cap is unbounded.
         rate = requested if requested is not None else cap
-        if rate is None and budget is None:
+        if rate is None and budget is None and layouts.max_stations is None:
             raise ValueError("throughput is unbounded: a feasible plan consumes no capped inputs; add --budget")
         try:
-            if requested is None and budget is not None:
-                rate = factory.max_rate(budget, cap)
-            choice = factory.choose(rate, layouts.objective, budget)
+            if requested is None and (budget is not None or layouts.max_stations is not None):
+                rate = factory.max_rate(budget, cap, max_stations=layouts.max_stations)
+            choice = factory.choose(rate, layouts.objective, budget, max_stations=layouts.max_stations)
         except ValueError as exc:
             info.reject(exc)
             continue
@@ -355,7 +535,9 @@ def _select(plans: Iterable[Plan], requested: Fraction | None, supplies: dict[in
 
 def _build(product: int, rate: Fraction, solution: Choice, unit: Plan, layouts: _Layouts):
     # All stage and external rates scale linearly with the final product.
-    actual = replace(unit, stages=tuple(replace(s, cycles=s.cycles * rate) for s in unit.stages),
+    sources = {rid: t.delivery for t, _ in solution.runs for rid in t.recipe_ids}
+    stages = tuple(replace(_delivered(s, sources[s.recipe.id]), cycles=s.cycles * rate) for s in unit.stages)
+    actual = replace(unit, stages=stages,
                      imports={i: n * rate for i, n in unit.imports.items()},
                      surplus={i: n * rate for i, n in unit.surplus.items()})
     by_id = {s.recipe.id: s for s in actual.stages}
@@ -366,26 +548,19 @@ def _build(product: int, rate: Fraction, solution: Choice, unit: Plan, layouts: 
     for tile, repeat in sorted(solution.runs, key=lambda run: order[run[0].recipe_ids[-1]]):
         stages = tuple(by_id[rid] for rid in tile.recipe_ids)
         stage = stages[-1]
-        args = stage.recipe, tile.machine, layouts.belt, tile.sorter, layouts.station, tile.count
-        parts = ()
-        if tile.shared is not None:
-            row, design, parts = tile.shared.row, "shared", tile.shared.stages
-        elif tile.variant is not None:
-            from . import spatial
-
-            row = spatial.row(*args, tile.variant, spray=stage.spray, upgrades=layouts.upgrades)
-            design = "spatial"
-        else:
-            row = layout.row(*args, spray=stage.spray, upgrades=layouts.upgrades,
-                             lab_layers=tile.lab_layers or None)
-            design = "row"
-        if len(row.buildings) != tile.buildings or row.capacity != tile.capacity:
+        row = layouts.materialize(tile, stage)
+        parts = tile.shared.stages if tile.shared is not None else ()
+        design = ("shared" if parts else "array" if tile.array is not None
+                  else "spatial" if tile.variant is not None else "row")
+        if (len(row.buildings) != tile.buildings or row.capacity != tile.capacity
+                or row.width * row.height != tile.footprint or _stations(row.counts) != tile.stations):
             raise ValueError(f"{design} placement differs from its estimated cost or capacity")
         outputs = stage.recipe.outputs
         icon = product if product in outputs else next(iter(outputs))
         installed = sum(tile.lab_layers) if tile.lab_layers else tile.count
+        lines = tile.array.arms if tile.array is not None else 0
         modules.append(Module(stages, tile.machine, layouts.belt, tile.sorter, installed, repeat, row, icon,
-                              tile.power, design, parts, tile.lab_layers))
+                              tile.power, design, parts, tile.lab_layers, lines))
     return actual, tuple(modules)
 
 
@@ -401,6 +576,8 @@ def generate(
     station: str = "auto",
     optimize: str = "buildings",
     budget: int | None = None,
+    max_stations: int | None = None,
+    warpers: str = "none",
     use: Iterable[Item] | Item = (),
     caps: Iterable[Item] | Item = (),
     mass_construction: int | None = None,
@@ -421,8 +598,10 @@ def generate(
     `inputs` expands direct ingredients, N production levels or all the way to
     raw resources. `imports` stops expansion at particular items; `supply`
     also stops it and sets maximum rates per minute. `budget` counts every
-    building over all placements. For optimize='throughput', omit `rate` and
-    provide at least one supply or budget constraint. `use` forces equipment
+    building over all placements. `max_stations` counts all ILS and PLS,
+    including auxiliary hubs. `warpers` selects auto, ils, belt, box or none
+    for all ILS. For optimize='throughput', omit `rate` and provide a supply,
+    station or building constraint. `use` forces equipment
     and `caps` sets maximum speeds by kind, both within current research.
     Research defaults to 'all', including Dark Fog equipment and all upgrades.
     Level overrides do not unlock equipment.
@@ -437,8 +616,11 @@ def generate(
     """
     if optimize not in OBJECTIVES or station not in STATIONS:
         raise ValueError(f"invalid objective or station: {optimize!r}, {station!r}")
-    if budget is not None and (type(budget) is not int or budget <= 0 or budget.bit_length() > 256):
-        raise ValueError("building budget must be a positive integer of at most 256 bits")
+    if warpers not in WARPERS:
+        raise ValueError(f"invalid warper delivery: {warpers!r}")
+    for value, label in ((budget, "building budget"), (max_stations, "station limit")):
+        if value is not None and (type(value) is not int or value <= 0 or value.bit_length() > 256):
+            raise ValueError(f"{label} must be a positive integer of at most 256 bits")
     research = resolve_research(research, mass_construction=mass_construction,
                                 pile_sorter_level=pile_sorter_level, station_stacking=station_stacking,
                                 vertical_construction=vertical_construction)
@@ -453,14 +635,18 @@ def generate(
         station = next((s for s in ("ils", "pls") if s in equipment), "none")
     if station != "none" and station not in equipment:
         raise ValueError(f"{station.upper()} is locked by research")
+    if max_stations is not None and station == "none":
+        raise ValueError("a station limit requires ILS or PLS production, not belt-only output")
+    if warpers == "box" and not {86, 122} <= research.recipes:
+        raise ValueError("box warper delivery requires Depot Mk.I and Logistics Distributor research")
     belt = max(equipment["belt"], key=lambda m: m.speed)
     product = item_id(product)
     supplies = {i: _rate(v) for i, v in _by_id(supply).items()}
     if optimize == "throughput":
         if rate is not None:
             raise ValueError("omit the target rate when optimizing throughput")
-        if budget is None and not supplies:
-            raise ValueError("throughput needs a building budget or at least one supply rate")
+        if budget is None and not supplies and max_stations is None:
+            raise ValueError("throughput needs a station limit, building budget or at least one supply rate")
         requested = None
     else:
         requested = _rate(60 if rate is None else rate)
@@ -469,8 +655,23 @@ def generate(
     info = SearchInfo(search, search_budget)
     plans = unit_plans(product, research, inputs, frozenset(_ids(imports)), supplies,
                        _by_id(recipes), policy, info)
-    layouts = _Layouts(equipment, belt, station, research.limit, optimize, info,
-                       research.upgrades, max_lab_height)
+    layouts = _Layouts(equipment, belt, station, research, optimize, info, max_lab_height,
+                       max_stations, warpers, max_stations is not None and spray_delivery == "auto", budget)
     rate, choice, unit = _select(plans, requested, supplies, budget, layouts)
     actual, modules = _build(product, rate, choice, unit, layouts)
-    return Result(product, rate, research, station, optimize, actual, modules, policy, info, max_lab_height)
+    info.selected_modes = {s.recipe.id: s.spray for s in actual.stages if s.spray}
+    if layouts.auto_sources and info.selected_modes:
+        sources = {spray.delivery for spray in info.selected_modes.values()}
+        policy = replace(policy, delivery=sources.pop() if len(sources) == 1 else "auto")
+    result = Result(product, rate, research, station, optimize, actual, modules, policy, info,
+                    max_lab_height, max_stations, warpers)
+    if max_stations is not None or warpers != "none":
+        flow = result.station_flow
+        if max_stations is not None and (flow.stations > max_stations or flow.returned != rate
+                                         or flow.stations != choice.stations):
+            raise ValueError("station connections cannot sustain the selected product rate within the cap")
+        if warpers != "none":
+            for hub in flow.hubs:
+                if hub.kind == "ils" and (hub.warpers == "none" or warpers not in ("auto", hub.warpers)):
+                    raise ValueError("a placed ILS is missing the requested warper service")
+    return result

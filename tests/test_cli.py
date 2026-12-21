@@ -42,6 +42,17 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual(default, self.run_cli(*args, "--research", "all"))
                 self.assertNotEqual(default, self.run_cli(*args, "--research", "late"))
 
+    def test_all_no_fog_machines_matches_exact_locks(self):
+        named = ("--research", "all-no-fog-machines")
+        locks = ("--research", "all", "--lock-tech", "1901", "--lock-tech", "1902", "--lock-tech", "1903")
+        for args in (("--list", "equipment"), ("--export-research",),
+                     ("Processor", "--rate", "1200", "--format", "blueprints")):
+            with self.subTest(args=args):
+                exact = self.run_cli(*args, *named)
+                self.assertEqual(exact, self.run_cli(*args, *locks))
+                self.assertNotEqual(exact, self.run_cli(*args))
+                self.assertEqual(self.run_cli(*args), self.run_cli(*args, "--research", "all"))
+
     def test_strings_only_match_report_rows(self):
         args = ("Circuit Board", "--inputs", "raw", "--research", "mid", "--rate", "5000",
                 "--search", "rows")
@@ -123,6 +134,26 @@ class CommandTests(unittest.TestCase):
         self.assertIn("Lab heights: 4, 3", report)
         self.assertIn("input stacks 3, output stacks 3", report)
 
+    def test_station_throughput_with_input_limit(self):
+        args = ("Processor", "--optimize", "throughput", "--station", "ils", "--max-stations", "1",
+                "--proliferator", "3", "--warpers", "auto", "--supply", "Circuit Board=14400")
+        summary = self.run_cli(*args, "--format", "report")
+        self.assertIn("Stations: 1/1", summary)
+        self.assertIn("Processor returned to stations: 9000/min", summary)
+        self.assertIn("full-belt equivalents", summary)
+        self.assertIn("parallel production lines", summary)
+        self.assertIn("warpers via regular storage", summary)
+        self.assertIn("Logistics Carrier Engine Lv.4", summary)
+        self.assertIn("footprint, then total buildings", summary)
+        strings = self.run_cli(*args, "--format", "blueprints").splitlines()
+        self.assertEqual(len(strings), 1)
+        self.assertTrue(strings[0].startswith("BLUEPRINT:"))
+
+    def test_warper_only_box_does_not_request_proliferator(self):
+        summary = self.run_cli("Iron Ingot", "--warpers", "box", "--search", "rows", "--format", "report")
+        self.assertIn("Space Warper provider", summary)
+        self.assertNotIn("proliferator provider", summary)
+
     def test_profile_round_trip_preserves_blueprints(self):
         from dsp.profiles import loads_research
 
@@ -165,6 +196,9 @@ class CommandTests(unittest.TestCase):
                      ("Gear", "--supply", "Iron Ingot=50", "--supply", "1101=80"),
                      ("Gear", "--station", "ils", "--research", "early"),
                      ("Gear", "--station", "none", "--combine"),
+                     ("Gear", "--station", "none", "--max-stations", "1"),
+                     ("Gear", "--max-stations", "0"), ("Gear", "--warpers", "bad"),
+                     ("Gear", "--station", "pls", "--warpers", "ils"),
                      ("Gear", "--self-spray"), ("Gear", "--search-budget", "0"),
                      ("Gear", "--proliferator", "3", "--spray-recipe", "1"),
                      ("Gear", "--proliferator", "2", "--spray-delivery", "bad"),

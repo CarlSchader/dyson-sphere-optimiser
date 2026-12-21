@@ -9,7 +9,7 @@ from .catalog import (
     UPGRADE_TITLES, item_id,
 )
 from .codec import bounds
-from .optimizer import DEFAULT_RESEARCH, OBJECTIVES, STATIONS, Result, generate, resolve_research
+from .optimizer import DEFAULT_RESEARCH, OBJECTIVES, STATIONS, WARPERS, Result, generate, resolve_research
 from .profiles import dumps_research, loads_research
 from .search import DEFAULT_SEARCH, DEFAULT_SEARCH_BUDGET, DELIVERIES, SEARCH_METHODS, SPRAY_MODES
 
@@ -24,6 +24,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--rate", help="target items/min, decimal or fraction (default 60; omit for throughput)")
     p.add_argument("--optimize", choices=OBJECTIVES, default="buildings", help="default: buildings")
     p.add_argument("--budget", type=int, help="max total buildings, including belts and repeat stamps")
+    p.add_argument("--max-stations", type=int, metavar="N",
+                   help="limit all ILS and PLS, including spray hubs and repeats; can bound throughput alone")
     p.add_argument("--inputs", default="direct", metavar="direct|raw|N",
                    help="how many production levels to build (default direct = 1)")
     p.add_argument("--import", dest="imports", metavar="ITEM", action="append", default=[],
@@ -33,6 +35,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--recipe", metavar="ITEM=ID", action="append", default=[],
                    help="select a specific recipe for an item (repeatable)")
     p.add_argument("--station", choices=STATIONS, default="auto", help="auto prefers ILS, PLS, then none")
+    p.add_argument("--warpers", choices=WARPERS, default="none",
+                   help="supply every ILS via a regular slot, belt or distributor (default: none)")
 
     search = p.add_argument_group("search")
     search.add_argument("--search", choices=SEARCH_METHODS, default=DEFAULT_SEARCH,
@@ -49,13 +53,15 @@ def _parser() -> argparse.ArgumentParser:
     spray.add_argument("--spray-recipe", dest="spray_recipes", action="append", type=int, default=[],
                        metavar="ID", help="limit spraying to these recipe IDs (repeatable; default all)")
     spray.add_argument("--spray-delivery", choices=DELIVERIES, default="auto",
-                       help="auto matches the production station, or uses an exposed belt")
+                       help="auto matches the station or uses a belt; with --max-stations it compares "
+                            "the matching station, belt and box")
     spray.add_argument("--self-spray", action="store_true", help="coat the incoming proliferator too")
 
     tech = p.add_argument_group("research and equipment")
     base = tech.add_mutually_exclusive_group()
     base.add_argument("--research", choices=RESEARCH, default=DEFAULT_RESEARCH,
-                      help="default: %(default)s (includes Dark Fog equipment and all upgrades)")
+                      help="default: %(default)s (includes Dark Fog equipment and all upgrades); "
+                           "all-no-fog-machines excludes only the special assembler, smelter and lab")
     base.add_argument("--research-file", type=Path, metavar="PATH", help="load a JSON research profile")
     for verb in ("unlock", "lock"):
         tech.add_argument(f"--{verb}-tech", metavar="TECH", action="append", default=[],
@@ -135,10 +141,11 @@ def _search_summary(result: Result) -> list[str]:
     coverage = "search budget reached; plans remain untested" if info.truncated else "graph/mode choices exhausted"
     modes = {s.recipe.id: s.spray.mode if s.spray else "off" for s in result.plan.stages}
     graph = ", ".join(f"{i}:{modes.get(i, 'idle')}" for i in result.plan.recipe_ids)
+    arrays = f", {info.arrays} arrays" if result.max_stations is not None else ""
     lines = [
         f"Search: {info.method}, {info.evaluated}/{info.budget} plans "
         f"(graphs: {info.graphs}, feasible plans: {info.feasible}); {coverage}.",
-        f"Layout candidates: {info.rows} rows, {info.spatial} spatial, {info.shared} shared. "
+        f"Layout candidates: {info.rows} rows, {info.spatial} spatial, {info.shared} shared{arrays}. "
         "Bounded search, not a proven global optimum.",
         f"Chosen recipes (ID:spray mode): {graph}",
     ]
@@ -148,17 +155,27 @@ def _search_summary(result: Result) -> list[str]:
     if policy.tier:
         spray = next((s.spray for s in result.plan.stages if s.spray), None)
         if spray:
-            lines.append(f"External spray: {ITEMS[spray.item]} {result.spray_rate}/min via {spray.delivery} "
+            rates = {}
+            for stage in result.plan.stages:
+                if stage.spray:
+                    key = stage.spray.delivery
+                    rates[key] = rates.get(key, 0) + stage.spray_rate
+            source = spray.delivery if len(rates) == 1 else "mixed sources"
+            lines.append(f"External spray: {ITEMS[spray.item]} {result.spray_rate}/min via {source} "
                          f"({spray.uses} net sprays/item, self-spray {'on' if spray.self_spray else 'off'}).")
+            if len(rates) > 1:
+                lines.append("  By source: " + ", ".join(f"{k} {r}/min" for k, r in sorted(rates.items())))
         else:
             lines.append("No spraying selected.")
     return lines
 
 
-def _flows(stage) -> str:
+def _flows(stage, show_source: bool) -> str:
     line = f"{_rates(stage.recipe.inputs, stage.cycles)} -> {_rates(stage.outputs, stage.cycles)}"
     if stage.spray:
         line += f"; {stage.spray.mode}, {stage.spray_rate} proliferator/min"
+        if show_source:
+            line += f" via {stage.spray.delivery}"
     return line
 
 
@@ -176,8 +193,15 @@ def report(result: Result, combined: bool = False) -> str:
         f"{result.power_kw} kW (active equipment + station/distributor standby)",
         f"Build list: {_items(result.counts)}",
         *_search_summary(result),
-        "Paste once. Included modules:" if combined else "Stamp each module as indicated, suppliers first:",
     ]
+    capped = result.max_stations is not None
+    if capped or result.warpers != "none":
+        from . import station_flow
+
+        lines.extend(station_flow.lines(result))
+        if capped and result.optimize == "throughput":
+            lines.append("Equal-throughput ties minimize footprint, then total buildings.")
+    lines.append("Paste once. Included modules:" if combined else "Stamp each module as indicated, suppliers first:")
     for i, m in enumerate(result.modules, 1):
         pitch = f"{len(m.row.buildings)} buildings, {m.row.width} x {m.row.height} grid pitch"
         if m.parts:
@@ -186,7 +210,7 @@ def report(result: Result, combined: bool = False) -> str:
             for stage, part in zip(m.stages, m.parts, strict=True):
                 lines.append(f"   {stage.recipe.name} (recipe {stage.recipe.id}): "
                              f"{part.count} x {ITEMS[part.machine.id]}, {ITEMS[part.sorter.id]}")
-                lines.append(f"   {_flows(stage)}")
+                lines.append(f"   {_flows(stage, capped)}")
         else:
             recipe, cycles = m.stage.recipe, m.stage.cycles
             lines.extend([
@@ -194,8 +218,10 @@ def report(result: Result, combined: bool = False) -> str:
                 f"{m.count} x {ITEMS[m.machine.id]}, {pitch}",
                 f"   {ITEMS[m.belt.id]}, {ITEMS[m.sorter.id]}; "
                 f"{cycles} cycles/min required, {m.row.capacity * m.repeat} capacity",
-                f"   {_flows(m.stage)}",
+                f"   {_flows(m.stage, capped)}",
             ])
+        if m.array_lines:
+            lines.append(f"   {m.array_lines} parallel production lines per hub")
         if m.lab_layers:
             lines.append(f"   Lab heights: {', '.join(map(str, m.lab_layers))}; sorters on ground labs only")
         incoming = u.lane_stack(m.sorter, result.station, True)
@@ -218,9 +244,12 @@ def report(result: Result, combined: bool = False) -> str:
         lines.append("Add drones and supply the requested items. Station charging is not in the kW total.")
     if counts[2104]:
         lines.append("Local and remote trade enabled. Add vessels and warpers for interstellar shipments.")
-    if counts[2107]:
+    sources = {s.spray.delivery for s in result.plan.stages if s.spray}
+    if "box" in sources:
         lines.append("Stock the distributor with logistics bots and set up a proliferator provider.")
-    if result.spray_rate and result.policy.delivery == "belt":
+    if counts[2107] and any(b.item == 2107 and b.filter_id == 1210 for m in result.modules for b in m.row.buildings):
+        lines.append("Supply the warper distributor with logistics bots and an in-range Space Warper provider.")
+    if "belt" in sources:
         lines.append("Feed the exposed spray belt(s) from the north.")
     if result.spray_rate and result.policy.self_spray:
         lines.append("Allow the self-spray loop to prime before expecting steady-state rates.")
@@ -250,7 +279,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         depth = int(args.inputs) if args.inputs.isdecimal() else args.inputs
         result = generate(
             args.product, args.rate, research=research, inputs=depth, station=args.station,
-            optimize=args.optimize, budget=args.budget, imports=args.imports,
+            optimize=args.optimize, budget=args.budget, max_stations=args.max_stations,
+            warpers=args.warpers, imports=args.imports,
             supply=_mapping(args.supply, "--supply", str), recipes=_mapping(args.recipe, "--recipe", int),
             use=args.use, caps=args.cap, max_lab_height=args.max_lab_height,
             proliferator=args.proliferator, spray_mode=args.spray_mode, spray_delivery=args.spray_delivery,

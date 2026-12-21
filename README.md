@@ -69,12 +69,15 @@ python -m dsp Graphene --rate 60 --recipe Graphene=32
 
 `--research all` is the default for generation, catalog listings and profile
 exports. It includes Dark Fog equipment, maximum upgrades and unlimited
-facilities per paste. Use `--research late` for normal late-game machines and
-ILS without special unlocks. `early` has basic Mk.I equipment and no stations;
+facilities per paste. `--research all-no-fog-machines` keeps all upgrades and
+other unlocks, but excludes the Re-composing Assembler, Negentropy Smelter
+and Self-evolution Lab (technologies 1901–1903). Use `--research late` for
+purple-matrix research with ILS. `early` has basic Mk.I equipment and no stations;
 `mid` has Planetary Logistics Stations (PLS). These are presets, not save
 imports. See [research, resources and data sources](docs/research.md).
 
 ```sh
+python -m dsp Processor --research all-no-fog-machines --rate 1200 --format report
 python -m dsp Processor --research mid --unlock-tech 1605 --mass-construction 3
 python -m dsp 'Iron Ingot' --research late --lock-tech 'Interstellar Logistics System'
 python -m dsp 'Circuit Board' --rate 240 --use 'Assembler 2' --cap 'Sorter 2' --cap 'Belt 1'
@@ -161,9 +164,12 @@ python -m dsp 'Circuit Board' --rate 1800 --inputs raw --proliferator 3 --spray-
   Coater spray is always an **external consumable**, even with `--inputs raw`.
   Cap it with e.g. `--supply 'Proliferator Mk.III=18'`. The cap includes any
   other external demand for the same item.
-- `--spray-delivery auto` matches the production station, or uses a belt for
-  stationless production. `ils` / `pls` use a free slot or an additional hub;
-  supply drones and power even if production itself is belt-only. `box` needs
+- `--spray-delivery auto` normally matches the production station, or uses a
+  belt for stationless production. With `--max-stations`, it compares the
+  matching hub, an exposed belt and an unlocked box for each sprayed module.
+  Check the report for each actual source. Explicit `ils` / `pls` use a free
+  slot and port or an additional hub. Supply drones and power even if
+  production itself is belt-only. `box` needs
   logistics **bots** and an in-range supplying distributor. For `belt`, feed
   each marked ground inlet from the north.
 - Supply ordinary canisters and fill the spray line **before** starting cargo.
@@ -192,12 +198,49 @@ limits, the optimizer reports an error instead of reducing the rate.
 | `buildings` (default) | Fewest total buildings. |
 | `footprint` | Smallest sum of repeat rectangles in grid cells, including clearance. |
 | `power` | Lowest installed working kW including spray effects, coaters and station/distributor standby; excludes charging and transport. |
-| `throughput` | Highest sustainable target rate under `--budget`, `--supply`, or both. Omit `--rate`. Ties favor fewer buildings. |
+| `throughput` | Highest sustainable target rate under `--max-stations`, `--budget`, `--supply` or any combination. Omit `--rate`. |
 
 Throughput is **unbounded** if a feasible plan bypasses every capped input
-and there is no building budget. For example, auto mode can avoid a spray-only
-cap by not spraying; a fire-ice recipe can avoid a sulfuric acid cap. Add
-`--budget`, pin a route or constrain an ingredient all plans consume.
+and neither buildings nor stations are limited. For example, auto mode can
+avoid a spray-only cap by not spraying; a fire-ice recipe can avoid a sulfuric
+acid cap. Add a construction limit, pin a route or constrain an ingredient all
+plans consume. Throughput ties favor fewer buildings unless a station cap is set.
+
+## Getting more production from each station
+
+```sh
+# Maximize sustained returns to one ILS. No rate or building budget required.
+python -m dsp Processor --optimize throughput --station ils --max-stations 1 --proliferator 3 --warpers auto
+
+# Same station, but only 14,400 circuit boards/min available.
+python -m dsp Processor --optimize throughput --max-stations 1 --proliferator 3 --warpers auto --supply 'Circuit Board=14400' --format report
+```
+
+The first example produces **18,000 Processors/min** with all research. The ILS
+uses eight ingredient ports and four product returns. Supply 28,800/min of each
+component, plus **960 Proliferator Mk.III/min on the labeled external belt**.
+Each return carries 4,500/min. The four belts are rated for 28,800/min in total,
+but the factory sustains only 2½ full belts of product. The constrained example
+returns 9,000/min. These are gross flows into station buffers, **not** simulated
+interstellar shipping rates.
+
+- `--max-stations N` limits all ILS and PLS in the factory, including auxiliary
+  spray hubs and repeated stamps. It requires a production station; `none` is
+  not a way around the cap. At equal throughput the solver prefers the smallest
+  summed footprint, then the fewest buildings. Fixed-rate objectives keep their
+  usual priorities. See [station allocation](docs/station-allocation.md).
+- Joint search with a station limit also compares [parallel arrays](docs/arrays.md):
+  multiple physical production lines sharing a hub's 12 ports. `--search rows`
+  keeps the cap but skips arrays, alternative graphs and direct-transfer groups.
+- `--warpers auto` supplies **every ILS**, even a spray-only ILS. It uses a
+  regular storage slot when possible, otherwise a labeled belt to the dedicated
+  tank. `ils` requires compatible storage; `belt` and `box` reserve an inlet port,
+  and `box` adds a depot and distributor. Provide bots and a supplier. PLS-only
+  plans need no warpers; explicit delivery requires an ILS. The default is `none`.
+- Warper service assumes **Logistics Carrier Engine Lv.4**, not tracked by the
+  research profile. Regular storage refills the tank internally. Warper usage
+  depends on vessel traffic, not recipe demand, so it is not charged at a fixed
+  rate. See [warper setup and prerequisites](docs/warpers.md).
 
 ## How far does the search go?
 
@@ -277,6 +320,10 @@ print(factory.combined_blueprint())  # alternative: one paste for a small statio
 
 `generate` also accepts `imports=[...]`, `recipes={item: recipe_id}`,
 `supply={item: rate}`, `budget=...`, `use=[...]` and `mass_construction=...`.
+For station-limited throughput, omit the rate and pass `optimize="throughput"`,
+`max_stations=1` and optionally `warpers="auto"`. `factory.stations` counts all
+placements. Inspect `factory.station_flow` for `returned`, `product_ports`,
+`capacity`, `belt_equivalents` and per-hub port roles.
 Override research with `pile_sorter_level=...`, `station_stacking=...` and
 `vertical_construction=...`; `max_lab_height=...` only restricts this search.
 `module.lab_layers` gives tower heights, `module.count` includes all labs per
