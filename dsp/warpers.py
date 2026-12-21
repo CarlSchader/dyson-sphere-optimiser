@@ -14,13 +14,13 @@ from .catalog import MACHINES, Machine, Research
 from .codec import Building
 from .delivery import depot_distributor, transfer
 from .shared_routes import mouth
+from .stations import WARPER, storage_slot
 from .wiring import emit_belt
 
 if TYPE_CHECKING:
     from .layout import Estimate, Row
     from .proliferation import Spray
 
-WARPER = 1210
 POLICIES = ('none', 'auto', 'ils', 'belt', 'box')
 _Cell = tuple[int, int]
 # Native ILS socket groups at yaw zero. The depot faces back toward the ILS.
@@ -92,8 +92,8 @@ def stock(hub: Building) -> None:
         return
     for i in range(0, 30, 6):
         if not any(hub.params[i:i + 6]):
-            # Local and remote demand. Permit one fully loaded max-level vessel.
-            hub.params = hub.params[:i] + (WARPER, 2, 2, 2000) + hub.params[i + 4:]
+            slot = storage_slot('ils', WARPER, demand=True)
+            hub.params = hub.params[:i] + slot + hub.params[i + 6:]
             return
     raise ValueError('ILS has no free warper storage slot; try auto, belt or box')
 

@@ -342,6 +342,10 @@ python -m dsp Graphene --rate 240 --search joint --proliferator 3 --search-budge
   settings also trade intermediates with the wider network. For an isolated
   raw chain, isolate that network or change remote intermediate slots to
   storage as needed. Supply warpers for interstellar shipments.
+- Product and ordinary ingredient slots request **20,000 per item in ILS** or
+  **10,000 in PLS**, subject to the save's storage research. Only incoming
+  proliferator (10,000 ILS / 5,000 PLS) and Space Warpers (2,000) request
+  smaller buffers. These items still get maximum storage when produced.
 - **Auto-replenishment is on** for station drones, ILS vessels and distributor
   bots, including proliferator and warper delivery. Keep the corresponding
   vehicles in your inventory; blueprints do not supply them. Charging is set

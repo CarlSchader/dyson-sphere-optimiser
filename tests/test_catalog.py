@@ -3,7 +3,7 @@ from dataclasses import replace
 from fractions import Fraction
 
 from dsp.catalog import (
-    ITEMS, MACHINES, MASS_LIMITS, RECIPES, RESEARCH, STATION_SLOTS, STATION_STORAGE,
+    ITEMS, MACHINES, MASS_LIMITS, RECIPES, RESEARCH, STATION_MAX_STORAGE, STATION_SLOTS, STATION_STORAGE,
     TECH_IDS, TECHNOLOGIES, Research, item_id,
 )
 
@@ -68,6 +68,7 @@ class CatalogTests(unittest.TestCase):
     def test_station_and_paste_limits(self):
         self.assertEqual(STATION_SLOTS, {"pls": 4, "ils": 5})
         self.assertEqual(STATION_STORAGE, {"pls": 5000, "ils": 10000})
+        self.assertEqual(STATION_MAX_STORAGE, {"pls": 10000, "ils": 20000})
         self.assertEqual(MASS_LIMITS, {1: 150, 2: 300, 3: 900, 4: 3600, 5: None, 6: None})
         limits = {name: preset.limit for name, preset in RESEARCH.items()}
         self.assertEqual(limits, {"early": 150, "mid": 900, "late": 3600, "all": None, "all-no-fog-machines": None})

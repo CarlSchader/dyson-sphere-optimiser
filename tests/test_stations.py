@@ -24,9 +24,9 @@ class StationTests(unittest.TestCase):
     def test_ils_storage_transport_and_belt_directions(self):
         params = station_params('ils', [1101, 1104], [1301], {0: 1104, 1: 1101, 11: 0})
         self.assertEqual(len(params), 2048)
-        self.assertEqual(params[:18], (1101, 2, 2, 10000, 0, 0,
-                                       1104, 2, 2, 10000, 0, 0,
-                                       1301, 1, 1, 10000, 0, 0))
+        self.assertEqual(params[:18], (1101, 2, 2, 20_000, 0, 0,
+                                       1104, 2, 2, 20_000, 0, 0,
+                                       1301, 1, 1, 20_000, 0, 0))
         self.assertEqual(params[192:200], (1, 2, 0, 0, 1, 1, 0, 0))
         self.assertEqual(params[236:240], (2, 0, 0, 0))
         self.assertEqual(params[320:332], (5_000_000, -100000000, 240000000, 1, 480000,
@@ -46,16 +46,47 @@ class StationTests(unittest.TestCase):
         params = station_params('ils', [], items, ports)
         self.assertEqual(params[192:240:4], (1,) * 12)
         self.assertEqual(params[193:240:4], (2, 2, 1, 5, 5, 1, 4, 4, 1, 3, 3, 1))
-        self.assertEqual(params[24:30], (6005, 1, 1, 10000, 0, 0))
+        self.assertEqual(params[24:30], (6005, 1, 1, 20_000, 0, 0))
 
     def test_pls_has_four_local_slots(self):
         p = station_params('pls', [1001, 1002, 1003], [1101], {2: 1001, 7: 0})
-        self.assertEqual(p[:6], (1001, 2, 0, 5000, 0, 0))
-        self.assertEqual(p[18:24], (1101, 1, 0, 5000, 0, 0))
+        self.assertEqual(p[:6], (1001, 2, 0, 10_000, 0, 0))
+        self.assertEqual(p[18:24], (1101, 1, 0, 10_000, 0, 0))
         self.assertEqual(p[200:204], (1, 1, 0, 0))
         self.assertEqual(p[220:224], (2, 0, 0, 0))
         self.assertEqual(p[320], 1_000_000)
         self.assertEqual(p[330:332], (1, 0))
+
+    def test_storage_exceptions_apply_only_to_demand(self):
+        for kind, base, maximum in [('pls', 5_000, 10_000), ('ils', 10_000, 20_000)]:
+            items = [1141, 1142, 1143, 1210]
+            incoming = station_params(kind, items, [], {})
+            outgoing = station_params(kind, [], items, {})
+            self.assertEqual(incoming[3:24:6], (base, base, base, 2_000))
+            self.assertEqual(outgoing[3:24:6], (maximum,) * 4)
+            self.assertEqual(incoming[1:24:6], (2,) * 4)
+            self.assertEqual(outgoing[1:24:6], (1,) * 4)
+
+    def test_encoded_product_and_service_slots_use_different_limits(self):
+        for kind, base, maximum in [('pls', 5_000, 10_000), ('ils', 10_000, 20_000)]:
+            with self.subTest(station=kind):
+                # Mk.III is both the manufactured item and a separate spray feed.
+                factory = generate(1143, 60, station=kind, search='rows', warpers='auto',
+                                   proliferator=3, spray_mode='speed', spray_delivery=kind)
+                records = list(logistics_records(factory.combined_blueprint()))
+                slots = [(p[i], p[i + 1], p[i + 3]) for _, _, p in records
+                         for i in range(0, 30, 6) if p[i]]
+                expected = [(1142, 2, base), (1124, 2, maximum), (1143, 1, maximum), (1143, 2, base)]
+                if kind == 'ils':
+                    expected += [(1210, 2, 2_000)] * 2
+                self.assertCountEqual(slots, expected)
+
+                # Automatic warper service must not replace the factory's supply slot.
+                factory = generate(1210, 60, station=kind, search='rows', warpers='auto')
+                (_, _, p), = logistics_records(factory.modules[0].blueprint)
+                self.assertEqual(p[:30:6].count(1210), 1)
+                offset = p[:30:6].index(1210) * 6
+                self.assertEqual((p[offset + 1], p[offset + 3]), (1, maximum))
 
     def test_encoded_production_and_spray_hubs_replenish_drones_and_ils_vessels(self):
         for station, spray, primary in (('ils', 'pls', 2104), ('pls', 'ils', 2103)):

@@ -19,9 +19,15 @@ The exporter has no third-party runtime dependencies. It targets catalog version
   2,048 words: storage slots at 0, belt ports at 192, transport settings at 320.
   Outgoing belts select a one-based storage index. Incoming belts are unfiltered.
 
-PLS uses four local slots of 5,000 each; ILS uses five of 10,000 each with
-matching local and remote modes. Drone range is planet-wide; vessels have
-unlimited range and require warpers beyond 12 AU.
+PLS uses four local slots; ILS uses five with matching local and remote modes.
+Each product supply slot and ordinary ingredient demand slot requests the
+vanilla maximum (10,000 per PLS item, 20,000 per ILS item). Proliferator
+demand stays at the base amount (5,000 PLS or 10,000 ILS), and Space Warper
+demand requests 2,000. These exceptions apply only to inputs: factories making
+proliferator or warpers still request maximum storage for their products.
+Actual storage is limited by capacity research in the destination save.
+Drone range is planet-wide; vessels have unlimited range and require warpers
+beyond 12 AU.
 
 All production and auxiliary stations enable drone auto-replenishment (word
 330). ILS also enables vessel auto-replenishment (word 331 is 1 for ILS and

@@ -75,7 +75,8 @@ AUX_MACHINES = {m.id: m for m in (
 )}
 
 STATION_SLOTS = {"pls": 4, "ils": 5}
-STATION_STORAGE = {"pls": 5000, "ils": 10000}
+STATION_STORAGE = {"pls": 5_000, "ils": 10_000}  # Base per item, before capacity research
+STATION_MAX_STORAGE = {"pls": 10_000, "ils": 20_000}
 MASS_LIMITS = {1: 150, 2: 300, 3: 900, 4: 3600, 5: None, 6: None}
 
 

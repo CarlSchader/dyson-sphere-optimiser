@@ -1,12 +1,14 @@
 """DSP logistics station storage, belt bindings and transport settings."""
 
-from .catalog import ITEMS, STATION_SLOTS, STATION_STORAGE
+from .catalog import ITEMS, STATION_MAX_STORAGE, STATION_SLOTS, STATION_STORAGE
+from .proliferation import SPRAY_ITEMS
 
 # Center-to-center repeat pitch in grid cells including low-latitude margin.
 STATION_PITCH = {"pls": 14, "ils": 27}
 # Configured limits per building, separate from the optimizer's standby kW.
 MAX_CHARGE_MW = {2103: 60, 2104: 300, 2107: 9}
 
+WARPER = 1210
 _SUPPLY = 1
 _DEMAND = 2
 
@@ -14,6 +16,17 @@ _DEMAND = 2
 def max_charge_per_tick(item: int) -> int:
     """The blueprint stores charging energy per tick at 60 ticks per second."""
     return MAX_CHARGE_MW[item] * 1_000_000 // 60
+
+
+def storage_slot(kind: str, item: int, *, demand: bool) -> tuple[int, ...]:
+    """Request full storage except for incoming proliferator and warper stock."""
+    logic = _DEMAND if demand else _SUPPLY
+    limit = STATION_MAX_STORAGE[kind]
+    if demand and item in SPRAY_ITEMS:
+        limit = STATION_STORAGE[kind]
+    elif demand and item == WARPER:
+        limit = 2_000  # One fully loaded max-level vessel.
+    return item, logic, logic if kind == "ils" else 0, limit, 0, 0
 
 
 def station_params(
@@ -43,10 +56,8 @@ def station_params(
         if item in storage:
             raise ValueError(f"duplicate station item: {item}")
         storage[item] = i + 1  # Output belts reference one-based storage indices.
-        local = _DEMAND if i < len(demand) else _SUPPLY
-        remote = local if kind == "ils" else 0
         offset = i * 6
-        params[offset:offset + 4] = item, local, remote, STATION_STORAGE[kind]
+        params[offset:offset + 6] = storage_slot(kind, item, demand=i < len(demand))
 
     for port, item in ports.items():
         if type(port) is not int or not 0 <= port < 12:
