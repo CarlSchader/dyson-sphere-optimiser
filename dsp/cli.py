@@ -4,15 +4,17 @@ import argparse
 from collections.abc import Sequence
 
 from .catalog import (
-    ITEMS, MACHINES, MASS_LIMITS, RECIPES, RESEARCH, TECH_IDS, TECHNOLOGIES, item_id,
+    AUX_MACHINES, ITEMS, MACHINES, MASS_LIMITS, RECIPES, RESEARCH, TECH_IDS, TECHNOLOGIES, item_id,
 )
+from .codec import bounds
 from .optimizer import OBJECTIVES, STATIONS, Result, generate
+from .search import DEFAULT_SEARCH_BUDGET, DELIVERIES, SEARCH_METHODS, SPRAY_MODES
 
 
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="dsp-opt",
-        description="Optimize vanilla DSP production rows and print pasteable blueprints.",
+        description="Optimize vanilla DSP factories and print pasteable blueprints.",
         epilog='Example: dsp-opt "Circuit Board" --rate 120 --inputs raw --station ils',
     )
     p.add_argument("product", nargs="?", help="output item name or ID")
@@ -28,6 +30,23 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--recipe", metavar="ITEM=ID", action="append", default=[],
                    help="select a specific recipe for an item (repeatable)")
     p.add_argument("--station", choices=STATIONS, default="auto", help="auto prefers ILS, PLS, then none")
+
+    search = p.add_argument_group("search")
+    search.add_argument("--search", choices=SEARCH_METHODS, default="rows",
+                        help="joint also explores alternative recipe graphs and routed layouts")
+    search.add_argument("--search-budget", type=int, default=DEFAULT_SEARCH_BUDGET, metavar="N",
+                        help=f"maximum graph/mode plans to evaluate (default {DEFAULT_SEARCH_BUDGET})")
+
+    spray = p.add_argument_group("proliferation")
+    spray.add_argument("--proliferator", choices=(0, 1, 2, 3), type=int, default=0,
+                       help="externally supplied tier; 0 disables spraying (default)")
+    spray.add_argument("--spray-mode", choices=SPRAY_MODES, default="auto",
+                       help="auto compares extra products, speedup and no spray at each stage")
+    spray.add_argument("--spray-recipe", dest="spray_recipes", action="append", type=int, default=[],
+                       metavar="ID", help="limit spraying to these recipe IDs (repeatable; default all)")
+    spray.add_argument("--spray-delivery", choices=DELIVERIES, default="auto",
+                       help="auto matches the production station, or uses an exposed belt")
+    spray.add_argument("--self-spray", action="store_true", help="coat the incoming proliferator too")
 
     tech = p.add_argument_group("research and equipment")
     tech.add_argument("--research", choices=RESEARCH, default="late", help="default: late")
@@ -69,13 +88,17 @@ def _listing(kind, research):
         for i in sorted(ITEMS):
             print(i, ITEMS[i])
     elif kind == "equipment":
-        for i in sorted(MACHINES):
-            state = "unlocked" if i in research.machines else "locked"
-            print(i, ITEMS[i], f"({MACHINES[i].kind}, {state})")
+        for i, machine in sorted((MACHINES | AUX_MACHINES).items()):
+            unlocked = i in research.machines
+            if i in AUX_MACHINES:
+                unlocked = any(i in RECIPES[rid].outputs for rid in research.recipes)
+            state = "unlocked" if unlocked else "locked"
+            print(i, ITEMS[i], f"({machine.kind}, {state})")
     elif kind == "recipes":
         for i, recipe in sorted(RECIPES.items()):
             state = "unlocked" if i in research.recipes else "locked"
-            print(i, recipe.name, f"({recipe.kind}, {state}):",
+            eligibility = "" if recipe.productive else ", speed only"
+            print(i, recipe.name, f"({recipe.kind}, {state}{eligibility}):",
                   _items(recipe.inputs), "->", _items(recipe.outputs))
     else:
         ids = {name: i for i, name in TECH_IDS.items()}
@@ -91,6 +114,40 @@ def _rates(amounts, cycles=1):
     return ", ".join(f"{ITEMS[i]} {n * cycles}/min" for i, n in amounts.items()) or "none"
 
 
+def _search_summary(result: Result) -> list[str]:
+    policy, info = result.policy, result.search
+    if info.method == "rows" and not policy.tier:
+        return []
+    coverage = "search budget reached; plans remain untested" if info.truncated else "graph/mode choices exhausted"
+    modes = {s.recipe.id: s.spray.mode if s.spray else "off" for s in result.plan.stages}
+    graph = ", ".join(f"{i}:{modes.get(i, 'idle')}" for i in result.plan.recipe_ids)
+    lines = [
+        f"Search: {info.method}, {info.evaluated}/{info.budget} plans "
+        f"(graphs: {info.graphs}, feasible plans: {info.feasible}); {coverage}.",
+        f"Layout candidates: {info.rows} rows, {info.spatial} spatial, {info.shared} shared. "
+        "Bounded search, not a proven global optimum.",
+        f"Chosen recipes (ID:spray mode): {graph}",
+    ]
+    if info.unobserved_caps:
+        names = ", ".join(ITEMS[i] for i in info.unobserved_caps)
+        lines.append(f"No evaluated plan used these capped inputs: {names}.")
+    if policy.tier:
+        spray = next((s.spray for s in result.plan.stages if s.spray), None)
+        if spray:
+            lines.append(f"External spray: {ITEMS[spray.item]} {result.spray_rate}/min via {spray.delivery} "
+                         f"({spray.uses} net sprays/item, self-spray {'on' if spray.self_spray else 'off'}).")
+        else:
+            lines.append("No spraying selected.")
+    return lines
+
+
+def _flows(stage) -> str:
+    line = f"{_rates(stage.recipe.inputs, stage.cycles)} -> {_rates(stage.outputs, stage.cycles)}"
+    if stage.spray:
+        line += f"; {stage.spray.mode}, {stage.spray_rate} proliferator/min"
+    return line
+
+
 def report(result: Result, combined: bool = False) -> str:
     """Quantities and flows are totals across all stamp repetitions."""
     mode = result.station.upper() if result.station != "none" else "belt-only"
@@ -99,28 +156,52 @@ def report(result: Result, combined: bool = False) -> str:
         f"External inputs: {_rates(result.plan.imports)}",
         f"Surplus to remove: {_rates(result.plan.surplus)}",
         f"Total: {result.buildings} buildings, {result.footprint} grid cells, "
-        f"{result.power_kw} kW (active equipment + station standby)",
+        f"{result.power_kw} kW (active equipment + station/distributor standby)",
         f"Build list: {_items(result.counts)}",
-        "Paste once. Included rows:" if combined else "Stamp each row as indicated, suppliers first:",
+        *_search_summary(result),
+        "Paste once. Included modules:" if combined else "Stamp each module as indicated, suppliers first:",
     ]
     for i, m in enumerate(result.modules, 1):
-        recipe, cycles = m.stage.recipe, m.stage.cycles
-        lines.extend([
-            f"{i}. {recipe.name} (recipe {recipe.id}): {m.repeat} row(s), each with "
-            f"{m.count} x {ITEMS[m.machine.id]}, {len(m.row.buildings)} buildings, "
-            f"{m.row.width} x {m.row.height} grid pitch",
-            f"   {ITEMS[m.belt.id]}, {ITEMS[m.sorter.id]}; "
-            f"{cycles} cycles/min required, {m.row.capacity * m.repeat} capacity",
-            f"   {_rates(recipe.inputs, cycles)} -> {_rates(recipe.outputs, cycles)}",
-        ])
-        lines.extend(f"   {port}" for port in m.row.ports)
-    lines.append("Center near the equator, rows east-west. Connect each row to power and remove surplus.")
+        pitch = f"{len(m.row.buildings)} buildings, {m.row.width} x {m.row.height} grid pitch"
+        if m.parts:
+            lines.append(f"{i}. Shared factory: {m.repeat} stamp(s), each {pitch}; "
+                         f"{ITEMS[m.icon]} capacity {m.row.capacity * m.repeat}/min")
+            for stage, part in zip(m.stages, m.parts, strict=True):
+                lines.append(f"   {stage.recipe.name} (recipe {stage.recipe.id}): "
+                             f"{part.count} x {ITEMS[part.machine.id]}, {ITEMS[part.sorter.id]}")
+                lines.append(f"   {_flows(stage)}")
+        else:
+            recipe, cycles = m.stage.recipe, m.stage.cycles
+            lines.extend([
+                f"{i}. {recipe.name} (recipe {recipe.id}): {m.repeat} {m.design} stamp(s), each with "
+                f"{m.count} x {ITEMS[m.machine.id]}, {pitch}",
+                f"   {ITEMS[m.belt.id]}, {ITEMS[m.sorter.id]}; "
+                f"{cycles} cycles/min required, {m.row.capacity * m.repeat} capacity",
+                f"   {_flows(m.stage)}",
+            ])
+        if not combined and m.row.ports:
+            x, y, _, _ = bounds(m.row.buildings)
+            if x or y:
+                lines.append(f"   Ports in tile coordinates; selection SW at tile offset ({x},{y}).")
+            lines.extend(f"   {port}" for port in m.row.ports)
+    if combined and any(m.row.ports for m in result.modules):
+        from .packing import packed_ports
+
+        lines.extend(packed_ports(result.modules, result.research.limit))
+    lines.append("Center near the equator, rows east-west. Connect each module to power and remove surplus.")
     if result.station == "none":
-        lines.append("Manually route the labeled belt ends on every row, including intermediates.")
-    else:
+        lines.append("Manually route all labeled belt ends, including any exposed intermediates.")
+    counts = result.counts
+    if counts[2103] or counts[2104]:
         lines.append("Add drones and supply the requested items. Station charging is not in the kW total.")
-        if result.station == "ils":
-            lines.append("Local and remote trade enabled. Add vessels and warpers for interstellar shipments.")
+    if counts[2104]:
+        lines.append("Local and remote trade enabled. Add vessels and warpers for interstellar shipments.")
+    if counts[2107]:
+        lines.append("Stock the distributor with logistics bots and set up a proliferator provider.")
+    if result.spray_rate and result.policy.delivery == "belt":
+        lines.append("Feed the exposed spray belt(s) from the north.")
+    if result.spray_rate and result.policy.self_spray:
+        lines.append("Allow the self-spray loop to prime before expecting steady-state rates.")
     return "\n".join(lines)
 
 
@@ -141,6 +222,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             optimize=args.optimize, budget=args.budget, imports=args.imports,
             supply=_mapping(args.supply, "--supply", str), recipes=_mapping(args.recipe, "--recipe", int),
             use=args.use, caps=args.cap, mass_construction=args.mass_construction,
+            proliferator=args.proliferator, spray_mode=args.spray_mode, spray_delivery=args.spray_delivery,
+            spray_recipes=args.spray_recipes, self_spray=args.self_spray,
+            search=args.search, search_budget=args.search_budget,
         )
         strings = []
         if args.combine:

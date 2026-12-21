@@ -1,19 +1,25 @@
-"""Choose a repeatable, placeable production row for each step of a recipe chain."""
+"""Compare exact production balances using physically placeable modules."""
 
 from __future__ import annotations
 
-import math
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
+from typing import TYPE_CHECKING
 
 from . import layout
-from .catalog import ITEMS, MACHINES, MASS_LIMITS, RESEARCH, Machine, Research, item_id
-from .chain import Plan, Stage, plan
+from .allocation import Choice, Factory, Family, Tile
+from .catalog import AUX_MACHINES, ITEMS, MACHINES, MASS_LIMITS, RESEARCH, Machine, Research, item_id
+from .chain import Plan, Stage
 from .codec import encode
+from .search import DEFAULT_SEARCH_BUDGET, SearchInfo, SprayPolicy, unit_plans
 
+if TYPE_CHECKING:
+    from .shared import Part
+
+_EQUIPMENT = MACHINES | AUX_MACHINES
 Item = str | int
 Rate = str | int | float | Fraction
 OBJECTIVES = ("buildings", "footprint", "power", "throughput")
@@ -22,9 +28,13 @@ STATIONS = ("auto", "ils", "pls", "none")
 
 @dataclass(frozen=True)
 class Module:
-    """One blueprint, to be stamped `repeat` times. `count` is machines per stamp."""
+    """One blueprint to stamp `repeat` times. Stage rates include all repetitions.
 
-    stage: Stage
+    For a shared module, `parts` describes the equipment per stamp in `stages`
+    order. Its row capacity is terminal products/min instead of cycles/min.
+    """
+
+    stages: tuple[Stage, ...]
     machine: Machine
     belt: Machine
     sorter: Machine
@@ -32,10 +42,19 @@ class Module:
     repeat: int
     row: layout.Row
     icon: int
+    power_kw: int | Fraction  # per stamp
+    design: str  # row, spatial or shared
+    parts: tuple[Part, ...] = ()
+
+    @property
+    def stage(self) -> Stage:
+        """The sole stage for ordinary rows; the terminal stage for shared layouts."""
+        return self.stages[-1]
 
     @property
     def blueprint(self) -> str:
-        return encode(self.row.buildings, f"{self.stage.recipe.name} x{self.count}", self.icon)
+        name = f"{ITEMS[self.icon]} factory" if self.parts else f"{self.stage.recipe.name} x{self.count}"
+        return encode(self.row.buildings, name, self.icon)
 
 
 @dataclass(frozen=True)
@@ -47,6 +66,8 @@ class Result:
     optimize: str
     plan: Plan
     modules: tuple[Module, ...]
+    policy: SprayPolicy
+    search: SearchInfo
 
     @property
     def counts(self) -> Counter[int]:
@@ -66,8 +87,12 @@ class Result:
         return sum(m.repeat * m.row.width * m.row.height for m in self.modules)
 
     @property
-    def power_kw(self) -> int:
-        return _power(self.counts)
+    def power_kw(self) -> int | Fraction:
+        return sum(m.power_kw * m.repeat for m in self.modules)
+
+    @property
+    def spray_rate(self) -> Fraction:
+        return sum((s.spray_rate for s in self.plan.stages), Fraction(0))
 
     def combined_blueprint(self) -> str:
         """Pack a small station-connected factory in one paste, or raise ValueError."""
@@ -75,10 +100,6 @@ class Result:
 
         buildings = pack(self.modules, self.research.limit)
         return encode(buildings, ITEMS[self.product], self.product)
-
-
-def _power(counts: Mapping[int, int]) -> int:
-    return sum(MACHINES[i].kw * n for i, n in counts.items())
 
 
 def _rate(value: Rate) -> Fraction:
@@ -153,128 +174,175 @@ def _equipment(research: Research, use, caps) -> dict[str, list[Machine]]:
     return machines
 
 
-@dataclass(frozen=True)
-class _Tile:
-    machine: Machine
-    sorter: Machine
-    count: int
-    output: Fraction  # Supported final products/min, not this intermediate's rate
-    buildings: int
-    footprint: int
-    power: int
+@dataclass
+class _Layouts:
+    """Cache physical candidates across graph/mode choices within one request."""
 
-    def run(self, rate: Fraction, objective: str) -> _Choice:
-        n = math.ceil(rate / self.output)
-        # Throughput has already been maximized; break ties by building count.
-        primary = {"footprint": self.footprint, "power": self.power}.get(objective, self.buildings)
-        return _Choice(n * primary, n * self.buildings, n * self.footprint, n, ((self, n),))
+    equipment: dict[str, list[Machine]]
+    belt: Machine
+    station: str
+    limit: int | None
+    objective: str
+    info: SearchInfo
+    cache: dict[tuple, Family] = field(default_factory=dict)
+
+    def single(self, stage: Stage) -> Family:
+        recipe, spray = stage.recipe, stage.spray
+        if recipe.kind not in self.equipment:
+            raise ValueError(f"{recipe.name}: no unlocked {recipe.kind} available")
+        # Faster sorters have the same geometry and cannot lower capacity.
+        # Lower tiers can still win on power, even if more machines are needed.
+        sorters = self.equipment["sorter"]
+        if self.objective != "power":
+            sorters = [max(sorters, key=lambda m: m.speed)]
+        if self.info.method == "joint":
+            from . import spatial
+
+        tiles = []
+        problem = None
+        for machine in self.equipment[recipe.kind]:
+            for sorter in sorters:
+                for count in range(1, layout.MAX_COUNT + 1):
+                    args = recipe, machine, self.belt, sorter, self.station, count
+                    estimates = []
+                    try:
+                        estimates.append((None, layout.estimate(*args, spray=spray)))
+                    except ValueError as exc:
+                        problem = problem or str(exc)
+                    if self.info.method == "joint" and count <= spatial.MAX_COUNT:
+                        estimates.extend(enumerate(spatial.candidates(*args, spray=spray)))
+                    for variant, row in estimates:
+                        size = sum(row.counts.values())
+                        if self.limit is not None and size > self.limit:
+                            problem = f"module exceeds the {self.limit}-building research limit"
+                            continue
+                        power = sum(_EQUIPMENT[i].kw * n for i, n in row.counts.items())
+                        if spray:
+                            power += machine.kw * count * (spray.power_factor - 1)
+                        tiles.append(Tile(machine, sorter, count, row.capacity, size, row.width * row.height,
+                                          power, (recipe.id,), variant))
+                        if variant is None:
+                            self.info.rows += 1
+                        else:
+                            self.info.spatial += 1
+        if not tiles:
+            self.info.reject(ValueError(f"{recipe.name}: {problem or 'no feasible row'}"))
+        return Family(tiles)
+
+    def merged(self, group: Plan) -> Family:
+        from . import shared
+
+        tiles = []
+        for candidate in shared.candidates(group, self.equipment, self.belt, self.station,
+                                           objective=self.objective):
+            row = candidate.row
+            size = sum(row.counts.values())
+            if self.limit is None or size <= self.limit:
+                part = candidate.stages[-1]
+                tiles.append(Tile(part.machine, part.sorter, part.count, row.capacity, size,
+                                  row.width * row.height, candidate.power_kw, group.recipe_ids,
+                                  shared=candidate))
+        self.info.shared += len(tiles)
+        return Family(tiles)
+
+    def factory(self, unit: Plan) -> Factory:
+        groups = []
+        for i, stage in enumerate(unit.stages):
+            key = stage.recipe.id, stage.spray
+            if key not in self.cache:
+                self.cache[key] = self.single(stage)
+            if self.cache[key].tiles:
+                groups.append(((i,), stage.cycles, self.cache[key]))
+        if self.info.method == "joint" and len(unit.stages) > 1:
+            from . import shared
+
+            for indices, demand, group in shared.subplans(unit):
+                key = tuple((s.recipe.id, s.spray, s.cycles) for s in group.stages)
+                if key not in self.cache:
+                    self.cache[key] = self.merged(group)
+                if self.cache[key].tiles:
+                    groups.append((indices, demand, self.cache[key]))
+        return Factory(unit, groups)
 
 
-@dataclass(frozen=True, order=True)
-class _Choice:
-    """An additive, lexicographically ordered score and the rows that achieve it."""
+def _select(plans: Iterable[Plan], requested: Fraction | None, supplies: dict[int, Fraction],
+            budget: int | None, layouts: _Layouts) -> tuple[Fraction, Choice, Plan]:
+    info = layouts.info
+    seen_inputs = set()
+    best = None
+    for unit in plans:
+        seen_inputs.update(unit.imports)
+        cap = min((supplies[i] / needed for i, needed in unit.imports.items() if i in supplies), default=None)
+        if requested is not None and cap is not None and requested > cap:
+            i = next(i for i, n in unit.imports.items() if i in supplies and requested * n > supplies[i])
+            info.reject(ValueError(f"need {unit.imports[i] * requested}/min of {ITEMS[i]}; "
+                                   f"supply is {supplies[i]}/min"))
+            continue
+        try:
+            factory = layouts.factory(unit)
+        except ValueError as exc:
+            info.reject(exc)
+            continue
+        # Only a physically realizable plan bypassing every cap is unbounded.
+        rate = requested if requested is not None else cap
+        if rate is None and budget is None:
+            raise ValueError("throughput is unbounded: a feasible plan consumes no capped inputs; add --budget")
+        try:
+            if requested is None and budget is not None:
+                rate = factory.max_rate(budget, cap)
+            choice = factory.choose(rate, layouts.objective, budget)
+        except ValueError as exc:
+            info.reject(exc)
+            continue
+        info.feasible += 1
+        if best is None or (-rate, choice) < (-best[0], best[1]):
+            best = rate, choice, unit
+            info.selected_modes = {s.recipe.id: s.spray for s in unit.stages if s.spray}
 
-    primary: int = 0
-    buildings: int = 0
-    footprint: int = 0
-    placements: int = 0
-    runs: tuple[tuple[_Tile, int], ...] = field(default=(), compare=False)
-
-    def __add__(self, other: _Choice) -> _Choice:
-        return _Choice(self.primary + other.primary, self.buildings + other.buildings,
-                       self.footprint + other.footprint, self.placements + other.placements,
-                       self.runs + other.runs)
-
-
-def _tiles(stage: Stage, equipment: dict[str, list[Machine]], belt: Machine,
-           station: str, limit: int | None, objective: str) -> list[_Tile]:
-    recipe = stage.recipe
-    if recipe.kind not in equipment:
-        raise ValueError(f"{recipe.name}: no unlocked {recipe.kind} available")
-    # Sorter tiers have identical geometry. Faster never needs more buildings,
-    # but slower tiers can save power even if they need more machines.
-    sorters = equipment["sorter"]
-    if objective != "power":
-        sorters = [max(sorters, key=lambda m: m.speed)]
-    tiles = []
-    problem = None
-    for machine in equipment[recipe.kind]:
-        for sorter in sorters:
-            for count in range(1, layout.MAX_COUNT + 1):
-                try:
-                    row = layout.estimate(recipe, machine, belt, sorter, station, count)
-                except ValueError as exc:
-                    problem = problem or str(exc)
-                    continue
-                size = sum(row.counts.values())
-                if limit is not None and size > limit:
-                    problem = f"module exceeds the {limit}-building research limit"
-                    continue
-                tiles.append(_Tile(machine, sorter, count, row.capacity / stage.cycles,
-                                   size, row.width * row.height, _power(row.counts)))
-    if not tiles:
-        raise ValueError(f"{recipe.name}: {problem or 'no feasible row'}")
-    return tiles
-
-
-def _max_rate(groups: list[list[_Tile]], budget: int | None, cap: Fraction | None) -> Fraction:
-    if budget is None:
-        if cap is None:
-            raise ValueError("throughput needs a building budget or at least one supply rate")
-        return cap
-    if cap is not None and sum(
-        min(math.ceil(cap / t.output) * t.buildings for t in group) for group in groups
-    ) <= budget:
-        return cap
-
-    # Without a binding input cap, a budget optimum occurs at a whole number
-    # of stamps of a bottleneck tile. All such rates lie on this exact lattice.
-    scale = math.lcm(*(t.output.denominator for group in groups for t in group))
-    costs = [[(int(t.output * scale), t.buildings) for t in group] for group in groups]
-    high = min(max((budget // b) * r for r, b in group) for group in costs)
-    low = 0
-    while low < high:
-        mid = (low + high + 1) // 2
-        total = sum(min(((mid + r - 1) // r) * b for r, b in group) for group in costs)
-        if total <= budget:
-            low = mid
-        else:
-            high = mid - 1
-    if not low:
-        raise ValueError("building budget is too small for one module of each recipe")
-    return Fraction(low, scale)
-
-
-def _frontier(states: Iterable[_Choice]) -> list[_Choice]:
-    """Discard partial plans dominated in both building spend and objective."""
-    by_spend = {}
-    for state in states:
-        spent = state.buildings
-        if spent not in by_spend or state < by_spend[spent]:
-            by_spend[spent] = state
-    best = []
-    for spent in sorted(by_spend):
-        if not best or by_spend[spent] < best[-1]:
-            best.append(by_spend[spent])
+    if best is None:
+        reason = info.first_failure or "no feasible factory found"
+        if info.truncated:
+            raise ValueError(f"no solution found within search budget {info.budget}; first rejection: {reason}")
+        raise ValueError(reason)
+    unused = supplies.keys() - seen_inputs
+    if unused and not info.truncated:
+        raise ValueError(f"{ITEMS[min(unused)]} is not an external input at this depth")
+    info.unobserved_caps = tuple(sorted(unused))
     return best
 
 
-def _choose(groups: list[list[_Tile]], rate: Fraction, objective: str, budget: int | None):
-    options = [_frontier(t.run(rate, objective) for t in group) for group in groups]
-    minimum = sum(group[0].buildings for group in options)
-    if budget is not None and minimum > budget:
-        raise ValueError(f"target requires at least {minimum} buildings; budget is {budget}")
-    # Last entry has the best score; use the independent optima if possible.
-    best = sum((group[-1] for group in options), _Choice())
-    if budget is None or best.buildings <= budget:
-        return best.runs
+def _build(product: int, rate: Fraction, solution: Choice, unit: Plan, belt: Machine, station: str):
+    # All stage and external rates scale linearly with the final product.
+    actual = replace(unit, stages=tuple(replace(s, cycles=s.cycles * rate) for s in unit.stages),
+                     imports={i: n * rate for i, n in unit.imports.items()},
+                     surplus={i: n * rate for i, n in unit.surplus.items()})
+    by_id = {s.recipe.id: s for s in actual.stages}
+    order = {rid: i for i, rid in enumerate(by_id)}
+    modules = []
+    # A group may merge nonconsecutive stages. Only its terminal exports, so
+    # ordering by terminal keeps every external supplier ahead of its consumer.
+    for tile, repeat in sorted(solution.runs, key=lambda run: order[run[0].recipe_ids[-1]]):
+        stages = tuple(by_id[rid] for rid in tile.recipe_ids)
+        stage = stages[-1]
+        args = stage.recipe, tile.machine, belt, tile.sorter, station, tile.count
+        parts = ()
+        if tile.shared is not None:
+            row, design, parts = tile.shared.row, "shared", tile.shared.stages
+        elif tile.variant is not None:
+            from . import spatial
 
-    # Area and power can trade off against building spend across stages. Keep
-    # the non-dominated partial factories instead of imposing per-stage quotas.
-    states = [_Choice()]
-    for group in options:
-        states = _frontier(a + b for a in states for b in group if a.buildings + b.buildings <= budget)
-    return states[-1].runs
+            row = spatial.row(*args, tile.variant, spray=stage.spray)
+            design = "spatial"
+        else:
+            row = layout.row(*args, spray=stage.spray)
+            design = "row"
+        if len(row.buildings) != tile.buildings or row.capacity != tile.capacity:
+            raise ValueError(f"{design} placement differs from its estimated cost or capacity")
+        outputs = stage.recipe.outputs
+        icon = product if product in outputs else next(iter(outputs))
+        modules.append(Module(stages, tile.machine, belt, tile.sorter, tile.count, repeat, row, icon,
+                              tile.power, design, parts))
+    return actual, tuple(modules)
 
 
 def generate(
@@ -292,6 +360,13 @@ def generate(
     use: Iterable[Item] | Item = (),
     caps: Iterable[Item] | Item = (),
     mass_construction: int | None = None,
+    proliferator: int = 0,
+    spray_mode: str = "auto",
+    spray_delivery: str = "auto",
+    spray_recipes: Iterable[int] | int = (),
+    self_spray: bool = False,
+    search: str = "rows",
+    search_budget: int = DEFAULT_SEARCH_BUDGET,
 ) -> Result:
     """Generate blueprints for `rate` products/min (default 60).
 
@@ -301,6 +376,12 @@ def generate(
     building over all placements. For optimize='throughput', omit `rate` and
     provide at least one supply or budget constraint. `use` forces equipment
     and `caps` sets maximum speeds by kind, both within current research.
+
+    `proliferator` 1–3 allows spraying all recipes or the selected recipe IDs.
+    `spray_mode` is extra, speed or auto (including no spray per stage).
+    Proliferator is supplied externally via `spray_delivery` even in raw plans.
+    `search='joint'` also compares alternate recipe graphs and routed layouts.
+    `search_budget` limits graph/mode plans, not the number of buildings.
     """
     if optimize not in OBJECTIVES or station not in STATIONS:
         raise ValueError(f"invalid objective or station: {optimize!r}, {station!r}")
@@ -325,31 +406,20 @@ def generate(
     belt = max(equipment["belt"], key=lambda m: m.speed)
     product = item_id(product)
     supplies = {i: _rate(v) for i, v in _by_id(supply).items()}
-    kwargs = dict(inputs=inputs, imports=frozenset(_ids(imports) | supplies.keys()), recipes=_by_id(recipes))
-    unit = plan(product, Fraction(1), research, **kwargs)
-    for i in supplies:
-        if i not in unit.imports:
-            raise ValueError(f"{ITEMS[i]} is not an external input at this depth")
-    cap = min((v / unit.imports[i] for i, v in supplies.items()), default=None)
     if optimize == "throughput":
         if rate is not None:
             raise ValueError("omit the target rate when optimizing throughput")
+        if budget is None and not supplies:
+            raise ValueError("throughput needs a building budget or at least one supply rate")
+        requested = None
     else:
-        rate = _rate(60 if rate is None else rate)
-        for i, available in supplies.items():
-            needed = unit.imports[i] * rate
-            if needed > available:
-                raise ValueError(f"need {needed}/min of {ITEMS[i]}; supply is {available}/min")
+        requested = _rate(60 if rate is None else rate)
 
-    groups = [_tiles(stage, equipment, belt, station, research.limit, optimize) for stage in unit.stages]
-    if optimize == "throughput":
-        rate = _max_rate(groups, budget, cap)
-    runs = _choose(groups, rate, optimize, budget)
-    actual = plan(product, rate, research, **kwargs)
-    modules = []
-    for stage, (tile, repeat) in zip(actual.stages, runs, strict=True):
-        row = layout.row(stage.recipe, tile.machine, belt, tile.sorter, station, tile.count)
-        outputs = stage.recipe.outputs
-        icon = product if product in outputs else next(iter(outputs))
-        modules.append(Module(stage, tile.machine, belt, tile.sorter, tile.count, repeat, row, icon))
-    return Result(product, rate, research, station, optimize, actual, tuple(modules))
+    policy = SprayPolicy.resolve(proliferator, spray_mode, spray_delivery, spray_recipes, self_spray, station)
+    info = SearchInfo(search, search_budget)
+    plans = unit_plans(product, research, inputs, frozenset(_ids(imports)), supplies,
+                       _by_id(recipes), policy, info)
+    layouts = _Layouts(equipment, belt, station, research.limit, optimize, info)
+    rate, choice, unit = _select(plans, requested, supplies, budget, layouts)
+    actual, modules = _build(product, rate, choice, unit, belt, station)
+    return Result(product, rate, research, station, optimize, actual, modules, policy, info)

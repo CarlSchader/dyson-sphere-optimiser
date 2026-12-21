@@ -65,6 +65,35 @@ class CommandTests(unittest.TestCase):
         self.assertIn("Surplus to remove: Hydrogen 30/min", out)
         self.assertIn("recipe 32", out)
 
+    def test_proliferation_report_includes_external_supply_and_hooks(self):
+        args = ("Circuit Board", "--rate", "500", "--inputs", "raw", "--proliferator", "3",
+                "--spray-mode", "extra", "--spray-recipe", "50", "--format", "report")
+        out = self.run_cli(*args, "--spray-delivery", "box", "--self-spray")
+        self.assertIn("External spray: Proliferator Mk.III", out)
+        self.assertIn("74 net sprays/item", out)
+        self.assertIn("logistics bots", out)
+        self.assertIn("self-spray loop", out)
+        self.assertIn("50:extra", out)
+        self.assertIn("Iron Ore 400/min", out)
+        self.assertIn("Circuit Board 500/min", out)
+        exposed = self.run_cli(*args, "--spray-delivery", "belt", "--self-spray")
+        self.assertIn("selection SW at tile offset", exposed)
+        self.assertIn("spray belt input", exposed)
+        combined = self.run_cli(*args, "--spray-delivery", "belt", "--combine")
+        self.assertEqual(combined.count("spray belt input"), 1)
+        self.assertNotIn("tile offset", combined)
+
+    def test_joint_search_summary_and_bounded_auto(self):
+        result = self.run_cli("Circuit Board", "--rate", "120", "--search", "joint",
+                              "--inputs", "raw", "--format", "report")
+        self.assertIn("Shared factory", result)
+        self.assertIn("not a proven global optimum", result)
+        self.assertIn("1:off, 3:off, 50:off", result)
+        limited = self.run_cli("Gear", "--inputs", "raw", "--proliferator", "2", "--search-budget", "1",
+                               "--spray-mode", "auto", "--format", "report")
+        self.assertIn("plans remain untested", limited)
+        self.assertIn("No spraying selected", limited)
+
     def test_discovery(self):
         self.assertIn("1301 Circuit Board", self.run_cli("--list", "items"))
         self.assertIn("50 Circuit Board", self.run_cli("--list", "recipes"))
@@ -77,7 +106,10 @@ class CommandTests(unittest.TestCase):
                      ("Gear", "--supply", "Iron Ingot"), ("Gear", "--recipe", "Gear=XYZ"),
                      ("Gear", "--supply", "Iron Ingot=50", "--supply", "1101=80"),
                      ("Gear", "--station", "ils", "--research", "early"),
-                     ("Gear", "--station", "none", "--combine")]:
+                     ("Gear", "--station", "none", "--combine"),
+                     ("Gear", "--self-spray"), ("Gear", "--search-budget", "0"),
+                     ("Gear", "--proliferator", "3", "--spray-recipe", "1"),
+                     ("Gear", "--proliferator", "2", "--spray-delivery", "bad")]:
             out, err = io.StringIO(), io.StringIO()
             with self.subTest(args=args), redirect_stderr(err), redirect_stdout(out):
                 with self.assertRaises(SystemExit) as failure:
