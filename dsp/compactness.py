@@ -65,6 +65,8 @@ _SMALL = ((-1, 1, -1, 1),)
 _HUB = ((-3, 3, -2, 2), (-2, 2, -3, 3))
 _BOXES = {
     "assembler": _SMALL, "smelter": _SMALL, "box": _SMALL,
+    # The flat splitter's cross reaches 1.19 m, less than one grid cell.
+    "splitter": ((0, 0, 0, 0),),
     "ils": _HUB, "pls": _HUB, "lab": ((-2, 2, -2, 2),),
     "coater": ((0, 0, -1, 1),), "refinery": ((-1, 1, -3, 2),),
     "chemical": ((-3, -1, -1, 1), (-2, 3, -1, 2)), "collider": ((-4, 3, -2, 2),),
@@ -145,7 +147,9 @@ def _options(result: Result, module: Module, array, dense: bool):
     tested = 0
     roles = _roles(result, module)
     try:
-        for row in candidates(array, warpers=result.warpers, upgrades=result.research.upgrades):
+        variants = (array.compact_rows() if hasattr(array, "compact_rows") else
+                    candidates(array, warpers=result.warpers, upgrades=result.research.upgrades))
+        for row in variants:
             tested += 1
             if row.capacity < module.row.capacity or not (0 < row.width <= MAX_WIDTH and 0 < row.height <= MAX_HEIGHT):
                 continue

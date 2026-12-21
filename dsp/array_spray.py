@@ -1,8 +1,9 @@
-"""Single proliferator supply for an entire multi-arm station array.
+"""One proliferator source feeding up to two transverse coater buses.
 
-The cargo crossings are fixed at x=±11. Run down the first bank at z=1,
-then around the south edge to feed the opposite bank if present. Compact
-arrays use just the eastern crossing and a variable-height approach strip.
+Ordinary array crossings are at x=±11. The first bank is fed southward at
+z=1 with an optional U around the southern edge to feed the second. Compact
+arrays use the east crossing only. Refineries may need a second crossing for
+their internal return belts, separate from the station-facing cargo.
 """
 
 from dataclasses import dataclass
@@ -72,7 +73,7 @@ class Delivery:
             # Divert already coated units to an elevated return over the main
             # path one cell behind the self-coater. West-only banks mirror X.
             x, y, _ = self._loop[0]
-            d = 1 if x > 0 else -1
+            d = 1 if x > self._loop[-1][0] else -1
             pickup = next(i for i in range(first, len(buildings))
                           if buildings[i].x == x and buildings[i].y == y - 1)
             buildings.append(coater(x - 3 * d, y - 1, 90 if d == 1 else 270))
@@ -140,18 +141,32 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
     elif (not 1 <= len(buses) <= 2 or len({x for x, _, _ in buses}) != len(buses)
           or any(abs(x) != 11 or not -15 <= lo <= hi <= 15 for x, lo, hi in buses)):
         raise ValueError("expected one array spray bus per occupied bank")
+    return route(spray, belt, sorter, station=station, reuse_port=reuse_port,
+                 buses=tuple(sorted(buses, reverse=True)), towers=towers, upgrades=upgrades,
+                 clear_y=clear_y if compact else None, turn_y=-19)
+
+
+def route(spray: Spray, belt: Machine, sorter: Machine, *, station: str, reuse_port: int | None,
+          buses: tuple[tuple[int, int, int], ...], towers: tuple[Cell, ...], upgrades: Upgrades,
+          clear_y: int | None, turn_y: int) -> Delivery:
+    """Route ordered crossings for a validated array or recycle-bank head.
+
+    The first bus runs south; an optional second runs north after the U at
+    turn_y. A variable head starts above clear_y, the legacy one at fixed Y.
+    """
     kind = spray.delivery
     if reuse_port is not None and (kind != station or reuse_port not in (0, 1, 2)):
         raise ValueError("array station reuse requires an available north port")
-    buses = sorted(buses, reverse=True)
     x, low, _ = buses[0]
     d = 1 if x > 0 else -1
     dedicated = kind in _HUB and reuse_port is None
-    pitch = max(STATION_PITCH[station], STATION_PITCH.get(kind, 0))
-    if compact:
+    pitch = max(STATION_PITCH.get(station, 0), STATION_PITCH.get(kind, 0))
+    if clear_y is not None:
         # Reserve a level approach above the last coater before ramping, or
         # enough space for the whole second hub and its exclusion radius.
-        y = max(clear_y + 5, pitch) if dedicated else clear_y + 3
+        y = clear_y + (5 if dedicated else 3)
+        if dedicated and station != "none":
+            y = max(y, pitch)
     else:
         y = 30 if dedicated else 20
     stack = upgrades.spray_stack(sorter, kind)
@@ -192,19 +207,20 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
         counts[2313] = 1
         counts[sorter.id] = counts.get(sorter.id, 0) + 1
         rate = min(rate, upgrades.return_rate(sorter, 1, stack) * spray.gross_uses)
+    # An upper belt can end at the last pickup. Preserve the legacy tail on
+    # the fixed-height arrays; variable-height heads end on the pickup itself.
+    tail = int(clear_y is None)
     if len(buses) == 2:
         opposite, _, high = buses[1]
-        path.extend([(x, -19, 1), (opposite, -19, 1), (opposite, high + 1, 1)])
+        path.extend([(x, turn_y, 1), (opposite, turn_y, 1), (opposite, high + tail, 1)])
     else:
-        # The upper supply belt can end at the final coater's pickup node,
-        # as in game exports. Preserve the legacy tail on non-compact stamps.
-        path.append((x, low if compact else low - 1, 1))
+        path.append((x, low - tail, 1))
     path = tuple(path)
     counts[belt.id] = _length(path) + (_length(loop) if loop else 0)
     poles = ()
     if source or box or loop:
-        if compact:
-            site = (8, y + 1) if box and not loop else (4, y - 2)
+        if clear_y is not None:
+            site = (x - 3, y + 1) if box and not loop else (x - 7, y - 2)
             poles = _compact_power(site, towers, clear_y)
         else:
             poles = _power(8 * d if box and not loop else 4 * d, dedicated, towers)
@@ -215,9 +231,20 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
     sx, sy = source or (0, 0)
     left = min(min(bus[0] for bus in buses) - 2, min(0, sx) - 5)
     right = max(max(bus[0] for bus in buses) + 3, max(0, sx) + pitch - 5)
-    if compact:
-        bottom = min(low, -5)
-        top = max(max(p[1] for p in path + loop) + 2, bottom + sy + pitch)
+    if clear_y is not None:
+        bottom = min(min(p[1] for p in path), -5)
+        hub_span = sy if station != "none" else 0
+        top = max(max(p[1] for p in path + loop) + 2, bottom + hub_span + pitch)
+        if station == "none":
+            # The first bus can be as close as x=2. The source, its supply
+            # loop and tower can lie west of the production belt entrances.
+            left = min(0, min(p[0] for p in path + loop) - 1,
+                       *(u - 1 for u, _ in poles))
+            if source:
+                left = min(left, sx - 5)
+            if box:
+                left = min(left, box[0] - 2)
+            right = max(max(bus[0] for bus in buses) + 3, left + pitch)
         if source:
             top = max(top, sy + 5)
         if box:

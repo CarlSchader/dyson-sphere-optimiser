@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import replace
 from itertools import combinations
 from math import ceil, hypot, sqrt
 from typing import TYPE_CHECKING
 
-from .catalog import MACHINES
+from .catalog import ITEMS, MACHINES
 from .codec import MAX_BUILDINGS, Building, bounds
 from .delivery import spray_port
 from .stations import STATION_PITCH
@@ -22,6 +23,12 @@ if TYPE_CHECKING:
 MAX_WIDTH = 480
 MAX_HEIGHT = 84
 _TOO_LARGE = "combined rows do not fit the equatorial area; use separate blueprints"
+
+
+def startup_port(x: int, y: int, item: int, yaw: float) -> str:
+    """Label the one-time inlet by the side from which to feed it."""
+    side = ("south", "west", "north", "east")[round(yaw / 90) % 4]
+    return f"startup belt input ({x},{y}): {ITEMS[item]} [{item}] from {side} (one-time)"
 
 
 def _copy(b: Building, dx: int, dy: int, base: int) -> Building:
@@ -56,7 +63,7 @@ def pack(modules: Iterable[Module], limit: int | None) -> list[Building]:
         hubs = [b for b in row.buildings if b.item in (2103, 2104)]
         # The host emits production hubs first; an auxiliary spray hub can be
         # either kind. Its presence alone does not connect a belt-only factory.
-        service_ports = ("spray belt input ", "warper belt input ")
+        service_ports = ("spray belt input ", "warper belt input ", "startup belt input ")
         if (not hubs or any(not port.startswith(service_ports) for port in row.ports)
                 or (station is not None and station != hubs[0].item)):
             raise ValueError("combined blueprint requires all ILS or all PLS production rows")
@@ -118,6 +125,31 @@ def pack(modules: Iterable[Module], limit: int | None) -> list[Building]:
     return result
 
 
+def _seed_inlets(buildings):
+    """Trace each seed merger's non-priority inlet back to its first belt.
+
+    The internal gross-discharge lane can also have an unattached first
+    tile bearing the loop item's signal. It ends at a split, not a merger.
+    """
+    previous = {}
+    incoming = defaultdict(list)
+    for i, b in enumerate(buildings):
+        if 2000 < b.item < 2010 and b.output >= 0:
+            if buildings[b.output].item == 2020:
+                incoming[b.output].append(i)
+            else:
+                previous[b.output] = i
+    for junction, edges in incoming.items():
+        if len(edges) != 2:
+            continue
+        secondary = [i for i in edges if not buildings[junction].params[buildings[i].output_to_slot]]
+        if len(secondary) == 1:
+            i = secondary[0]
+            while i in previous:
+                i = previous[i]
+            yield i
+
+
 def packed_ports(modules: Iterable[Module], limit: int | None) -> tuple[str, ...]:
     """Locate open service belts relative to the combined selection's SW cell."""
     modules = tuple(modules)
@@ -128,12 +160,15 @@ def packed_ports(modules: Iterable[Module], limit: int | None) -> tuple[str, ...
     # Check actual edges rather than parsing row descriptions. In particular a
     # distributor-fed belt has no input link, but does have an incoming sorter.
     targets = {b.output for b in buildings}
+    starters = set(_seed_inlets(buildings)) if any(b.item == 2020 for b in buildings) else set()
     ports = []
     for i, b in enumerate(buildings):
         if not 2000 < b.item < 2010 or not b.params or b.input != -1 or i in targets:
             continue
         x, y = round(b.x) - x0, round(b.y) - y0
-        if b.params[0] == WARPER:
+        if i in starters:
+            ports.append(startup_port(x, y, b.params[0], b.yaw))
+        elif b.params[0] == WARPER:
             ports.append(warper_port(x, y, b.yaw))
         elif b.params[0] in (1141, 1142, 1143):
             ports.append(spray_port(x, y, b.params[0]))
