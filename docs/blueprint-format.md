@@ -8,11 +8,11 @@ The exporter has no third-party runtime dependencies. It targets catalog version
   UTF-8 percent-escaped title and description. The body is Base64 of a gzip
   stream with zero modification time. The uppercase MD5F **file checksum**
   covers the header, opening quote and Base64, excluding the closing quote.
-- Little-endian version 1 payload, one equatorial area (200 segments), centered
-  cursor, zero-based building indices and `-1` for absent links. Both ends of
-  each sorter contribute to the bounding box. Normalization moves the entire
-  row by integer cells, preserving fractional sockets. No foundations or
-  terrain changes are included.
+- Little-endian version 1 payload with zero-based building indices and `-1`
+  for absent links. The default is a single equatorial area (200 segments)
+  with a centered cursor. Both ends of each sorter contribute to the bounding
+  box. Single-area normalization moves the layout by integer cells, preserving
+  fractional sockets. No foundations or terrain changes are included.
 - Each building has a 61-byte record followed by signed 32-bit parameters.
   Belt links point downstream; the first belt leaving a station references its
   source as well. Sorters reference both endpoints. `dsp/stations.py` fills
@@ -47,6 +47,50 @@ Mass Construction limit prevents one paste, use the individual blueprints.
 Modules exchange cargo via stations; a shared module may also transfer items
 internally via belts or sorters. Connect each module's power network to your
 grid; combining does not build inter-module power lines.
+
+## Latitude and multi-area pizza slices
+
+A single-area blueprint stores the band's longitude segment count, not a
+specific latitude or hemisphere. For example, an 800-cell parallel uses
+**160 segments**. `encode(..., segments=160)` marks the area accordingly;
+it does not adapt machine and belt geometry. Use [latitude-aware placement](latitude.md)
+to fit the layout and place its cursor on the reported row.
+
+`encode_slice` takes an already fitted sector and a sequence of placements.
+Each placement is a band index (equator first), integer east and north
+offsets from the band's southwest cell, and a list of buildings whose links
+are local to that stamp. The encoder translates both endpoints together,
+retains yaw in either hemisphere, and rebases links by the number of preceding
+buildings. It does **not** recenter individual stamps, reflect the southern
+layout or join belts across a tropic. Empty bands stay in the area table.
+
+The native table is ordered south to north. Its widest, equatorial area is
+both the primary area and cursor target: first for north, last for south.
+The cursor is on the **western boundary at the equator**. For 20 wedges per
+hemisphere, move the cursor by 50 small equatorial cells for the next paste,
+not by the 51 positions in the inclusive selection. Use a common major grid
+meridian. All bands share this western edge, so both `tropicAnchor` and
+`anchorLocalOffsetX` are zero. Each child references its equatorward neighbor.
+
+| Band (equator first) | Segments | Selection width × height | North Y anchor | South Y anchor |
+|---|---:|---:|---:|---:|
+| Equatorial root | 200 | 51 × 81 | 0 | 0 |
+| Second | 160 | 41 × 50 | 81 | −50 |
+| Third | 120 | 31 × 25 | 50 | −25 |
+| Fourth | 100 | 26 × 25 | 25 | −25 |
+
+The root includes one **empty equator row**. Northern root placements therefore
+start at local Y 1. The southern root starts on planet row −80 and its cursor
+is at local Y 80. A full 20-slice sector selects 51 × 181 positions, including
+these shared boundaries. The 40-slice variant stops after the third band.
+
+The area fields follow the [published binary format](https://github.com/dsp-workshop/blueprint/blob/main/docs/format.md).
+Header and anchor conventions were checked against the
+[1/20 boundary template](https://www.dysonsphereblueprints.com/blueprints/factory-pizza-pie-1-20th-boundary-template),
+[common sector sizes](https://www.dysonsphereblueprints.com/blueprints/factory-common-pizza-slice-sizes),
+[a southern example](https://www.dysonsphereblueprints.com/blueprints/factory-1-40th-pizza-slice-carbon-nanotubes-5400pm)
+and multi-band game exports in the MIT-licensed direvus collection. Only
+format facts are used; these examples are not inputs to the layout solver.
 
 ## Priority returns and one-time startup
 
@@ -159,7 +203,9 @@ Run from the project root with Node.js 22+ and npm. This example pins
 `--research late --search rows` to check a combined three-row factory;
 omit both flags for joint search with all research. The independent reader
 verifies the checksum, payload, connections and placement. It is not an
-in-game test or a simulation of drone traffic or terrain.
+in-game test or a simulation of drone traffic or terrain. The example uses a
+single-area paste: `decodeBlueprint` also reads multi-area records, whereas
+`blueprintToFactory` needs each area projected and reindexed separately.
 
 ```sh
 (

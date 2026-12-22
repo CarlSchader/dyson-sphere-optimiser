@@ -1,11 +1,15 @@
-"""Write a single equatorial DSP factory blueprint. See docs/blueprint-format.md."""
+"""Write native single-band and multi-area DSP factory blueprints."""
 
 import base64
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 import gzip
 import math
 import struct
+from typing import NamedTuple
 from urllib.parse import quote
+
+from .planet import BANDS, Pizza, pizza_spec
 
 
 @dataclass(slots=True)
@@ -40,8 +44,8 @@ _RECORD = struct.Struct("<ib8f2h2i6b3h")
 MAX_BUILDINGS = 1_048_576
 
 
-def bounds(buildings: list[Building]) -> tuple[int, int, int, int]:
-    """Validate the layout and return encoded origin x/y and selection width/height."""
+def _extents(buildings: Sequence[Building]) -> tuple[float, float, float, float]:
+    """Check references against this stamp, not the eventual combined list."""
     if not 1 <= len(buildings) <= MAX_BUILDINGS:
         raise ValueError(f"expected 1 to {MAX_BUILDINGS} buildings")
     left = right = buildings[0].x
@@ -60,6 +64,12 @@ def bounds(buildings: list[Building]) -> tuple[int, int, int, int]:
         left, right = min(left, b.x, x2), max(right, b.x, x2)
         bottom, top = min(bottom, b.y, y2), max(top, b.y, y2)
 
+    return left, bottom, right, top
+
+
+def bounds(buildings: Sequence[Building]) -> tuple[int, int, int, int]:
+    """Validate the layout and return encoded origin x/y and selection width/height."""
+    left, bottom, right, top = _extents(buildings)
     # Only translate by whole cells: rounding individual positions would move ports.
     x0, y0 = math.floor(left), math.floor(bottom)
     w, h = math.ceil(right) - x0 + 1, math.ceil(top) - y0 + 1
@@ -68,24 +78,56 @@ def bounds(buildings: list[Building]) -> tuple[int, int, int, int]:
     return x0, y0, w, h
 
 
-def _payload(buildings: list[Building]) -> bytes:
-    x0, y0, w, h = bounds(buildings)
-    data = bytearray(struct.pack("<7iB", 1, w // 2, h // 2, 0, w, h, 0, 1))
-    data.extend(struct.pack("<bb6h", 0, -1, 0, 200, 0, 0, w, h))
-    data.extend(struct.pack("<i", len(buildings)))
-    for i, b in enumerate(buildings):
-        data.extend(_RECORD.pack(
-            i, 0, b.x - x0, b.y - y0, b.z,
-            (b.x if b.x2 is None else b.x2) - x0,
-            (b.y if b.y2 is None else b.y2) - y0,
-            b.z if b.z2 is None else b.z2,
-            b.yaw, b.yaw if b.yaw2 is None else b.yaw2,
-            b.item, b.model, b.output, b.input, b.output_to_slot, b.input_from_slot,
-            b.output_from_slot, b.input_to_slot, b.output_offset, b.input_offset,
-            b.recipe, b.filter_id, len(b.params),
-        ))
-        if b.params:
-            data.extend(struct.pack(f"<{len(b.params)}i", *b.params))
+class _Area(NamedTuple):
+    segments: int
+    width: int
+    height: int
+
+
+_Stamp = tuple[int, int, int, Sequence[Building]]  # area, x offset, y offset, local records
+
+
+def _payload(areas: Sequence[_Area], root: int, cursor: tuple[int, int],
+             stamps: Iterable[_Stamp]) -> bytes:
+    height = sum(a.height for a in areas)
+    data = bytearray(struct.pack("<7iB", 1, *cursor, root, areas[root].width, height, root, len(areas)))
+    # Native area indices increase south to north. Each child is anchored to
+    # its equatorward parent along the same meridian, not centered within it.
+    for i, area in enumerate(areas):
+        if i < root:
+            parent, dy = i + 1, -area.height
+        elif i > root:
+            parent, dy = i - 1, areas[i - 1].height
+        else:
+            parent, dy = -1, 0
+        data.extend(struct.pack("<bb6h", i, parent, 0, area.segments, 0, dy, area.width, area.height))
+
+    count_offset = len(data)
+    data.extend(bytes(4))
+    base = 0
+    for area_index, dx, dy, buildings in stamps:
+        if base + len(buildings) > MAX_BUILDINGS:
+            raise ValueError(f"blueprint exceeds {MAX_BUILDINGS} buildings")
+        # Keep the original single-area subtraction, including signed zero.
+        x0, y0 = -dx, -dy
+        for i, b in enumerate(buildings, base):
+            data.extend(_RECORD.pack(
+                i, area_index, b.x - x0, b.y - y0, b.z,
+                (b.x if b.x2 is None else b.x2) - x0,
+                (b.y if b.y2 is None else b.y2) - y0,
+                b.z if b.z2 is None else b.z2,
+                b.yaw, b.yaw if b.yaw2 is None else b.yaw2,
+                b.item, b.model, -1 if b.output == -1 else base + b.output,
+                -1 if b.input == -1 else base + b.input,
+                b.output_to_slot, b.input_from_slot, b.output_from_slot, b.input_to_slot,
+                b.output_offset, b.input_offset, b.recipe, b.filter_id, len(b.params),
+            ))
+            if b.params:
+                data.extend(struct.pack(f"<{len(b.params)}i", *b.params))
+        base += len(buildings)
+    if not base:
+        raise ValueError('blueprint needs at least one building')
+    struct.pack_into('<i', data, count_offset, base)
     return bytes(data)
 
 
@@ -124,8 +166,8 @@ def _checksum(data: bytes) -> str:
     return struct.pack("<4I", *state).hex().upper()
 
 
-def encode(buildings: list[Building], title: str, icon: int, description: str = "") -> str:
-    """Return a reproducible, clipboard-ready string without changing the layout."""
+def _encode(areas: Sequence[_Area], root: int, cursor: tuple[int, int], stamps: Iterable[_Stamp],
+            title: str, icon: int, description: str) -> str:
     if not isinstance(title, str) or not isinstance(description, str):
         raise ValueError("blueprint title and description must be text")
     if type(icon) is not int or not 0 <= icon <= 0x7FFFFFFF:
@@ -137,10 +179,66 @@ def encode(buildings: list[Building], title: str, icon: int, description: str = 
     if len(header) >= 32768:
         raise ValueError("blueprint title or description too long")
     try:
-        payload = _payload(buildings)
+        payload = _payload(areas, root, cursor, stamps)
     except (struct.error, OverflowError, TypeError) as exc:
         raise ValueError(f"invalid blueprint building data: {exc}") from exc
     body = base64.b64encode(gzip.compress(payload, compresslevel=6, mtime=0)).decode("ascii")
     # The opening quote participates in the checksum; the closing one does not.
     text = f'{header}"{body}'
     return f'{text}"{_checksum(text.encode("ascii"))}'
+
+
+def encode(buildings: list[Building], title: str, icon: int, description: str = "", *,
+           segments: int = 200) -> str:
+    """Encode a centered, single-band layout using its native longitude segments."""
+    if type(segments) is not int or not any(b.segments == segments for b in BANDS):
+        raise ValueError('unknown standard-planet longitude segment count')
+    try:
+        x0, y0, w, h = bounds(buildings)
+    except (TypeError, OverflowError) as exc:
+        raise ValueError(f'invalid blueprint building data: {exc}') from exc
+    return _encode([_Area(segments, w, h)], 0, (w // 2, h // 2),
+                   [(0, -x0, -y0, buildings)], title, icon, description)
+
+
+def _slice_stamps(spec: Pizza, placements: Iterable[_Stamp]) -> Iterable[_Stamp]:
+    north = spec.hemisphere == 'north'
+    for index, dx, dy, buildings in placements:
+        if type(index) is not int or not 0 <= index < len(spec.bands):
+            raise ValueError('invalid pizza band index')
+        if type(dx) is not int or type(dy) is not int:
+            raise ValueError('pizza offsets must be whole grid cells')
+        if not isinstance(buildings, Sequence) or isinstance(buildings, (str, bytes)):
+            raise ValueError('pizza stamp must be a sequence of buildings')
+        if not buildings:
+            continue
+        band = spec.bands[index]
+        left, bottom, right, top = _extents(buildings)
+        if not (left + dx >= 0 and right + dx < band.width
+                and bottom + dy >= 0 and top + dy <= band.height - 1):
+            raise ValueError(f'building or endpoint outside pizza band {index}')
+        wire_index = index if north else len(spec.bands) - 1 - index
+        # Northern band 0 starts at planet row +1. Its wire area starts at
+        # the empty shared equator, whereas the south band's origin is -80.
+        yield wire_index, dx, dy + int(north and index == 0), buildings
+
+
+def encode_slice(spec: Pizza, placements: Iterable[_Stamp], title: str, icon: int,
+                 description: str = '') -> str:
+    """Encode one pre-fitted sector with the cursor on its western equator corner.
+
+    Each placement is (equator-first band index, x, y, buildings). Offsets
+    are measured east and north from the band's southwest cell. Links are
+    local to each stamp. Neither hemisphere reflects nor recenters its poses.
+    """
+    if not isinstance(spec, Pizza) or spec != pizza_spec(spec.slices, spec.hemisphere):
+        raise ValueError('expected a standard pizza sector specification')
+    # Include both bounding meridians and the equator in the selection, even
+    # if some or all of a band's occupiable rows are empty.
+    areas = [_Area(b.segments, b.width + 1, b.height + int(b.index == 0)) for b in spec.bands]
+    root = 0
+    if spec.hemisphere == 'south':
+        areas.reverse()
+        root = len(areas) - 1
+    cursor = (0, areas[root].height - 1 if spec.hemisphere == 'south' else 0)
+    return _encode(areas, root, cursor, _slice_stamps(spec, placements), title, icon, description)
