@@ -685,3 +685,7 @@ for other modules capacity is recipe cycles/min per stamp.
 Invalid or infeasible requests raise `ValueError`. For a command outside the
 checkout, install with `python -m pip install .` in a virtual environment and
 use `dsp-opt` instead of `python -m dsp`. Run the tests with `python -m unittest`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
