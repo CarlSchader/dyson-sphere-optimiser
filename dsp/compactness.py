@@ -151,6 +151,15 @@ def _options(result: Result, module: Module, array, dense: bool):
                     candidates(array, warpers=result.warpers, upgrades=result.research.upgrades))
         for row in variants:
             tested += 1
+            original = None
+            if result.latitude is not None:
+                from .lat_layout import fit_centered
+
+                original = row
+                try:
+                    row = fit_centered(original, result.latitude)
+                except ValueError:
+                    continue  # Never replace a viable stamp with an invalid fold.
             if row.capacity < module.row.capacity or not (0 < row.width <= MAX_WIDTH and 0 < row.height <= MAX_HEIGHT):
                 continue
             if row.width * row.height > module.row.width * module.row.height:
@@ -174,7 +183,7 @@ def _options(result: Result, module: Module, array, dense: bool):
                     continue
                 # Only belts and Tesla towers may differ in quantity. Both draw
                 # zero kW; preserving all other settings preserves working power.
-                replacement = replace(module, row=row)
+                replacement = replace(module, row=row, original_row=original)
                 if _roles(result, replacement) != roles:
                     continue
             except (ValueError, IndexError, KeyError):

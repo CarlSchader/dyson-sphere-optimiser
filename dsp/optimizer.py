@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
-from . import layout
+from . import layout, planet
 from .allocation import NO_FEEDS, Choice, Factory, Family, SprayFeeds, Tile
 from .catalog import (
     AUX_MACHINES, ITEMS, MACHINES, MASS_LIMITS, RESEARCH, STATION_SLOTS, Machine, Recipe, Research, item_id,
@@ -22,6 +22,7 @@ from .warpers import POLICIES as WARPERS
 
 if TYPE_CHECKING:
     from .compactness import Compaction
+    from .pizza import Placement
     from .shared import Part
     from .station_flow import StationFlow
 
@@ -74,6 +75,8 @@ class Module:
     parts: tuple[Part, ...] = ()
     lab_layers: tuple[int, ...] = ()  # height at each horizontal base; count includes every layer
     array_lines: int = 0  # separate production lines sharing one hub, per array stamp
+    segments: int | None = 200  # None means placement-only within a multi-area slice
+    original_row: layout.Row | None = field(default=None, repr=False, compare=False)
 
     @property
     def stage(self) -> Stage:
@@ -88,8 +91,10 @@ class Module:
 
     @property
     def blueprint(self) -> str:
+        if self.segments is None:
+            raise ValueError("pizza modules require the complete wedge; use result.combined_blueprint()")
         name = f"{ITEMS[self.icon]} factory" if self.parts else f"{self.stage.recipe.name} x{self.count}"
-        return encode(self.row.buildings, name, self.icon)
+        return encode(self.row.buildings, name, self.icon, segments=self.segments)
 
 
 @dataclass(frozen=True)
@@ -109,6 +114,19 @@ class Result:
     compaction: tuple[Compaction, ...] = ()
     startup: str = "manual"
     auto_feeds: SprayFeeds | None = None  # only for automatic station-throughput delivery
+    latitude: planet.Latitude | None = None
+    pizza: planet.Pizza | None = None
+    placements: tuple[Placement, ...] = ()
+
+    @property
+    def hemisphere_rate(self) -> Fraction | None:
+        """Total if the selected slice is repeated around its hemisphere."""
+        return self.rate * self.pizza.slices if self.pizza else None
+
+    @property
+    def planet_rate(self) -> Fraction | None:
+        """Projection assuming equal production from the opposite hemisphere."""
+        return self.rate * (2 * self.pizza.slices) if self.pizza else None
 
     @property
     def seeds(self) -> Counter[int]:
@@ -146,6 +164,10 @@ class Result:
 
     @property
     def footprint(self) -> int:
+        if self.pizza is not None:
+            # The allocator scores nominal repeat rectangles. Occupied
+            # envelopes and rotations in the actual slice can differ.
+            return sum(p.tile.footprint for p in self.placements)
         return sum(m.repeat * m.row.width * m.row.height for m in self.modules)
 
     @property
@@ -156,12 +178,39 @@ class Result:
     def spray_rate(self) -> Fraction:
         return sum((s.spray_rate for s in self.plan.stages), Fraction(0))
 
-    def combined_blueprint(self) -> str:
-        """Pack a small station-connected factory in one paste, or raise ValueError."""
+    def _original_modules(self) -> tuple[Module, ...]:
+        # Refit the entire packed selection at once; never scale an already
+        # latitude-adjusted module a second time or reuse its standalone Y.
+        return tuple(replace(m, row=m.original_row) if m.original_row else m for m in self.modules)
+
+    def _packed_buildings(self):
         from .packing import pack
 
-        buildings = pack(self.modules, self.research.limit)
-        return encode(buildings, ITEMS[self.product], self.product)
+        buildings = pack(self._original_modules(), self.research.limit)
+        if self.latitude is not None:
+            from .lat_layout import fit_centered
+            from .codec import bounds
+
+            _, _, width, height = bounds(buildings)
+            raw = layout.Row(width, height, self.rate, dict(self.counts), buildings, ())
+            try:
+                fitted = fit_centered(raw, self.latitude)
+            except ValueError as exc:
+                raise ValueError(f"combined factory does not fit this latitude: {exc}; "
+                                 "omit --combine to use separate stamps") from None
+            return fitted.buildings
+        return buildings
+
+    def combined_blueprint(self) -> str:
+        """Pack one station factory, or export the complete multi-area pizza slice."""
+        if self.pizza is not None:
+            from .codec import encode_slice
+
+            stamps = [(p.band, p.x, p.y, p.row.buildings) for p in self.placements]
+            title = f"{ITEMS[self.product]} 1/{self.pizza.slices} {self.pizza.hemisphere}"
+            return encode_slice(self.pizza, stamps, title, self.product)
+        segments = self.latitude.segments if self.latitude else 200
+        return encode(self._packed_buildings(), ITEMS[self.product], self.product, segments=segments)
 
 
 def _rate(value: Rate) -> Fraction:
@@ -270,6 +319,9 @@ class _Layouts:
     auto_sources: bool
     building_budget: int | None
     startup: str
+    latitude: planet.Latitude | None
+    sector: planet.Pizza | None
+    pizza_cache: object | None = None
     cache: dict[tuple, Family] = field(default_factory=dict)
 
     @property
@@ -320,7 +372,8 @@ class _Layouts:
         spray = next((s.spray for s in stages if s.spray and s.spray.needs_supply(s.recipe)), None)
         yield spray.delivery if spray else None
         if self.auto_sources and spray:
-            yield "belt"
+            if self.sector is None:
+                yield "belt"
             if {86, 122} <= self.research.recipes:
                 yield "box"
 
@@ -342,6 +395,7 @@ class _Layouts:
     def materialize(self, tile: Tile, terminal: Stage) -> layout.Row:
         if tile.fitted is not None:
             return tile.fitted
+        terminal = _delivered(terminal, tile.delivery)
         args = terminal.recipe, tile.machine, self.belt, tile.sorter, self.station, tile.count
         if tile.shared is not None:
             row = tile.shared.row
@@ -357,10 +411,32 @@ class _Layouts:
         if self.warpers != "none" and row.counts.get(2104) and not getattr(tile.array, "warpers_fitted", False):
             from .warpers import fit
 
-            row = fit(row, self.warpers, self.belt, tile.sorter, self.research)
+            serviced = fit(row, self.warpers, self.belt, tile.sorter, self.research)
+            if self.sector and self.warpers == "auto" and serviced.ports:
+                # A wedge cannot rely on an exposed warper inlet.
+                serviced = fit(row, "box", self.belt, tile.sorter, self.research)
+            row = serviced
         return row
 
     def _check(self, tile: Tile, estimate: layout.Estimate, stages: tuple[Stage, ...]) -> Tile:
+        if self.latitude is None:
+            return self._services(tile, estimate, stages)
+        from .lat_layout import fit_centered, may_fit_centered
+
+        if not may_fit_centered(estimate, self.latitude):
+            raise ValueError("stamp would cross a latitude band boundary")
+        if tile.array is not None:
+            from .lat_screen import may_fit_array
+
+            if not may_fit_array(tile.array, self.latitude):
+                raise ValueError("array exceeds the available latitude or station clearance")
+        tile = self._services(tile, estimate, stages)
+        row = fit_centered(self.materialize(tile, stages[-1]), self.latitude)
+        if row.width != tile.width or row.height != tile.height:
+            tile = replace(tile, width=row.width, height=row.height, footprint=row.width * row.height)
+        return tile
+
+    def _services(self, tile: Tile, estimate: layout.Estimate, stages: tuple[Stage, ...]) -> Tile:
         if self.max_stations is not None and tile.stations > self.max_stations:
             raise ValueError(f"stamp needs {tile.stations} stations; station limit is {self.max_stations}")
         if self.limit is not None and tile.buildings > self.limit:
@@ -379,7 +455,7 @@ class _Layouts:
         # needs materializing in that case. External service must be priced.
         if not needs_fit(estimate, self.warpers, items, spray):
             return tile
-        if tile.shared is None and tile.array is None:
+        if self.sector is None and tile.shared is None and tile.array is None:
             extra = regular_belts(estimate, self.warpers, items, spray, self.station)
             if extra is not None:
                 if self.limit is not None and tile.buildings + extra > self.limit:
@@ -389,11 +465,12 @@ class _Layouts:
         if self.limit is not None and len(row.buildings) > self.limit:
             raise ValueError(f"warper delivery exceeds the {self.limit}-building research limit")
         return replace(tile, buildings=len(row.buildings), footprint=row.width * row.height,
+                       width=row.width, height=row.height,
                        power=tile.power + _base_power(row.counts) - _base_power(estimate.counts),
                        fitted=row if tile.shared is not None else None)
 
     def _single_tiles(self, stage: Stage, machine: Machine, sorter: Machine):
-        multi = self.max_stations is not None and self.info.method == "joint"
+        multi = (self.max_stations is not None or self.sector is not None) and self.info.method == "joint"
         if stage.feedback:
             from . import refinery
 
@@ -411,10 +488,22 @@ class _Layouts:
         if multi:
             from . import arrays
 
-            for array in arrays.candidates(stage.recipe, machine, self.belt, sorter, self.station,
-                                           spray=stage.spray, upgrades=self.upgrades, limit=self.limit,
-                                           max_lab_height=self.max_lab_height, warpers=self.warpers):
-                yield array.count, None, array.lab_layers, array.estimate, array
+            for service in self._array_services(stage):
+                for array in arrays.candidates(stage.recipe, machine, self.belt, sorter, self.station,
+                                               spray=stage.spray, upgrades=self.upgrades, limit=self.limit,
+                                               max_lab_height=self.max_lab_height, warpers=service):
+                    yield array.count, None, array.lab_layers, array.estimate, array
+
+    def _array_services(self, stage: Stage):
+        if self.sector and self.warpers == "auto" and self.station == "ils":
+            yield "ils"  # keep a slot free instead of offering an exposed warper belt
+            cargo = stage.inputs.keys() | stage.outputs.keys()
+            if stage.spray and stage.spray.needs_supply(stage.recipe) and stage.spray.delivery == "ils":
+                cargo.add(stage.spray.item)
+            if len(cargo - {1210}) >= 5 and {86, 122} <= self.research.recipes:
+                yield "box"
+        else:
+            yield self.warpers
 
     def _proposals(self, stage: Stage):
         recipe = stage.recipe
@@ -438,7 +527,8 @@ class _Layouts:
                         tile = Tile(machine, sorter, count, row.capacity, sum(row.counts.values()),
                                     row.width * row.height, power, (recipe.id,), variant, lab_layers=layers,
                                     stations=stations, delivery=source, array=array,
-                                    auto_feeds=self._auto_feeds(source, stations, regular))
+                                    auto_feeds=self._auto_feeds(source, stations, regular),
+                                    width=row.width, height=row.height)
                         if stage.feedback:
                             self.info.refineries += 1
                         elif array is not None:
@@ -452,6 +542,47 @@ class _Layouts:
     def _price(self, tile, extra=0):
         return tile.price(self.objective, station_cap=self.max_stations is not None, extra=extra)
 
+    def _centered_single(self, stage: Stage, target: Fraction | None) -> Family:
+        """Fit in optimistic score order when no other stamp shares our caps.
+
+        A service can add buildings, power or area and a fit can enlarge the
+        pitch. Neither can increase capacity. Re-price physically valid stamps
+        and stop only when the next bound cannot improve the winner.
+        """
+        def score(tile):
+            if self.limit is not None and tile.buildings > self.limit:
+                return None
+            limits = []
+            if target is not None:
+                limits.append(target)
+            if self.max_stations is not None:
+                limits.append(tile.capacity * (self.max_stations // tile.stations))
+            if self.building_budget is not None:
+                limits.append(tile.capacity * (self.building_budget // tile.buildings))
+            # With no limit we only need a witness for the unbounded-plan check.
+            cycles = min(limits, default=tile.capacity)
+            if not cycles or (self.objective != "throughput" and cycles < target):
+                return None
+            return -cycles, tile.run(cycles, self.objective, station_cap=self.max_stations is not None)
+
+        ranked = [(bound, t, row, trial) for t, row, trial in self._proposals(stage)
+                  if (bound := score(t)) is not None]
+        best = winner = problem = None
+        for bound, tile, row, trial in sorted(ranked, key=lambda p: p[0]):
+            if best is not None and bound >= best:
+                break
+            try:
+                tile = self._check(tile, row, (trial,))
+            except ValueError as exc:
+                problem = problem or str(exc)
+                continue
+            actual = score(tile)
+            if actual is not None and (best is None or actual < best):
+                best, winner = actual, tile
+        if winner is None:
+            raise ValueError(f"{stage.recipe.name}: {problem or 'no stamp within the selected limits'}")
+        return Family([winner])
+
     def single(self, stage: Stage) -> Family:
         proposals = self._proposals(stage)
         # A fitted, no-slower stamp with the same resources and a better score
@@ -459,7 +590,10 @@ class _Layouts:
         # cells per ILS (plus a depot, distributor and arm for box); they can
         # never shrink the footprint or reduce power. Use these lower bounds
         # before expensive physical port fitting. Do not prune on estimates alone.
-        prune = self.max_stations is not None or self.warpers in ("belt", "box")
+        # A narrower or rotated alternative can fit a wedge when a cheaper
+        # equal-area stamp cannot. Its packer handles geometric dominance.
+        prune = self.sector is None and (self.latitude is not None or self.max_stations is not None
+                                         or self.warpers in ("belt", "box"))
         if prune:
             proposals = sorted(proposals, key=lambda p: (-p[0].capacity, self._price(p[0])))
         best = {}
@@ -508,7 +642,7 @@ class _Layouts:
                 tile = Tile(part.machine, part.sorter, part.count, row.capacity, len(row.buildings),
                             row.width * row.height, candidate.power_kw, group.recipe_ids,
                             shared=candidate, stations=stations, delivery=source,
-                            auto_feeds=self._auto_feeds(source, stations))
+                            auto_feeds=self._auto_feeds(source, stations), width=row.width, height=row.height)
                 try:
                     tiles.append(self._check(tile, row, stages))
                 except ValueError:
@@ -516,7 +650,7 @@ class _Layouts:
         self.info.shared += len(tiles)
         return Family(tiles)
 
-    def factory(self, unit: Plan) -> Factory:
+    def groups(self, unit: Plan, target: Fraction | None) -> list[tuple[tuple[int, ...], Fraction, Family]]:
         if self.startup != "manual" and not any(stage.feedback for stage in unit.stages):
             raise ValueError("--startup requires a running feedback recipe selected with --recipe")
         if self.warpers not in ("none", "auto") and self.station != "ils":
@@ -532,10 +666,23 @@ class _Layouts:
             if len(unit.stages) > self.max_stations * max_group:
                 raise ValueError("too many recipe stages for the station limit")
         groups = []
+        # With a single stage the complete limits apply to its own repetitions.
+        # Otherwise only optimize a stage in isolation when there is no shared
+        # resource to trade off; retain every useful option under joint caps.
+        independent = self.latitude is not None and (
+            len(unit.stages) == 1 or self.max_stations is None and self.building_budget is None)
         for i, stage in enumerate(unit.stages):
-            key = stage.recipe.id, stage.spray
+            demand = stage.cycles * target if independent and target is not None else None
+            key = stage.recipe.id, stage.spray, independent, demand
             if key not in self.cache:
-                self.cache[key] = self.single(stage)
+                if independent:
+                    try:
+                        self.cache[key] = self._centered_single(stage, demand)
+                    except ValueError as exc:
+                        self.info.reject(exc)
+                        self.cache[key] = Family([])  # A shared module might still work.
+                else:
+                    self.cache[key] = self.single(stage)
             if self.cache[key].tiles:
                 groups.append(((i,), stage.cycles, self.cache[key]))
         if self.info.method == "joint" and len(unit.stages) > 1:
@@ -547,11 +694,11 @@ class _Layouts:
                     self.cache[key] = self.merged(group)
                 if self.cache[key].tiles:
                     groups.append((indices, demand, self.cache[key]))
-        return Factory(unit, groups)
+        return groups
 
 
 def _select(plans: Iterable[Plan], requested: Fraction | None, supplies: dict[int, Fraction],
-            budget: int | None, layouts: _Layouts) -> tuple[Fraction, Choice, Plan]:
+            budget: int | None, layouts: _Layouts) -> tuple[Fraction, Choice, Plan, tuple[Placement, ...]]:
     info = layouts.info
     seen_inputs = set()
     best = None
@@ -564,28 +711,47 @@ def _select(plans: Iterable[Plan], requested: Fraction | None, supplies: dict[in
                                    f"supply is {supplies[i]}/min"))
             continue
         try:
-            factory = layouts.factory(unit)
+            groups = layouts.groups(unit, requested if requested is not None else cap)
+            if layouts.sector is not None:
+                from .pizza import Cache, solve
+
+                if layouts.pizza_cache is None:
+                    layouts.pizza_cache = Cache()
+                rate, choice, placements = solve(
+                    unit, groups, layouts.materialize, layouts.sector, requested, cap,
+                    budget, layouts.max_stations, layouts.objective, cache=layouts.pizza_cache,
+                )
+            else:
+                factory = Factory(unit, groups)
         except ValueError as exc:
             info.reject(exc)
             continue
-        # Only a physically realizable plan bypassing every cap is unbounded.
-        rate = requested if requested is not None else cap
-        if rate is None and budget is None and layouts.max_stations is None:
-            raise ValueError("throughput is unbounded: a feasible plan consumes no capped inputs; add --budget")
-        try:
-            if requested is None and (budget is not None or layouts.max_stations is not None):
-                rate = factory.max_rate(budget, cap, max_stations=layouts.max_stations)
-            choice = factory.choose(rate, layouts.objective, budget, max_stations=layouts.max_stations)
-        except ValueError as exc:
-            info.reject(exc)
-            continue
+        if layouts.sector is None:
+            placements = ()
+            # Only a physically realizable plan bypassing every cap is unbounded.
+            rate = requested if requested is not None else cap
+            if rate is None and budget is None and layouts.max_stations is None:
+                raise ValueError("throughput is unbounded: a feasible plan consumes no capped inputs; add --budget")
+            try:
+                if requested is None and (budget is not None or layouts.max_stations is not None):
+                    rate = factory.max_rate(budget, cap, max_stations=layouts.max_stations)
+                choice = factory.choose(rate, layouts.objective, budget, max_stations=layouts.max_stations)
+            except ValueError as exc:
+                info.reject(exc)
+                continue
         info.feasible += 1
         if best is None or (-rate, choice) < (-best[0], best[1]):
-            best = rate, choice, unit
+            best = rate, choice, unit, tuple(placements)
             info.selected_modes = {s.recipe.id: s.spray for s in unit.stages if s.spray}
 
     if best is None:
         reason = info.first_failure or "no feasible factory found"
+        if layouts.latitude is not None:
+            reason = (f"no fit at latitude {float(layouts.latitude.degrees):g}°: {reason}; "
+                      "try a latitude farther from a band boundary or a smaller stamp")
+        elif layouts.sector is not None:
+            reason = (f"no feasible pizza slice found: {reason}; try fewer slices per hemisphere, "
+                      "a lower rate, a PLS, or fewer production stages")
         if info.truncated:
             raise ValueError(f"no solution found within search budget {info.budget}; first rejection: {reason}")
         raise ValueError(reason)
@@ -596,9 +762,15 @@ def _select(plans: Iterable[Plan], requested: Fraction | None, supplies: dict[in
     return best
 
 
-def _build(product: int, rate: Fraction, solution: Choice, unit: Plan, layouts: _Layouts):
+def _build(product: int, rate: Fraction, solution: Choice, unit: Plan, layouts: _Layouts,
+           placements: tuple[Placement, ...]):
     # All stage and external rates scale linearly with the final product.
     sources = {rid: t.delivery for t, _ in solution.runs for rid in t.recipe_ids}
+    top_up = len(unit.stages) == 1 and len(solution.runs) > 1
+    if top_up:
+        if not layouts.sector or len({t.delivery for t, _ in solution.runs}) != 1:
+            raise ValueError("only identical-source, direct pizza plans may mix stamp sizes")
+        installed_rate = sum(t.capacity * n for t, n in solution.runs)
     stages = tuple(replace(_delivered(s, sources[s.recipe.id]), cycles=s.cycles * rate) for s in unit.stages)
     actual = replace(unit, stages=stages,
                      imports={i: n * rate for i, n in unit.imports.items()},
@@ -606,24 +778,55 @@ def _build(product: int, rate: Fraction, solution: Choice, unit: Plan, layouts: 
     by_id = {s.recipe.id: s for s in actual.stages}
     order = {rid: i for i, rid in enumerate(by_id)}
     modules = []
+    located = {}
+    if layouts.sector is not None:
+        expected = Counter()
+        for tile, repeat in solution.runs:
+            expected[id(tile)] += repeat
+        if Counter(id(p.tile) for p in placements) != expected:
+            raise ValueError("pizza placements differ from selected stamps")
+        for p in placements:
+            if (p.row.ports or len(p.row.buildings) != p.tile.buildings
+                    or p.row.capacity != p.tile.capacity or _stations(p.row.counts) != p.tile.stations):
+                raise ValueError("pizza placement changes the stamp's hardware or leaves a belt exposed")
+            located.setdefault(id(p.tile), p.row)
     # A group may merge nonconsecutive stages. Only its terminal exports, so
     # ordering by terminal keeps every external supplier ahead of its consumer.
     for tile, repeat in sorted(solution.runs, key=lambda run: order[run[0].recipe_ids[-1]]):
         stages = tuple(by_id[rid] for rid in tile.recipe_ids)
         stage = stages[-1]
-        row = layouts.materialize(tile, stage)
+        if top_up:
+            # Direct residual stamps contribute to a single aggregate stage,
+            # rather than each claiming its full production and spray draw.
+            share = tile.capacity * repeat / installed_rate
+            stage = replace(stage, cycles=stage.cycles * share)
+            stages = (stage,)
+        raw = None
+        segments = 200
+        if layouts.sector is not None:
+            row = located[id(tile)]  # representative; placements contain all physical copies
+            segments = None
+        else:
+            row = layouts.materialize(tile, stage)
+            if layouts.latitude:
+                from .lat_layout import fit_centered
+
+                raw = row
+                row = fit_centered(raw, layouts.latitude)
+                segments = layouts.latitude.segments
         parts = tile.shared.stages if tile.shared is not None else ()
         design = ("refinery" if stage.feedback else "shared" if parts else "array" if tile.array is not None
                   else "spatial" if tile.variant is not None else "row")
         if (len(row.buildings) != tile.buildings or row.capacity != tile.capacity
-                or row.width * row.height != tile.footprint or _stations(row.counts) != tile.stations):
+                or (not layouts.sector and row.width * row.height != tile.footprint)
+                or _stations(row.counts) != tile.stations):
             raise ValueError(f"{design} placement differs from its estimated cost or capacity")
         outputs = stage.outputs
         icon = product if product in outputs else next(iter(outputs))
         installed = sum(tile.lab_layers) if tile.lab_layers else tile.count
         lines = tile.array.arms if tile.array is not None else 0
         modules.append(Module(stages, tile.machine, layouts.belt, tile.sorter, installed, repeat, row, icon,
-                              tile.power, design, parts, tile.lab_layers, lines))
+                              tile.power, design, parts, tile.lab_layers, lines, segments, raw))
     return actual, tuple(modules)
 
 
@@ -658,6 +861,10 @@ def generate(
     search: str = DEFAULT_SEARCH,
     search_budget: int = DEFAULT_SEARCH_BUDGET,
     compact: bool | str = False,
+    latitude: Rate | None = None,
+    pizza: bool = False,
+    slices: int | None = None,
+    hemisphere: str | None = None,
 ) -> Result:
     """Generate blueprints for `rate` products/min (default 60).
 
@@ -667,7 +874,7 @@ def generate(
     building over all placements. `max_stations` counts all ILS and PLS,
     including auxiliary hubs. `warpers` selects auto, ils, belt, box or none
     for all ILS. For optimize='throughput', omit `rate` and provide a supply,
-    station or building constraint. `use` forces equipment
+    station, building or pizza constraint. `use` forces equipment
     and `caps` sets maximum speeds by kind, both within current research.
     Pin a positive-return refinery recipe to opt into a feedback loop. Choose
     `startup='manual'`, 'belt' or 'station' for its one-time seed. Requested
@@ -688,7 +895,23 @@ def generate(
     graph and repeatable rows. `search_budget` limits graph/mode plans.
     `compact=True` folds winning arrays toward a square without reducing output;
     `compact='dense'` prioritizes less unused ground instead.
+    `latitude` centers each stamp at the nearest planet row. Alternatively
+    `pizza=True` plans one multi-area wedge (default 20 per northern hemisphere);
+    rates and budgets are per wedge. Export it with `combined_blueprint()`.
     """
+    if type(pizza) is not bool:
+        raise ValueError("pizza must be a boolean")
+    if not pizza and (slices is not None or hemisphere is not None):
+        raise ValueError("slices and hemisphere require --pizza")
+    if pizza and latitude is not None:
+        raise ValueError("choose either --latitude or --pizza")
+    if pizza and compact:
+        raise ValueError("--pizza uses its own packing; omit --compact or --dense")
+    if pizza and (spray_delivery == "belt" or warpers == "belt" or startup == "belt"):
+        raise ValueError("pizza slices require station-connected production with no exposed service belts")
+    center = planet.latitude(latitude) if latitude is not None else None
+    sector = planet.pizza_spec(20 if slices is None else slices,
+                               "north" if hemisphere is None else hemisphere) if pizza else None
     if type(compact) is not bool and compact != "dense":
         raise ValueError("compact must be a boolean or 'dense'")
     if optimize not in OBJECTIVES or station not in STATIONS:
@@ -714,6 +937,10 @@ def generate(
         station = next((s for s in ("ils", "pls") if s in equipment), "none")
     if station != "none" and station not in equipment:
         raise ValueError(f"{station.upper()} is locked by research")
+    if pizza and station == "none":
+        raise ValueError("--pizza requires unlocked ILS or PLS production stations")
+    if pizza and research.limit is not None:
+        budget = research.limit if budget is None else min(budget, research.limit)
     if max_stations is not None and station == "none":
         raise ValueError("a station limit requires ILS or PLS production, not belt-only output")
     if startup == "station" and station == "none":
@@ -726,7 +953,7 @@ def generate(
     if optimize == "throughput":
         if rate is not None:
             raise ValueError("omit the target rate when optimizing throughput")
-        if budget is None and not supplies and max_stations is None:
+        if budget is None and not supplies and max_stations is None and not pizza:
             raise ValueError("throughput needs a station limit, building budget or at least one supply rate")
         requested = None
     else:
@@ -737,10 +964,11 @@ def generate(
     info = SearchInfo(search, search_budget)
     plans = unit_plans(product, research, inputs, frozenset(_ids(imports)), supplies,
                        _by_id(recipes), policy, info)
+    auto_sources = (max_stations is not None or pizza) and spray_delivery == "auto"
     layouts = _Layouts(equipment, belt, station, research, optimize, info, max_lab_height,
-                       max_stations, warpers, max_stations is not None and spray_delivery == "auto", budget, startup)
-    rate, choice, unit = _select(plans, requested, supplies, budget, layouts)
-    actual, modules = _build(product, rate, choice, unit, layouts)
+                       max_stations, warpers, auto_sources, budget, startup, center, sector)
+    rate, choice, unit, placements = _select(plans, requested, supplies, budget, layouts)
+    actual, modules = _build(product, rate, choice, unit, layouts, placements)
     info.selected_modes = {s.recipe.id: s.spray for s in actual.stages if s.spray}
     if layouts.auto_sources and info.selected_modes:
         sources = {s.spray.delivery for s in actual.stages if s.spray_rate}
@@ -748,7 +976,8 @@ def generate(
             policy = replace(policy, delivery=sources.pop() if len(sources) == 1 else "auto")
     result = Result(product, rate, research, station, optimize, actual, modules, policy, info,
                     max_lab_height, max_stations, warpers, startup=startup,
-                    auto_feeds=choice.feeds if choice.feeds.total else None)
+                    auto_feeds=choice.feeds if choice.feeds.total else None,
+                    latitude=center, pizza=sector, placements=placements)
     if compact:
         from .compactness import refine
 
@@ -761,10 +990,12 @@ def generate(
         inlets = sum(port.startswith("startup belt input ") for port in module.row.ports)
         if inlets != (lines if startup == "belt" else 0):
             raise ValueError("feedback layout is missing a dedicated startup belt")
-    if max_stations is not None or warpers != "none" or loops:
+    if pizza and (not placements or (budget is not None and result.buildings > budget)):
+        raise ValueError("pizza placements exceed the per-slice building or research limit")
+    if max_stations is not None or warpers != "none" or loops or pizza:
         flow = result.station_flow
-        if max_stations is not None and (flow.stations > max_stations or flow.returned != rate
-                                         or flow.stations != choice.stations):
+        if (max_stations is not None or pizza) and ((max_stations is not None and flow.stations > max_stations)
+                                                    or flow.returned != rate or flow.stations != choice.stations):
             raise ValueError("station connections cannot sustain the selected product rate within the cap")
         if loops and station != "none" and flow.returned != rate:
             raise ValueError("station returns cannot sustain net production after priority recycling")

@@ -78,6 +78,8 @@ class Tile:
     array: object | None = None
     fitted: Row | None = None
     auto_feeds: SprayFeeds = NO_FEEDS
+    width: int = 0  # reserved cell pitches, including auxiliary services
+    height: int = 0
 
     def price(self, objective: str, *, station_cap: bool, extra: int = 0):
         """Same ordering for pre-fit dominance and final, repeated choices."""

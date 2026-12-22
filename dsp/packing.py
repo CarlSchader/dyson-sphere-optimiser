@@ -150,12 +150,14 @@ def _seed_inlets(buildings):
             yield i
 
 
-def packed_ports(modules: Iterable[Module], limit: int | None) -> tuple[str, ...]:
-    """Locate open service belts relative to the combined selection's SW cell."""
+def packed_ports(modules: Iterable[Module], limit: int | None, *,
+                 buildings: list[Building] | None = None) -> tuple[str, ...]:
+    """Locate open service belts from the final, optionally latitude-fitted selection."""
     modules = tuple(modules)
     if not any(m.row.ports for m in modules):
         return ()
-    buildings = pack(modules, limit)
+    if buildings is None:
+        buildings = pack(modules, limit)
     x0, y0, _, _ = bounds(buildings)
     # Check actual edges rather than parsing row descriptions. In particular a
     # distributor-fed belt has no input link, but does have an incoming sorter.

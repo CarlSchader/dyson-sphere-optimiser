@@ -39,9 +39,9 @@ buildings). This example packs those rows into **one paste**:
 python -m dsp 'Circuit Board' --rate 120 --inputs raw --search rows --combine
 ```
 
-Without `--combine` you get one line per **distinct module**, in supplier-first
-order. Stamp each as many times as the report says. With `--combine` stdout
-contains one line. `--format both` is the default; `--format blueprints`
+Normally you get one line per **distinct module**, in supplier-first order.
+Stamp each as many times as the report says. With `--combine` or `--pizza`
+stdout contains one line. `--format both` is the default; `--format blueprints`
 suppresses the report and `--format report` writes only to stderr (use
 `2> report.txt` to save it). `--help`, `--list` and `--export-research` write
 their results to stdout. Invalid requests leave stdout empty.
@@ -74,6 +74,70 @@ python -m dsp Graphene --rate 60 --recipe Graphene=32
   `--search rows` to keep the standard unlocked recipes unless pinned.
   Inspect the catalog with `python -m dsp --list recipes`; `--list items`,
   `--list equipment` and `--list techs` also work.
+
+## Latitude and repeatable pizza slices
+
+On a standard terrestrial planet, choose **one** placement mode or omit both
+for the original equatorial layouts.
+
+```sh
+python -m dsp --list bands
+python -m dsp 'Circuit Board' --rate 120 --latitude -40
+python -m dsp Processor --optimize throughput --max-stations 1 --research all-no-fog-machines --proliferator 3 --warpers auto --latitude 60
+```
+
+`--latitude` targets the **paste cursor** in degrees, positive north and
+negative south. Put the center cursor of **each stamp** on the reported row
+without rotating it. For example, −40° snaps to row −111 (39.96° S) in the
+160-segment band. Longitude is up to you. The string records the band, not a
+GPS position. The search checks actual footprints, sorter reach, station
+spacing and power at that location; it can choose a different design. The
+Processor example fits **2,400/min** at row +167. If a stamp crosses a tropic,
+move the target farther inside a band or choose a smaller layout. `--combine`
+rechecks the whole pack at the specified cursor and may fail even when the
+individual stamps fit. See [grid rows and physical scale](docs/latitude.md).
+
+```sh
+# One northern slice: maximize returns within its geometry alone.
+python -m dsp 'Circuit Board' --pizza --optimize throughput > north.txt
+
+# Generate the opposite side explicitly, not by flipping the first paste.
+python -m dsp 'Circuit Board' --pizza --hemisphere south --optimize throughput > south.txt
+
+# Ten wider slices per hemisphere; include the suppliers inside this slice.
+python -m dsp Processor --pizza --slices 10 --inputs raw --rate 60
+```
+
+`--pizza` emits **one multi-area blueprint for one wedge**, not a whole
+hemisphere. The default is **20 slices per hemisphere**, starting north. A
+slice spans 18° of longitude from the equator to 64.8° latitude. The four
+bands are 50, 40, 30 and 25 small cells wide. `--slices` accepts 2, 4, 5, 10,
+20 or 40; 40 ends one band earlier at 55.8° to keep whole repeat pitches.
+
+- Put the **western cursor corner on the equator** (southwest corner for
+  north, northwest for south). Start on a major meridian shared by all bands,
+  for example 0° longitude. Keep the orientation. Step east by the
+  reported equatorial pitch for each copy, **50 cells** by default, not the
+  51 grid positions including both boundary lines. Neighboring slices share
+  that meridian. Leave the polar caps free.
+- **Rates, supplies, station and building budgets apply to one slice.** The
+  entire slice must fit Mass Construction. The first example finds 56,520
+  boards/min in five ILS stamps across all four bands. Twenty copies project
+  to 1,130,400/min **if** you replicate the materials, power, logistics and
+  output removal. Check the southern plan before assuming a planet total.
+- Production requires unlocked stations. Independent stamps can rotate within
+  their bands; belts do not cross tropics. `--combine` is implicit. Omit
+  `--compact`, `--dense`, `--spray-delivery belt`, `--warpers belt` and
+  `--startup belt`: slices use their own packing and no exposed belt ends.
+  Power every stamp and prime feedback loops as usual. Automatic spray and
+  warper service can use requester boxes instead of exposed inlets.
+- Packing is a bounded search. Some bands may remain empty. The report shows
+  the area of the placed bounding boxes separately from the nominal repeat
+  pitches used for scoring. See [packing and placement limits](docs/pizza.md).
+
+These placement checks use offline geometry and blueprint decoders, **not a
+live game**. Test the ghost on clear, buildable terrain; for pizza, try the
+first two neighboring copies in a spare save before repeating the whole ring.
 
 ## Seeded refinery loops
 
@@ -232,6 +296,7 @@ python -m dsp 'Circuit Board' --rate 1800 --inputs raw --proliferator 3 --spray-
 - `--spray-delivery auto` normally matches the production station, or uses a
   belt for stationless production. With `--max-stations`, it compares the
   matching hub, an unlocked box and an exposed belt for each sprayed module.
+  `--pizza` compares hubs and unlocked boxes only, even without a station cap.
   Explicit `ils` / `pls` require a matching station with a free slot and port
   or an additional hub. Supply drones and power even if production itself is
   belt-only. `box` needs logistics **bots** and an in-range supplying
@@ -262,13 +327,14 @@ limits, the optimizer reports an error instead of reducing the rate.
 | `buildings` (default) | Fewest total buildings. |
 | `footprint` | Smallest sum of repeat rectangles in grid cells, including clearance. |
 | `power` | Lowest installed working kW including spray effects, coaters and station/distributor standby; excludes charging and transport. |
-| `throughput` | Highest sustainable target rate under `--max-stations`, `--budget`, `--supply` or any combination. Omit `--rate`. |
+| `throughput` | Highest sustainable target rate under `--max-stations`, `--budget`, `--supply`, `--pizza` or any combination. Omit `--rate`. |
 
-Throughput is **unbounded** if a feasible plan bypasses every capped input
-and neither buildings nor stations are limited. For example, `--spray-target auto`
+Outside pizza mode, throughput is **unbounded** if a feasible plan bypasses
+every capped input and neither buildings nor stations are limited. For example, `--spray-target auto`
 can avoid a spray-only cap by not spraying; a fire-ice recipe can avoid a sulfuric
 acid cap. Add a construction limit, pin a route or constrain an ingredient all
-plans consume. Throughput ties favor fewer buildings unless a station cap is set.
+plans consume. Throughput ties favor fewer buildings unless a station cap or
+pizza slice is set.
 
 ## Getting more production from each station
 
@@ -298,12 +364,13 @@ interstellar shipping rates.
   then a manual belt. Remaining ties favor smaller total footprint, then fewer
   buildings. Explicit delivery selections are not overridden. See [station
   allocation](docs/station-allocation.md) for mixed-source scoring.
-- Joint search with a station limit also compares [parallel arrays](docs/arrays.md):
+- Joint search with a station limit or pizza slice also compares [parallel arrays](docs/arrays.md):
   multiple physical production lines sharing a hub's 12 ports. `--search rows`
   keeps the cap but skips arrays, alternative graphs and direct-transfer groups.
 - `--warpers auto` supplies **every ILS**, even a spray-only ILS. It uses a
   regular storage slot when possible, otherwise a labeled belt to the dedicated
-  tank. `ils` requires compatible storage; `belt` and `box` reserve an inlet port,
+  tank (a requester box instead in pizza mode). `ils` requires compatible
+  storage; `belt` and `box` reserve an inlet port,
   and `box` adds a depot and distributor. Provide bots and a supplier. PLS-only
   plans need no warpers; explicit delivery requires an ILS. The default is `none`.
 - Warper service assumes **Logistics Carrier Engine Lv.4**, not tracked by the
@@ -385,7 +452,8 @@ python -m dsp Graphene --rate 240 --search joint --proliferator 3 --search-budge
 - For each material balance, the optimizer uses exact fractions, checks machine,
   sorter, belt and spray capacities, and compares feasible partitions and
   repetition counts. It can trade building spend between stages under a cap.
-  Each selected module has **one repeatable design**; no shorter final stamp.
+  Each group uses **one repeatable design**, except that direct pizza
+  throughput can fill gaps with smaller stamps using the same delivery mode.
 - `--search-budget N` limits **recipe graph / spray mode plans**, not buildings
   or individual placements. The default is 64. It interleaves alternative
   graphs with baseline, mixed and neighboring spray policies, then exhausts
@@ -400,15 +468,18 @@ python -m dsp Graphene --rate 240 --search joint --proliferator 3 --search-budge
 
 ## Placement and limits
 
-- Use flat, clear ground near the equator with rows running east–west. The
-  report gives repeat pitches including station clearance. Connect **each
+- Use flat, clear ground. By default, stay near the equator with rows
+  running east–west. For `--latitude` or `--pizza` follow the reported
+  cursor and orientation instead. Standalone repeat pitches include station
+  clearance. Connect **each
   module** to power, even for a combined paste. Separate port coordinates
   start at the southwest corner of the reserved tile. Subtract the reported
   selection offset to get coordinates from the pasted selection's southwest
   corner. Combined port coordinates already use the selection origin.
-- Small station factories can use `--combine`. Packing is a separate step
-  bounded to 480 by 84 cells centered on the equator and the per-paste
-  research limit. If packing fails, omit `--combine` and place separate rows.
+- Outside pizza mode, small station factories can use `--combine`. Packing
+  is a separate step bounded to 480 by 84 cells, the per-paste research limit
+  and any requested latitude band. If packing fails, omit `--combine` and
+  place separate rows.
 - Stations use local demand/supply, plus remote demand/supply for ILS. These
   settings also trade intermediates with the wider network. For an isolated
   raw chain, isolate that network or change remote intermediate slots to
@@ -448,6 +519,20 @@ for module in factory.modules:
     print(module.repeat, module.row.ports, module.blueprint)
 print(factory.combined_blueprint())  # alternative: one paste for a small station factory
 ```
+
+```python
+stamp = generate("Circuit Board", 120, latitude=-40)
+print(stamp.latitude.row, stamp.latitude.segments, stamp.modules[0].blueprint)
+wedge = generate("Circuit Board", optimize="throughput", pizza=True, slices=20, hemisphere="north")
+print(wedge.rate, wedge.hemisphere_rate, wedge.planet_rate)
+print(wedge.combined_blueprint())
+```
+
+`wedge.pizza` describes the sector. `wedge.placements` contains every actual
+copy with its band index (equator first), local offsets, fitted row and
+half-open bounding box. A pizza module represents a design, not a standalone
+paste: export only `combined_blueprint()`. Rates and counts are per wedge;
+`planet_rate` assumes identical production in the opposite hemisphere.
 
 `generate` also accepts `imports=[...]`, `recipes={item: recipe_id}`,
 `supply={item: rate}`, `budget=...`, `use=[...]` and `mass_construction=...`.

@@ -36,3 +36,9 @@
 
 - [x] Opt in with recipe pins for X-ray Cracking (58) and Reformed Refinement (121). `dsp/feedback.py` and `tests/test_feedback.py` distinguish gross output, priority return, net exports and coupled upstream co-products. Arbitrary inter-module cycles remain unsupported.
 - [x] Generate [physical loops](docs/refinery.md) using priority splitters, optional starter mergers and separate return/overflow coating paths. `tests/test_feedback_optimizer.py` and `tests/test_cli.py` exercise research, dense layouts, startup labels, one-time seed quantities, actual station returns and rate constraints. Prime every loop before expecting steady rates; offline validation is not a cold-start simulation.
+
+## 7. Latitude and repeatable pizza slices
+
+- [x] Target a signed cursor row (`--latitude`, `--list bands`), choose compatible stamp designs and export the native longitude segment count. Recheck folds and combined pastes at the actual target. See [planetary grid](docs/latitude.md), `dsp/lat_layout.py` and `tests/test_placement.py`.
+- [x] Optimise one [pizza slice](docs/pizza.md) per paste (`--pizza`, `--slices`, `--hemisphere`), with geometry, research and logistics limits per slice. Check sector seams, rotated stamp envelopes and native multi-area exports. Report per-slice production and conditional hemisphere/planet totals. See `dsp/pizza.py`, `dsp/pizza_allocation.py` and `tests/test_slice_codec.py`.
+- [ ] Check representative placements and adjacent repetitions in game. Search is bounded, with no arbitrary belt routing across tropics, terrain maps, polar disk or modded planet radii.

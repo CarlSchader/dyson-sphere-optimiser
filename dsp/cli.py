@@ -12,6 +12,7 @@ from .catalog import (
 from .codec import bounds
 from .feedback import feedback
 from .optimizer import DEFAULT_RESEARCH, OBJECTIVES, STARTUPS, STATIONS, WARPERS, Result, generate, resolve_research
+from .planet import BANDS, DEGREES_PER_ROW, SUPPORTED_SLICES
 from .profiles import dumps_research, loads_research
 from .search import DEFAULT_SEARCH, DEFAULT_SEARCH_BUDGET, DELIVERIES, SEARCH_METHODS, SPRAY_MODES, TARGETS
 from .stations import MAX_CHARGE_MW
@@ -45,6 +46,18 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--station", choices=STATIONS, default="auto", help="auto prefers ILS, PLS, then none")
     p.add_argument("--warpers", choices=WARPERS, default="none",
                    help="supply every ILS via a regular slot, belt or distributor (default: none)")
+
+    site = p.add_argument_group("placement on a standard planet")
+    location = site.add_mutually_exclusive_group()
+    location.add_argument("--latitude", metavar="DEGREES",
+                          help="center each stamp on this signed latitude (north positive)")
+    location.add_argument("--pizza", action="store_true",
+                          help="plan one station wedge; one paste, rates and limits per slice, "
+                               "no exposed belts or compact pass")
+    site.add_argument("--slices", type=int, choices=SUPPORTED_SLICES,
+                      help="pizza slices in one hemisphere (default: 20)")
+    site.add_argument("--hemisphere", choices=("north", "south"),
+                      help="pizza placement hemisphere (default: north)")
 
     search = p.add_argument_group("search")
     search.add_argument("--search", choices=SEARCH_METHODS, default=DEFAULT_SEARCH,
@@ -99,8 +112,8 @@ def _parser() -> argparse.ArgumentParser:
     output.add_argument("--combine", action="store_true",
                         help="pack all station rows into one paste; fails if too large")
     query = output.add_mutually_exclusive_group()
-    query.add_argument("--list", choices=("items", "recipes", "equipment", "techs"),
-                       help="show names and IDs instead of generating blueprints")
+    query.add_argument("--list", choices=("items", "recipes", "equipment", "techs", "bands"),
+                       help="show catalog entries or latitude bands instead of generating blueprints")
     query.add_argument("--export-research", action="store_true",
                        help="print only the resolved JSON profile (omit the product)")
     return p
@@ -120,7 +133,14 @@ def _mapping(entries, flag, convert):
 
 
 def _listing(kind, research):
-    if kind == "items":
+    if kind == "bands":
+        print("Absolute latitude | grid rows | longitude segments | cells around planet")
+        for band in BANDS:
+            lo, hi = band.first_row, band.last_row
+            print(f"{float(lo * DEGREES_PER_ROW):g}°..{float(hi * DEGREES_PER_ROW):g}° | "
+                  f"{lo}..{hi} | {band.segments} | {band.cells}")
+        print("Grid centers in either hemisphere; footprint and power checks still apply.")
+    elif kind == "items":
         for i in sorted(ITEMS):
             print(i, ITEMS[i])
     elif kind == "equipment":
@@ -159,7 +179,7 @@ def _search_summary(result: Result) -> list[str]:
     coverage = "search budget reached; plans remain untested" if info.truncated else "graph/mode choices exhausted"
     modes = {s.recipe.id: s.spray.mode if s.spray else "off" for s in result.plan.stages}
     graph = ", ".join(f"{i}:{modes.get(i, 'idle')}" for i in result.plan.recipe_ids)
-    arrays = f", {info.arrays} arrays" if result.max_stations is not None else ""
+    arrays = f", {info.arrays} arrays" if result.max_stations is not None or result.pizza else ""
     if info.refineries:
         arrays += f", {info.refineries} feedback layouts"
     lines = [
@@ -244,25 +264,68 @@ def _feedback_lines(result, module, index) -> list[str]:
     return lines
 
 
+def _placement(result: Result, combined: bool) -> list[str]:
+    if result.latitude is not None:
+        lat = result.latitude
+        target = "the packed factory" if combined else "each stamp"
+        return [f"Latitude requested {float(lat.requested):+g}°, snapped to {float(lat.degrees):+g}° "
+                f"(row {lat.row:+d}, {lat.segments} segments; band rows {lat.min_row}..{lat.max_row}).",
+                f"Place the cursor of {target} on that row, east-west as exported; do not cross a tropic."]
+    sector = result.pizza
+    if sector is None:
+        return []
+    n, side = sector.slices, sector.hemisphere
+    opposite, corner = ("south", "southwest") if side == "north" else ("north", "northwest")
+    lines = [
+        f"Pizza: {side}, {n} slices per hemisphere ({float(sector.angle):g}° each), "
+        f"equator to {float(sector.max_latitude):g}°. Rates, costs, supplies and limits are per slice.",
+        f"Place the {corner} cursor corner on the equator at a shared major meridian (e.g. 0° longitude). "
+        f"Keep the exported orientation; step east {sector.bands[0].width} equatorial cells per copy "
+        "(share the boundary meridian).",
+    ]
+    for band in sector.bands:
+        stamps = [p for p in result.placements if p.band == band.index]
+        count = len(stamps)
+        usage = "empty"
+        if stamps:
+            area = sum((r - l) * (t - b) for l, b, r, t in (p.bounds for p in stamps))
+            buildings = sum(len(p.row.buildings) for p in stamps)
+            usage = (f"{count} stamp{'s' if count > 1 else ''}, {buildings} buildings, "
+                     f"{area} cells in bounding boxes")
+        lines.append(f"  {band.segments} segments, rows {band.min_row}..{band.max_row}, "
+                     f"{band.width} x {band.height} cells: {usage}")
+    lines.extend([
+        f"Hemisphere ({n} copies): {result.hemisphere_rate}/min, {n * result.stations} stations, "
+        f"{n * result.buildings} buildings, {n * result.power_kw} kW.",
+        f"Planet if both hemispheres match ({2 * n} copies): {result.planet_rate}/min, "
+        f"{2 * n * result.stations} stations, {2 * n * result.buildings} buildings, {2 * n * result.power_kw} kW.",
+        f"Generate --hemisphere {opposite} separately; verify its rate and costs before scaling up.",
+        "Packing is bounded; unfilled bands do not imply more production would fit.",
+    ])
+    return lines
+
+
 def report(result: Result, combined: bool = False) -> str:
     """Quantities and flows are totals across all stamp repetitions."""
     mode = result.station.upper() if result.station != "none" else "belt-only"
     u = result.research.upgrades
+    area = "nominal repeat-pitch cells" if result.pizza else "grid cells"
     lines = [
         f"Output: {ITEMS[result.product]} {result.rate}/min | {result.optimize} | {mode}",
         f"Upgrades: Pile Sorter L{u.pile_sorter}, station stacking L{u.station_stacking}, "
         f"Vertical Construction L{u.vertical_construction} (lab height cap {result.max_lab_height})",
         f"External inputs: {_rates(result.plan.imports)}",
         f"Surplus to remove: {_rates(result.plan.surplus)}",
-        f"Total: {result.buildings} buildings, {result.footprint} grid cells, "
+        f"Total: {result.buildings} buildings, {result.footprint} {area}, "
         f"{result.power_kw} kW (active equipment + station/distributor standby)",
         f"Build list: {_items(result.counts)}",
+        *_placement(result, combined),
         *_search_summary(result),
     ]
     seeds = result.seeds
     if seeds:
         lines.append(f"One-time startup stock for all placements (not a steady import): {_items(seeds)}")
-    capped = result.max_stations is not None
+    capped = result.max_stations is not None or result.pizza is not None
     if capped or result.warpers != "none" or seeds:
         from . import station_flow
 
@@ -273,8 +336,9 @@ def report(result: Result, combined: bool = False) -> str:
                 lines.append(f"Automatic spray feeds (including repeats): reused production hubs {feeds.reused}, "
                              f"requester boxes {feeds.boxes}, dedicated spray hubs {feeds.dedicated}, "
                              f"exposed belts {feeds.exposed}.")
+                last = "" if result.pizza else ", then exposed belt"
                 lines.append("Maximize net throughput first. Ties prefer reuse, then box, then dedicated "
-                             "station, then exposed belt. Remaining ties minimize footprint, then total buildings.")
+                             f"station{last}. Remaining ties minimize footprint, then total buildings.")
             else:
                 lines.append("Equal-throughput ties minimize footprint, then total buildings.")
     if result.compaction:
@@ -282,9 +346,14 @@ def report(result: Result, combined: bool = False) -> str:
         lines.append(f"Compact pass ({result.compaction[0].preference}): "
                      f"{changed}/{len(result.modules)} module designs folded. "
                      "Metrics per stamp before packing; rates unchanged.")
-    lines.append("Paste once. Included modules:" if combined else "Stamp each module as indicated, suppliers first:")
+    if result.pizza is not None:
+        lines.append("One paste per slice. Included modules:")
+    else:
+        lines.append("Paste once. Included modules:" if combined else "Stamp each module as indicated, suppliers first:")
     for i, m in enumerate(result.modules, 1):
-        pitch = f"{len(m.row.buildings)} buildings, {m.row.width} x {m.row.height} grid pitch"
+        pitch = f"{len(m.row.buildings)} buildings"
+        if result.pizza is None:
+            pitch += f", {m.row.width} x {m.row.height} grid pitch"
         if m.parts:
             lines.append(f"{i}. Shared factory: {m.repeat} stamp(s), each {pitch}; "
                          f"{ITEMS[m.icon]} capacity {m.row.capacity * m.repeat}/min")
@@ -325,8 +394,12 @@ def report(result: Result, combined: bool = False) -> str:
     if combined and any(m.row.ports for m in result.modules):
         from .packing import packed_ports
 
-        lines.extend(packed_ports(result.modules, result.research.limit))
-    lines.append("Center near the equator, rows east-west. Connect each module to power and remove surplus.")
+        lines.extend(packed_ports(result.modules, result.research.limit, buildings=result._packed_buildings()))
+    if result.latitude is None and result.pizza is None:
+        lines.append("Center near the equator, rows east-west. Connect each module to power and remove surplus.")
+    else:
+        lines.append("Offline geometry checks only. Check the paste preview on clear terrain. "
+                     "Connect each module to power and remove surplus.")
     if result.station == "none":
         lines.append("Manually route all labeled belt ends, including any exposed intermediates.")
     if seeds:
@@ -362,6 +435,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.startup and (args.list or args.export_research):
             parser.error("--startup applies only when generating a feedback blueprint")
+        if (args.list or args.export_research) and (args.latitude is not None or args.pizza
+                                                   or args.slices is not None or args.hemisphere):
+            parser.error("placement options apply only when generating a factory")
         research = (loads_research(args.research_file.read_text(encoding="utf-8"))
                     if args.research_file else RESEARCH[args.research])
         research = research.with_technologies(*args.unlock_tech).without_technologies(*args.lock_tech)
@@ -390,11 +466,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             spray_mode=args.spray_mode, spray_delivery=args.spray_delivery,
             spray_recipes=args.spray_recipes, self_spray=args.self_spray,
             search=args.search, search_budget=args.search_budget, compact=args.compact,
+            latitude=args.latitude, pizza=args.pizza, slices=args.slices, hemisphere=args.hemisphere,
         )
         if args.startup and not result.seeds:
             parser.error("--startup requires a running feedback recipe selected with --recipe")
         strings = []
-        if args.combine:
+        if args.combine or args.pizza:
             strings = [result.combined_blueprint()]
         elif args.format != "report":
             strings = [module.blueprint for module in result.modules]
