@@ -59,26 +59,41 @@ class Delivery:
             hub = MACHINES[_HUB[kind]]
             params = station_params(kind, [item], [], {self._port: item}, output_stack=self._stack)
             buildings.append(Building(hub.id, hub.model, *self.source, params=params))
-        if self._box:
-            depot_distributor(buildings, *self._box, item)
-        first = _emit_waypoints(buildings, self._belt, self._path)
-        edge = buildings[first]
-        edge.params = (item, 0)
-        if self._port is not None:
-            edge.input, edge.input_from_slot = source if self.source else 0, self._port
-        elif self._box:
-            slot = 7 if not self._loop else (4 if edge.x > self._box[0] else 10)
-            transfer(buildings, self._sorter, source, first, item, slot)
-        if self._loop:
-            # Divert already coated units to an elevated return over the main
-            # path one cell behind the self-coater. West-only banks mirror X.
-            x, y, _ = self._loop[0]
-            d = 1 if x > self._loop[-1][0] else -1
-            pickup = next(i for i in range(first, len(buildings))
-                          if buildings[i].x == x and buildings[i].y == y - 1)
-            buildings.append(coater(x - 3 * d, y - 1, 90 if d == 1 else 270))
-            branch = _emit_waypoints(buildings, self._belt, self._loop)
-            transfer(buildings, self._sorter, pickup, branch, item)
+        append_supply(buildings, self._belt, self._sorter, item, self._path, self._loop,
+                      station=source if self.source else 0, port=self._port, box=self._box)
+
+
+def self_loop(x: int, y: int, d: int) -> tuple[Point, ...]:
+    """Short return ramp from coated canisters to the self-coater's upper feed."""
+    return ((x - 4 * d, y + 1, 0), (x - 4 * d, y + 2, 0), (x - 5 * d, y + 2, 0),
+            (x - 6 * d, y + 2, .5), (x - 7 * d, y + 2, 1), (x - 8 * d, y + 2, 1),
+            (x - 8 * d, y, 1))
+
+
+def append_supply(buildings: list[Building], belt: Machine, sorter: Machine, item: int,
+                  path: tuple[Point, ...], loop: tuple[Point, ...], *, station: int,
+                  port: int | None, box: Cell | None) -> None:
+    """Emit and bind a shared spray belt, its optional requester, and self-feed."""
+    source = len(buildings)
+    if box:
+        depot_distributor(buildings, *box, item)
+    first = _emit_waypoints(buildings, belt, path)
+    edge = buildings[first]
+    edge.params = (item, 0)
+    if port is not None:
+        edge.input, edge.input_from_slot = station, port
+    elif box:
+        slot = 7 if not loop else (4 if edge.x > box[0] else 10)
+        transfer(buildings, sorter, source, first, item, slot)
+    if loop:
+        # Divert already coated units to the upper belt one cell behind the
+        # self-coater. The relative direction handles either end of a bank.
+        x, y, _ = loop[0]
+        d = 1 if x > loop[-1][0] else -1
+        pickup = next(i for i in range(first, len(buildings)) if buildings[i].x == x and buildings[i].y == y - 1)
+        buildings.append(coater(x - 3 * d, y - 1, 90 if d == 1 else 270))
+        branch = _emit_waypoints(buildings, belt, loop)
+        transfer(buildings, sorter, pickup, branch, item)
 
 
 def _power(x, high, hosts):
@@ -205,9 +220,7 @@ def route(spray: Spray, belt: Machine, sorter: Machine, *, station: str, reuse_p
     if port is not None or spray.self_spray:
         path.extend([(x - 3 * d, y, 0), (x - 2 * d, y, .5), (x - d, y, 1), (x, y, 1)])
     if spray.self_spray:
-        loop = ((x - 4 * d, y + 1, 0), (x - 4 * d, y + 2, 0), (x - 5 * d, y + 2, 0),
-                (x - 6 * d, y + 2, .5), (x - 7 * d, y + 2, 1), (x - 8 * d, y + 2, 1),
-                (x - 8 * d, y, 1))
+        loop = self_loop(x, y, d)
         counts[2313] = 1
         counts[sorter.id] = counts.get(sorter.id, 0) + 1
         rate = min(rate, upgrades.return_rate(sorter, 1, stack) * spray.gross_uses)

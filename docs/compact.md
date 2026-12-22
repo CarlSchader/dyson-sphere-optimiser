@@ -115,11 +115,16 @@ maintain the same rate with 23 towers per line: 19 eight-high followed by
 four seven-high. The stack stays upright when the next pass reverses
 direction. Every upper lab is linked to the one directly below it.
 
-This routing applies to three-lane matrix production (blue through green)
-with either lab tier. The white Universe Matrix recipe uses the six-input
-row layout instead. A cap on tower height, locked research, a building budget
-or a different delivery method can change the winning line or prevent a fold.
-Always paste the entire vertical stack, not just its visible ground footprint.
+This folding pattern applies to three-lane matrix production (blue through
+green) with either lab tier. The six-input [Universe Matrix](universe.md)
+array has its own two-station routes. It tightens the gaps between tower
+pairs and banks without folding the six ingredient belts. In the linked
+example, `--dense` changes the selection from 462 × 50 to 432 × 44,
+keeping the same 180 towers, three collectors and 21,600 matrices/min.
+Its short end-unloading row remains available and is not an array. A cap on tower
+height, locked research, a building budget or a different delivery method
+can change the winning line or prevent a fold. Always paste the entire
+vertical stack, not just its visible ground footprint.
 
 ## Particle colliders
 

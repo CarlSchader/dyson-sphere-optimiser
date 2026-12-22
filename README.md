@@ -370,8 +370,9 @@ interstellar shipping rates.
   not overridden. See [station allocation](docs/station-allocation.md) for
   mixed-source scoring.
 - Joint search with a station limit or pizza slice also compares [parallel arrays](docs/arrays.md):
-  multiple physical production lines sharing a hub's 12 ports. `--search rows`
-  keeps the cap but skips arrays, alternative graphs and direct-transfer groups.
+  production lines sharing the same hub, or a pair of hubs for
+  [Universe Matrix](docs/universe.md). `--search rows` keeps the cap but
+  skips arrays, alternative graphs and direct-transfer groups.
 - `--warpers auto` supplies **every ILS**, even a spray-only ILS. It uses a
   regular storage slot when possible. In ILS throughput runs, with or without
   `--latitude` or `--max-stations`, a full hub can use a warper requester
@@ -487,6 +488,21 @@ shrinks from 173 × 43 to **76 × 37** and empty ground drops from 5,109 cells
 to **604**. `--compact` instead bends each line into two runs of six towers
 for a **56 × 64** selection at the same rate.
 
+White science needs **two production stations**, not a single larger lab row:
+
+```sh
+python -m dsp 'Universe Matrix' --optimize throughput --station ils --max-stations 2 --research all-no-fog-machines --dense --warpers auto --proliferator 3 --spray-delivery auto
+```
+
+This [Universe Matrix array](docs/universe.md) returns **21,600/min**. One
+pair of ILSs serves three banks of 60 towers, 15 Matrix Labs high. Supply
+21,600/min **each** of the five colored matrices and Antimatter, plus 2,520
+Mk.III cans/min. The eastern ILS also feeds the spray coaters. Both hubs
+request warpers in regular storage. `--dense` tightens the selection from
+462 × 50 to **432 × 44** without changing production. `--search rows`
+retains the simpler two-tower design at 240/min. This large array needs
+unlimited facilities per paste; lower construction limits still apply.
+
 The second pass also reroutes eligible assembly, smelting, chemical, collider
 and refinery lines, including [ordinary Plasma Refining](docs/refinery.md#ordinary-plasma-refining-is-not-a-loop).
 `--compact` balances area and squareness; `--dense` prioritizes
@@ -507,8 +523,9 @@ python -m dsp Graphene --rate 240 --search joint --proliferator 3 --search-budge
 - `--search rows` compares equipment tiers and repeatable rows of
   1–40 machines or lab towers. Pinned feedback recipes use a dedicated
   single-loop layout instead; joint search with a station cap also compares
-  multiple independent loops on one station. Universe Matrix needs six inputs and uses one
-  or two towers per row with dedicated output belts (`--research all`).
+  multiple independent loops on one station. For Universe Matrix, ordinary
+  rows have one or two towers with dedicated end outputs. Joint search can
+  instead connect many towers to the same two production stations.
   The fastest allowed belt draws no power. Sorter comparisons account for both
   directions and actual reach; power optimization includes all allowed tiers.
 - `--search joint` (default) keeps those options and searches alternative recipes,

@@ -78,7 +78,7 @@ class Module:
     design: str  # row, spatial, shared, array or refinery
     parts: tuple[Part, ...] = ()
     lab_layers: tuple[int, ...] = ()  # height at each horizontal base; count includes every layer
-    array_lines: int = 0  # separate production lines sharing one hub, per array stamp
+    array_lines: int = 0  # separate production lines sharing the stamp's production hub(s)
     segments: int | None = 200  # None means placement-only within a multi-area slice
     original_row: layout.Row | None = field(default=None, repr=False, compare=False)
     # A tall collider fold is certified at this encoded cursor, not at any
@@ -421,7 +421,7 @@ class _Layouts:
             if {86, 122} <= self.research.recipes:
                 yield "box"
 
-    def _auto_feeds(self, source: str | None, stations: int, regular: Recipe | None = None) -> SprayFeeds:
+    def _auto_feeds(self, source: str | None, stations: int, recipe: Recipe | None = None) -> SprayFeeds:
         if not self.auto_sources or self.objective != "throughput" or not source:
             return NO_FEEDS
         if source == "belt":
@@ -429,10 +429,10 @@ class _Layouts:
         if source == "box":
             return _BOX
         # Matching the station *kind* does not mean the spray fits on an
-        # existing hub. Only standard rows can have two production hubs: they
-        # split the cargo banks when the item types exceed one hub's storage.
+        # existing hub. Both the short end-unloading row and the parallel
+        # Universe Matrix banks need a second hub for *production*, not spray.
         production_hubs = 1
-        if regular and len(regular.inputs | regular.outputs) > STATION_SLOTS[self.station]:
+        if recipe and len(recipe.inputs | recipe.outputs) > STATION_SLOTS[self.station]:
             production_hubs = 2
         return _DEDICATED if stations > production_hubs else _REUSED
 
@@ -563,6 +563,30 @@ class _Layouts:
         for count in range(1, layout.MAX_COUNT + 1):
             for variant, layers, row in self._estimates(stage, machine, sorter, count):
                 yield count, variant, layers, row, None
+        if multi and stage.recipe.id == 75:
+            # Six ingredient belts and a product collector share two hubs.
+            # Keep the end-unloading one/two-tower rows above as alternatives.
+            from . import universe
+
+            limit = min((cap for cap in (self.limit, self.building_budget) if cap is not None), default=None)
+            rows = universe.candidates(stage.recipe, machine, self.belt, sorter, self.station,
+                                       spray=stage.spray, upgrades=self.upgrades, max_lab_height=self.max_lab_height,
+                                       warpers=self.warpers, limit=limit, centered=self.latitude is not None)
+            for array in rows:
+                if self.latitude is not None and not array.may_fit(self.latitude):
+                    continue  # necessary size screen; _check still fits the actual record geometry
+                if self.sector:
+                    # Every other sector band is smaller in both dimensions.
+                    # A hub pair occupies at least its centre span plus seven
+                    # cells. Each bank spans y=-5..+7 at minimum. Try both axes
+                    # and exclude only impossible stamps, not their padded pitches.
+                    root = self.sector.bands[0]
+                    wide, high = root.width - 1, root.height - 2
+                    w, h = array.hub_span + 7, 13 * array.arms
+                    if not ((w <= wide and h <= high) or (w <= high and h <= wide)):
+                        continue
+                yield array.count, None, array.lab_layers, array.estimate, array
+            return
         if multi:
             from . import arrays
 
@@ -601,6 +625,8 @@ class _Layouts:
         recipe = stage.recipe
         if recipe.kind not in self.equipment:
             raise ValueError(f"{recipe.name}: no unlocked {recipe.kind} available")
+        if self.info.method == "joint" and recipe.id == 75 and self.max_stations == 1:
+            raise ValueError("Universe Matrix needs at least two production stations for its seven cargo types")
         for source in self._sources((stage,)):
             trial = _delivered(stage, source)
             spray = trial.spray
@@ -615,11 +641,10 @@ class _Layouts:
                                 row.counts, self.station, spray, sorter=sorter, output_coaters=row.output_coaters,
                             )
                         stations = _stations(row.counts)
-                        regular = recipe if variant is None and array is None else None
                         tile = Tile(machine, sorter, count, row.capacity, sum(row.counts.values()),
                                     row.width * row.height, power, (recipe.id,), variant, lab_layers=layers,
                                     stations=stations, delivery=source, array=array,
-                                    auto_feeds=self._auto_feeds(source, stations, regular),
+                                    auto_feeds=self._auto_feeds(source, stations, recipe),
                                     width=row.width, height=row.height)
                         if stage.feedback:
                             self.info.refineries += 1
@@ -994,8 +1019,9 @@ def generate(
     With a station cap, equal throughput favors automatic sources in this order:
     existing production hub, distributor box, dedicated hub, exposed belt.
     The default `search='joint'` compares ordinary rows, routed layouts and
-    alternate recipe graphs. `search='rows'` uses only the standard or pinned
-    graph and repeatable rows. `search_budget` limits graph/mode plans.
+    alternate recipe graphs. With a station cap or pizza geometry it can
+    also place multiple six-input Universe Matrix banks on a station pair.
+    `search='rows'` uses only the standard or pinned graph and repeatable rows. `search_budget` limits graph/mode plans.
     `compact=True` folds winning arrays toward a square without reducing output;
     `compact='dense'` prioritizes less unused ground instead.
     `latitude` centers each stamp at the nearest planet row. Alternatively

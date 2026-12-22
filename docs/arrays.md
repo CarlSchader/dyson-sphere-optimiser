@@ -1,10 +1,12 @@
-# Parallel lines on one station
+# Parallel production lines
 
 With `--max-stations` and joint search, the optimizer also considers **arrays**:
-several independent production lines connected to the same ILS or PLS, not
-separate station stamps placed next to each other. This lets the factory use up
-to twelve physical cargo ports. `--search rows` opts out. A station cap is
-sufficient to run the throughput objective without a building or supply cap.
+several production lines sharing the same station hardware, not separate
+station stamps placed next to each other. Most arrays use one ILS or PLS,
+with up to twelve physical ports. [Universe Matrix](universe.md) uses two
+production stations for its seven cargo types. `--search rows` opts out.
+A station cap is sufficient to run the throughput objective without a
+building or supply cap.
 
 ```sh
 python -m dsp Processor --optimize throughput --station ils --max-stations 1 \
@@ -117,8 +119,10 @@ modeled.
   33 ground-level lab bases per straight arm, with tower heights limited by
   Vertical Construction and `--max-lab-height`. Folding counts the bases,
   not the floors. Both Matrix Labs and Self-evolution Labs use two input
-  belts and one return per line. Universe Matrix, with six ingredients,
-  uses its separate row layout and cannot be folded this way.
+  belts and one return per line for the first five science recipes.
+- [Universe Matrix](universe.md) has six ingredients. Its separate array
+  generator shares two production hubs across multiple towers, with a
+  continuous output collector for each bank. These aren't three-lane folds.
 - Material permutations are compared for the actual local sorter reaches,
   directions, [stack levels](research.md) and adjusted quantities. A
   shared belt is charged once across the full arm. Duplicated outer belts
@@ -134,8 +138,8 @@ modeled.
   try every possible use for spare ports. A station-capped plan can still
   use ordinary rows, [spatial modules](spatial.md), or [direct transfer
   groups](shared.md). These remain alternatives for unsupported arrays,
-  including four or more ingredients, four-lane chemical plants and Universe
-  Matrix. The search is bounded; the global gap is unknown.
+  including four-lane chemical plants and most recipes with four or more
+  ingredients. The search is bounded; the global gap is unknown.
 
 ## Shared services
 

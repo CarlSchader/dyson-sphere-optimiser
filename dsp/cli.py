@@ -398,12 +398,20 @@ def report(result: Result, combined: bool = False) -> str:
             site = "the equator (row 0)" if center.row == 0 else f"row {center.row:+d} ({float(center.degrees):+g}°)"
             lines.append(f"   Tall collider fold: place the paste cursor exactly on {site}. "
                          "Repeat east-west only; do not rotate or shift north/south.")
+        dual_lab = m.array_lines and m.stage.recipe.id == 75
         if m.stage.feedback:
             lines.extend(_feedback_lines(result, m, i))
+        elif dual_lab:
+            lines.append(f"   {m.array_lines} Universe Matrix banks sharing two production stations; "
+                         "six input belts and one return per bank")
         elif m.array_lines:
             lines.append(f"   {m.array_lines} parallel production lines per hub")
         if m.lab_layers:
-            lines.append(f"   Lab heights: {', '.join(map(str, m.lab_layers))}; sorters on ground labs only")
+            if dual_lab:
+                heights = ", ".join(f"{m.lab_layers.count(h)} at height {h}" for h in sorted(set(m.lab_layers)))
+                lines.append(f"   {len(m.lab_layers)} lab towers ({heights}); sorters on ground labs only")
+            else:
+                lines.append(f"   Lab heights: {', '.join(map(str, m.lab_layers))}; sorters on ground labs only")
         incoming = u.lane_stack(m.sorter, result.station, True)
         outgoing = u.lane_stack(m.sorter, result.station, False)
         lines.append(f"   Belt limits: input stacks {incoming}, output stacks {outgoing} items")
