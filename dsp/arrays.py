@@ -216,7 +216,12 @@ class Candidate:
     _spray: Spray | None
     _stack: int
     _left: int
+    warpers: str  # resolved policy for rerouting the same service during folding
     warpers_fitted = True
+
+    @property
+    def reuses_station(self) -> bool:
+        return self._head.reuse_port is not None
 
     @property
     def arms(self) -> int:
@@ -322,4 +327,4 @@ def candidates(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
             score = layout.Estimate(right - left, head.top - head.bottom, rate, counts,
                                     output_coaters=n * returns)
             yield Candidate(score, line.count * n, line.lab_layers * n, head, line, recipe,
-                            station, belt, spray, upgrades.station_stack, left)
+                            station, belt, spray, upgrades.station_stack, left, warpers)

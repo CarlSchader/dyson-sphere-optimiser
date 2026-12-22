@@ -262,13 +262,14 @@ def _best_feed(hub, kind, belt, sorter, buildings, bounds):
     return best[1], best[2]
 
 
-def fit(row: Row, policy: str, belt: Machine, sorter: Machine, research: Research) -> Row:
-    """Return a stamp with warpers for every ILS, including spray-only hubs."""
+def fit(row: Row, policy: str, belt: Machine, sorter: Machine, research: Research, *,
+        box_fallback: bool = False) -> Row:
+    """Fit each ILS; auto may try a requester instead of a loose tank belt."""
     if policy not in POLICIES:
         raise ValueError(f'unknown warper policy: {policy}')
     if policy == 'none' or not row.counts.get(2104):
         return row
-    if policy == 'box' and not {86, 122} <= research.recipes:
+    if (policy == 'box' or box_fallback) and not {86, 122} <= research.recipes:
         raise ValueError('warper box requires Depot Mk.I and Logistics Distributor research')
     buildings = list(row.buildings)
     counts = Counter(row.counts)
@@ -282,9 +283,9 @@ def fit(row: Row, policy: str, belt: Machine, sorter: Machine, research: Researc
         if policy == 'ils' or (policy == 'auto' and (WARPER in slots or 0 in slots)):
             stock(hub)
             continue
-        # Any box needs the same three incoming belt nodes as a manual feed,
-        # plus more hardware and clearance. Auto therefore prefers the belt.
-        kind = 'belt' if policy == 'auto' else policy
+        # Keep regular storage at every free hub even when a different ILS
+        # in the stamp needs a box. Forced box still applies to all hubs.
+        kind = ('box' if box_fallback else 'belt') if policy == 'auto' else policy
         feed, bounds = _best_feed(hub, kind, belt, sorter, buildings, bounds)
         feed.append_to(buildings)
         counts.update(feed.counts)

@@ -20,7 +20,7 @@ python3 -m dsp 'Iron Ingot' --station ils --warpers box --format report
 | `ils` | Use an existing Space Warper slot, or reserve one of the five regular slots for local **and** remote demand. No physical port is needed. A full station without a compatible slot is ineligible. |
 | `belt` | Keep the five regular slots intact. Supply the marked, ground-level Space Warper belt from the indicated side. This inlet consumes one port and three belt nodes. |
 | `box` | Use an incoming belt from a filtered Depot Mk.I with a Logistics Distributor set to demand Space Warpers. Supply logistics bots and a provider in range. The blueprint includes a sorter and adds a Tesla Tower if needed. |
-| `auto` | Prefer storage. If it is full, use the smaller manual inlet when there is a clear port. A box needs the same belt approach plus more buildings and clearance, so it cannot improve that choice. PLS-only plans need nothing. |
+| `auto` | Use regular storage where possible. With `--latitude --optimize throughput`, also consider a requester box for a full ILS. Otherwise a full ILS uses a labeled manual inlet, except in pizza mode where exposed inlets are forbidden. PLS-only plans need nothing. |
 
 A new demand slot requests **500 Space Warpers** in regular storage. This
 buffer is separate from the dedicated 50-warper tank. A station already
@@ -39,6 +39,23 @@ checks short, straight approaches; it does not search arbitrary routes from
 some distant supplier. Manual hookup coordinates follow the conventions in
 [blueprint placement](blueprint-format.md). Bot travel, vessel routing and
 external connecting belts are not generated.
+
+## Automatic service at a specified latitude
+
+Throughput comes first. At equal output, `--warpers auto` at a specified
+latitude prefers fewer exposed automatic service belts across the factory,
+including automatic proliferator feeds. This avoids simply moving a manual
+hookup from warpers to spray. A full ILS can take a requester-fed warper belt
+while another ILS in the same factory uses regular storage. A box needs a
+clear belt approach, depot, requesting distributor, sorter and power. If the
+research, space or budget doesn't allow it at the best rate, a labeled manual
+inlet is still valid. An explicit `--warpers belt` stays manual.
+
+In the [Titanium Alloy example](../README.md#getting-more-production-from-each-station),
+three ingredients, the product and Mk.III spray occupy all five slots. At
+3,600/min the distributor requests **Space Warpers**, not proliferator. Supply
+bots and an in-range warper provider. The report identifies the warper method
+for each hub separately from the automatic **spray** feed counts.
 
 ## In-game prerequisites and rates
 

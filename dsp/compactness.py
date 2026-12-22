@@ -148,7 +148,7 @@ def _options(result: Result, module: Module, array, dense: bool):
     roles = _roles(result, module)
     try:
         variants = (array.compact_rows() if hasattr(array, "compact_rows") else
-                    candidates(array, warpers=result.warpers, upgrades=result.research.upgrades))
+                    candidates(array, warpers=array.warpers, upgrades=result.research.upgrades))
         for row in variants:
             tested += 1
             original = None

@@ -80,26 +80,33 @@ class Tile:
     auto_feeds: SprayFeeds = NO_FEEDS
     width: int = 0  # reserved cell pitches, including auxiliary services
     height: int = 0
+    box_fallback: bool = False  # request a box only at ILSs without a spare slot
+    open_warpers: int | None = None  # exposed tanks; None when not ranking joint services
 
     def price(self, objective: str, *, station_cap: bool, extra: int = 0):
         """Same ordering for pre-fit dominance and final, repeated choices."""
         size = self.buildings + extra
-        if objective == "throughput" and station_cap:
-            return self.auto_feeds, self.footprint, size, self.footprint
+        rank_services = objective == "throughput" and (station_cap or self.open_warpers is not None)
+        feeds = self.auto_feeds if rank_services else NO_FEEDS
         primary = {"footprint": self.footprint, "power": self.power}.get(objective, size)
-        return NO_FEEDS, primary, size, self.footprint
+        if objective == "throughput" and station_cap:
+            primary = self.footprint
+        return (self.open_warpers or 0) + feeds.exposed, feeds, primary, size, self.footprint
 
     def run(self, demand: Fraction, objective: str, *, station_cap: bool = False) -> Choice:
         n = math.ceil(demand / self.capacity)
-        feeds, primary, size, area = self.price(objective, station_cap=station_cap)
+        inlets, feeds, primary, size, area = self.price(objective, station_cap=station_cap)
         return Choice(n * primary, n * size, n * area, n, ((self, n),), n * self.stations,
-                      feeds=feeds.repeated(n))
+                      open_inlets=n * inlets, feeds=feeds.repeated(n))
 
 
 @dataclass(frozen=True, order=True)
 class Choice:
     """An additive, lexicographically ordered score and the stamps that achieve it."""
 
+    # Compare all automatically exposed services before preferring a spray
+    # source. Shifting the manual hookup to another item isn't automation.
+    open_inlets: int = field(default=0, kw_only=True)
     feeds: SprayFeeds = field(default=NO_FEEDS, kw_only=True)
     primary: int | Fraction = 0
     buildings: int = 0
@@ -112,7 +119,7 @@ class Choice:
         return Choice(self.primary + other.primary, self.buildings + other.buildings,
                       self.footprint + other.footprint, self.placements + other.placements,
                       self.runs + other.runs, self.stations + other.stations,
-                      feeds=self.feeds + other.feeds)
+                      open_inlets=self.open_inlets + other.open_inlets, feeds=self.feeds + other.feeds)
 
 
 def _frontier(states: Iterable[Choice]) -> list[Choice]:

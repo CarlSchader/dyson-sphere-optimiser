@@ -332,6 +332,11 @@ class _Layouts:
     def upgrades(self) -> Upgrades:
         return self.research.upgrades
 
+    @property
+    def auto_warpers(self) -> bool:
+        return (self.latitude is not None and self.objective == "throughput"
+                and self.station == "ils" and self.warpers == "auto")
+
     def _sorters(self, stage: Stage) -> list[Machine]:
         """Only prune when another sorter matches or beats every relevant rate."""
         available = self.equipment["sorter"]
@@ -366,6 +371,13 @@ class _Layouts:
                 for variant, estimate in enumerate(spatial.candidates(*args, **kwargs)):
                     yield variant, (), estimate
 
+    def _joint_services(self, stages):
+        """Without a station cap, only expand auto spray if it can displace warpers."""
+        if not self.auto_warpers or not self.auto_sources or self.max_stations is not None:
+            return False
+        cargo, spray = self._cargo(stages)
+        return spray is not None and len((cargo | {spray.item}) - {1210}) >= STATION_SLOTS["ils"]
+
     def _sources(self, stages):
         # Delivery changes the physical bill and capacity, never the material
         # balance. Compare it inside the family, not as another mode graph.
@@ -373,7 +385,10 @@ class _Layouts:
         yield spray.delivery if spray else None
         if self.auto_sources and spray:
             if self.sector is None:
-                yield "belt"
+                if self.max_stations is not None:
+                    yield "belt"
+                elif not self._joint_services(stages):
+                    return
             if {86, 122} <= self.research.recipes:
                 yield "box"
 
@@ -411,7 +426,8 @@ class _Layouts:
         if self.warpers != "none" and row.counts.get(2104) and not getattr(tile.array, "warpers_fitted", False):
             from .warpers import fit
 
-            serviced = fit(row, self.warpers, self.belt, tile.sorter, self.research)
+            serviced = fit(row, self.warpers, self.belt, tile.sorter, self.research,
+                           box_fallback=tile.box_fallback)
             if self.sector and self.warpers == "auto" and serviced.ports:
                 # A wedge cannot rely on an exposed warper inlet.
                 serviced = fit(row, "box", self.belt, tile.sorter, self.research)
@@ -434,7 +450,40 @@ class _Layouts:
         row = fit_centered(self.materialize(tile, stages[-1]), self.latitude)
         if row.width != tile.width or row.height != tile.height:
             tile = replace(tile, width=row.width, height=row.height, footprint=row.width * row.height)
+        if self.auto_warpers:
+            # A pre-fit proposal is optimistic. Charge actual tank inlets before
+            # admitting it to a family or accepting it as a centered winner.
+            exposed = sum(p.startswith("warper belt input ") for p in row.ports)
+            if exposed:
+                tile = replace(tile, open_warpers=exposed)
         return tile
+
+    @staticmethod
+    def _cargo(stages):
+        items = set(stages[-1].outputs)
+        for stage in stages:
+            items.update(stage.inputs)
+        for stage in stages[:-1]:
+            items.difference_update(stage.outputs)
+        spray = next((s.spray for s in stages if s.spray and s.spray.needs_supply(s.recipe)), None)
+        return items, spray
+
+    def _warper_options(self, tile: Tile, estimate: layout.Estimate, stages: tuple[Stage, ...]):
+        """Extra physical alternative for full hubs in regular, spatial or shared rows."""
+        if self._joint_services(stages):
+            tile = replace(tile, open_warpers=0)
+        yield tile
+        if (not self.auto_warpers or tile.array is not None or not estimate.counts.get(2104)
+                or not {86, 122} <= self.research.recipes):
+            return
+        from .warpers import needs_fit, regular_belts
+
+        items, spray = self._cargo(stages)
+        if not needs_fit(estimate, "auto", items, spray):
+            return
+        if tile.shared is None and regular_belts(estimate, "auto", items, spray, self.station) == 0:
+            return
+        yield replace(tile, box_fallback=True)
 
     def _services(self, tile: Tile, estimate: layout.Estimate, stages: tuple[Stage, ...]) -> Tile:
         if self.max_stations is not None and tile.stations > self.max_stations:
@@ -445,17 +494,12 @@ class _Layouts:
             return tile
         from .warpers import needs_fit, regular_belts
 
-        items = set(stages[-1].outputs)
-        for stage in stages:
-            items.update(stage.inputs)
-        for stage in stages[:-1]:
-            items.difference_update(stage.outputs)
-        spray = next((s.spray for s in stages if s.spray and s.spray.needs_supply(s.recipe)), None)
+        items, spray = self._cargo(stages)
         # A free storage slot has no physical cost; only the selected layout
         # needs materializing in that case. External service must be priced.
         if not needs_fit(estimate, self.warpers, items, spray):
             return tile
-        if self.sector is None and tile.shared is None and tile.array is None:
+        if self.sector is None and tile.shared is None and tile.array is None and not tile.box_fallback:
             extra = regular_belts(estimate, self.warpers, items, spray, self.station)
             if extra is not None:
                 if self.limit is not None and tile.buildings + extra > self.limit:
@@ -493,18 +537,28 @@ class _Layouts:
                                                spray=stage.spray, upgrades=self.upgrades, limit=self.limit,
                                                max_lab_height=self.max_lab_height, warpers=service,
                                                centered=self.latitude is not None):
+                    # Ordinary arrays have at most four cargo items. Only a
+                    # reused spray slot can fill the fifth; a separate spray
+                    # hub leaves both ILSs free to request warpers internally.
+                    if self.auto_warpers and service == "box" and not array.reuses_station:
+                        continue
                     yield array.count, None, array.lab_layers, array.estimate, array
 
     def _array_services(self, stage: Stage):
-        if self.sector and self.warpers == "auto" and self.station == "ils":
-            yield "ils"  # keep a slot free instead of offering an exposed warper belt
-            cargo = stage.inputs.keys() | stage.outputs.keys()
-            if stage.spray and stage.spray.needs_supply(stage.recipe) and stage.spray.delivery == "ils":
-                cargo.add(stage.spray.item)
-            if len(cargo - {1210}) >= 5 and {86, 122} <= self.research.recipes:
-                yield "box"
-        else:
+        if self.warpers != "auto" or self.station != "ils" or not (self.sector or self.auto_warpers):
             yield self.warpers
+            return
+        # A pizza must be closed. A centered stamp retains the original
+        # automatic belt fallback when rate, unlocks or available space bind.
+        yield "ils" if self.sector else "auto"
+        cargo, spray = self._cargo((stage,))
+        if spray and spray.delivery == "ils":
+            cargo.add(spray.item)
+        if len(cargo - {1210}) >= STATION_SLOTS["ils"]:
+            if self.auto_warpers and self.max_stations is not None and self.max_stations > 1:
+                yield "ils"  # allow a separate spray hub to reserve the warper slot
+            if {86, 122} <= self.research.recipes:
+                yield "box"
 
     def _proposals(self, stage: Stage):
         recipe = stage.recipe
@@ -538,7 +592,8 @@ class _Layouts:
                             self.info.rows += 1
                         else:
                             self.info.spatial += 1
-                        yield tile, row, trial
+                        for option in self._warper_options(tile, row, (trial,)):
+                            yield option, row, trial
 
     def _price(self, tile, extra=0):
         return tile.price(self.objective, station_cap=self.max_stations is not None, extra=extra)
@@ -644,10 +699,11 @@ class _Layouts:
                             row.width * row.height, candidate.power_kw, group.recipe_ids,
                             shared=candidate, stations=stations, delivery=source,
                             auto_feeds=self._auto_feeds(source, stations), width=row.width, height=row.height)
-                try:
-                    tiles.append(self._check(tile, row, stages))
-                except ValueError:
-                    continue  # The constituent stages can still use separate stamps.
+                for option in self._warper_options(tile, row, stages):
+                    try:
+                        tiles.append(self._check(option, row, stages))
+                    except ValueError:
+                        continue  # The constituent stages can still use separate stamps.
         self.info.shared += len(tiles)
         return Family(tiles)
 
@@ -965,7 +1021,8 @@ def generate(
     info = SearchInfo(search, search_budget)
     plans = unit_plans(product, research, inputs, frozenset(_ids(imports)), supplies,
                        _by_id(recipes), policy, info)
-    auto_sources = (max_stations is not None or pizza) and spray_delivery == "auto"
+    joint = center is not None and optimize == "throughput" and warpers == "auto" and station == "ils"
+    auto_sources = (max_stations is not None or pizza or joint) and spray_delivery == "auto"
     layouts = _Layouts(equipment, belt, station, research, optimize, info, max_lab_height,
                        max_stations, warpers, auto_sources, budget, startup, center, sector)
     rate, choice, unit, placements = _select(plans, requested, supplies, budget, layouts)
@@ -975,9 +1032,13 @@ def generate(
         sources = {s.spray.delivery for s in actual.stages if s.spray_rate}
         if sources:
             policy = replace(policy, delivery=sources.pop() if len(sources) == 1 else "auto")
+    feeds = choice.feeds if choice.feeds.total else None
+    if feeds and joint and max_stations is None:
+        # Only contested ILS slots affect this tie-break. Report *all* installed
+        # spray services, including other stages that always reuse a free slot.
+        feeds = sum((t.auto_feeds.repeated(n) for t, n in choice.runs), NO_FEEDS)
     result = Result(product, rate, research, station, optimize, actual, modules, policy, info,
-                    max_lab_height, max_stations, warpers, startup=startup,
-                    auto_feeds=choice.feeds if choice.feeds.total else None,
+                    max_lab_height, max_stations, warpers, startup=startup, auto_feeds=feeds,
                     latitude=center, pizza=sector, placements=placements)
     if compact:
         from .compactness import refine

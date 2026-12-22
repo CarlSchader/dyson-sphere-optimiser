@@ -334,8 +334,8 @@ Outside pizza mode, throughput is **unbounded** if a feasible plan bypasses
 every capped input and neither buildings nor stations are limited. For example, `--spray-target auto`
 can avoid a spray-only cap by not spraying; a fire-ice recipe can avoid a sulfuric
 acid cap. Add a construction limit, pin a route or constrain an ingredient all
-plans consume. Throughput ties favor fewer buildings unless a station cap or
-pizza slice is set.
+plans consume. Without a station cap or pizza slice, ties favor fewer
+buildings after any automatic service preference below.
 
 ## Getting more production from each station
 
@@ -360,24 +360,41 @@ interstellar shipping rates.
   spray hubs and repeated stamps. It requires a production station; `none` is
   not a way around the cap. Fixed-rate objectives keep their usual priorities.
 - `--optimize throughput --max-stations N` always maximizes **net output first**.
-  At the same rate, automatic spray delivery prefers reusing a production
-  ILS/PLS, then a distributor requester box, then a dedicated spray station,
-  then a manual belt. Remaining ties favor smaller total footprint, then fewer
-  buildings. Explicit delivery selections are not overridden. See [station
-  allocation](docs/station-allocation.md) for mixed-source scoring.
+  With `--latitude` and `--warpers auto`, equal rates first favor fewer
+  manual hookups across automatic spray and warper feeds combined. Automatic
+  spray delivery then prefers reusing a production ILS/PLS, a requester box,
+  a dedicated spray station and finally a manual belt. Remaining ties favor
+  smaller footprint, then fewer buildings. Explicit delivery selections are
+  not overridden. See [station allocation](docs/station-allocation.md) for
+  mixed-source scoring.
 - Joint search with a station limit or pizza slice also compares [parallel arrays](docs/arrays.md):
   multiple physical production lines sharing a hub's 12 ports. `--search rows`
   keeps the cap but skips arrays, alternative graphs and direct-transfer groups.
 - `--warpers auto` supplies **every ILS**, even a spray-only ILS. It uses a
-  regular storage slot when possible, otherwise a labeled belt to the dedicated
-  tank (a requester box instead in pizza mode). `ils` requires compatible
-  storage; `belt` and `box` reserve an inlet port,
-  and `box` adds a depot and distributor. Provide bots and a supplier. PLS-only
-  plans need no warpers; explicit delivery requires an ILS. The default is `none`.
+  regular storage slot when possible. At a specified latitude, throughput
+  search also considers a warper requester box for a full ILS, even without
+  `--max-stations`. It keeps the labeled belt as a fallback for tight budgets,
+  clearance or locked equipment.
+  Pizza mode disallows exposed belts; ordinary plans without either placement
+  mode still use a manual belt for a full hub. `ils` requires compatible
+  storage; `belt` and `box` reserve an inlet port, and `box` adds a depot and
+  distributor. PLS-only plans need no warpers; explicit delivery requires an
+  ILS. The default is `none`.
 - Warper service assumes **Logistics Carrier Engine Lv.4**, not tracked by the
   research profile. Regular storage refills the tank internally. Warper usage
   depends on vessel traffic, not recipe demand, so it is not charged at a fixed
   rate. See [warper setup and prerequisites](docs/warpers.md).
+
+For example, one full ILS can still receive warpers automatically:
+
+```sh
+python -m dsp 'Titanium Alloy' --optimize throughput --station ils --max-stations 1 --research all-no-fog-machines --dense --warpers auto --proliferator 3 --spray-delivery auto --latitude -60
+```
+
+This layout returns **3,600 Titanium Alloy/min**. It requests 300 Mk.III
+proliferators/min through regular ILS storage and feeds the warper tank
+from a separate requester box. Supply logistics bots and an **in-range Space
+Warper provider**. The report lists warper hardware separately from spray feeds.
 
 A free storage slot is not enough if all 12 ports are busy:
 

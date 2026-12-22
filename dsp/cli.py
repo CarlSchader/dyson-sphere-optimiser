@@ -330,17 +330,33 @@ def report(result: Result, combined: bool = False) -> str:
         from . import station_flow
 
         lines.extend(station_flow.lines(result))
-        if capped and result.optimize == "throughput":
+        rank_services = (result.latitude is not None and result.optimize == "throughput"
+                         and result.station == "ils" and result.warpers == "auto")
+        if rank_services:
+            hubs = result.station_flow.hubs
+            stored, boxes, exposed = (sum(h.repeat for h in hubs if h.warpers == method)
+                                      for method in ("ils", "box", "belt"))
+            lines.append(f"Automatic warper feeds (including repeats): regular storage {stored}, "
+                         f"requester boxes {boxes}, exposed belts {exposed}.")
+            services = "spray and warper feeds together" if result.auto_feeds else "warper feeds"
+            lines.append("Maximize net throughput first. At equal rates, minimize manual hookups "
+                         f"for automatic {services}.")
+        if (capped or rank_services) and result.optimize == "throughput":
             feeds = result.auto_feeds
+            cost = "footprint, then total buildings" if capped else "total buildings"
             if feeds:
                 lines.append(f"Automatic spray feeds (including repeats): reused production hubs {feeds.reused}, "
                              f"requester boxes {feeds.boxes}, dedicated spray hubs {feeds.dedicated}, "
                              f"exposed belts {feeds.exposed}.")
-                last = "" if result.pizza else ", then exposed belt"
-                lines.append("Maximize net throughput first. Ties prefer reuse, then box, then dedicated "
-                             f"station{last}. Remaining ties minimize footprint, then total buildings.")
+                last = ", then exposed belt" if result.max_stations is not None and not result.pizza else ""
+                order = "Spray ties prefer" if rank_services else "Maximize net throughput first. Ties prefer"
+                if not capped:
+                    order = "Where ILS slots compete, spray ties prefer"
+                lines.append(f"{order} reuse, then box, then dedicated station{last}. "
+                             f"Remaining ties minimize {cost}.")
             else:
-                lines.append("Equal-throughput ties minimize footprint, then total buildings.")
+                ties = "Remaining" if rank_services else "Equal-throughput"
+                lines.append(f"{ties} ties minimize {cost}.")
     if result.compaction:
         changed = sum(c.changed for c in result.compaction)
         lines.append(f"Compact pass ({result.compaction[0].preference}): "
