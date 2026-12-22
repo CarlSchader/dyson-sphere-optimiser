@@ -54,12 +54,17 @@ class LatitudeTests(unittest.TestCase):
         options = dict(optimize="throughput", station="ils", max_stations=1,
                        research="all-no-fog-machines", proliferator=3, warpers="auto")
         factory = generate("Processor", latitude=60, **options)
-        self.assertEqual(factory.rate, 2400)
+        self.assertEqual(factory.rate, Fraction(7425, 2))
         self.assertEqual(factory.stations, 1)
         self.assertEqual(factory.station_flow.returned, factory.rate)
-        self.assertEqual(factory.station_flow.hubs[0].warpers, "ils")
-        self.assertEqual(factory.plan.imports[1143], 200)
-        self.assertEqual(read_slice(factory.modules[0].blueprint)[1][0][3], 100)
+        hub, = factory.station_flow.hubs
+        self.assertEqual(hub.warpers, "ils")
+        self.assertEqual([p.item for p in hub.ports if p.role == "spray"], [1143])
+        self.assertEqual(factory.plan.imports[1143], Fraction(2079, 8))
+        module, = factory.modules
+        self.assertFalse(module.row.ports)
+        self.assertEqual((module.count, module.array_lines), (99, 1))
+        self.assertEqual(read_slice(module.blueprint)[1][0][3], 100)
 
     def test_fitted_prices_against_all_straight_rows_with_simultaneous_caps(self):
         # Charge the actual box service and fitted pitch before sizing repetitions.

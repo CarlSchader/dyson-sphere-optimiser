@@ -491,7 +491,8 @@ class _Layouts:
             for service in self._array_services(stage):
                 for array in arrays.candidates(stage.recipe, machine, self.belt, sorter, self.station,
                                                spray=stage.spray, upgrades=self.upgrades, limit=self.limit,
-                                               max_lab_height=self.max_lab_height, warpers=service):
+                                               max_lab_height=self.max_lab_height, warpers=service,
+                                               centered=self.latitude is not None):
                     yield array.count, None, array.lab_layers, array.estimate, array
 
     def _array_services(self, stage: Stage):

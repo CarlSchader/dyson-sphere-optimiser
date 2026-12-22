@@ -92,8 +92,9 @@ without rotating it. For example, −40° snaps to row −111 (39.96° S) in the
 160-segment band. Longitude is up to you. The string records the band, not a
 GPS position. The search checks actual footprints, sorter reach, station
 spacing and power at that location; it can choose a different design. The
-Processor example fits **2,400/min** at row +167. If a stamp crosses a tropic,
-move the target farther inside a band or choose a smaller layout. `--combine`
+Processor example fits **3,712.5/min** at row +167, with one ILS supplying
+both proliferator and warpers. If a stamp crosses a tropic, move the target
+farther inside a band or choose a smaller layout. `--combine`
 rechecks the whole pack at the specified cursor and may fail even when the
 individual stamps fit. See [grid rows and physical scale](docs/latitude.md).
 

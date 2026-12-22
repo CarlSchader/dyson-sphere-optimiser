@@ -48,7 +48,7 @@ def _corridor(port: int) -> set[Cell]:
 
 def _supply(fan, station, items, inputs, coated, spray, belt, sorter, upgrades, policy):
     if not spray:
-        return None, None
+        return None, None, ()
     # Reusing a slot takes a physical port, even if the item is also a feed.
     # A forced internal warper slot must still fit after reserving the spray.
     needed = set(items) | {spray.item}
@@ -69,7 +69,7 @@ def _supply(fan, station, items, inputs, coated, spray, belt, sorter, upgrades, 
     source = array_spray.delivery(spray, belt, sorter, station=station, reuse_port=reuse,
                                   buses=tuple(buses), towers=tuple(a.tower for a in fan.arms),
                                   upgrades=upgrades)
-    return source, reuse
+    return source, reuse, tuple(buses)
 
 
 def _warp_port(fan: Fanout, reuse: int | None, kind: str):
@@ -132,15 +132,31 @@ def _warpers(fan, reuse, station, spray, supply, items, policy, belt, sorter):
 
 @lru_cache(maxsize=512)
 def _heads(ys, items, inputs, coated, station, spray, belt, sorter, upgrades, policy,
-           margin) -> tuple[_Head, ...]:
+           margin, *, short=False) -> tuple[_Head, ...]:
     heads = []
     for fan in fanouts(ys, spray is not None):
-        supply, reuse = _supply(fan, station, items, inputs, coated, spray, belt, sorter, upgrades, policy)
+        supply, reuse, buses = _supply(fan, station, items, inputs, coated, spray, belt, sorter, upgrades, policy)
         service = _warpers(fan, reuse, station, spray, supply, items, policy, belt, sorter)
         if service is None:
             continue
         feeds, stock = service
         arms = fan.arms
+        if short:
+            # Use the folded layout's variable-height approach on a straight
+            # east bank. Reuse the same slot/port or depot, never a second hub;
+            # the warper reservation therefore remains valid for both heads.
+            if len(buses) != 1 or buses[0][0] != 11 or (reuse is None and spray.delivery != "box"):
+                continue
+            # Keep the ramp beyond the top coater and fan, and any warper
+            # hardware. The shortest bend is at y=8, clear of the hub mouth.
+            clear_y = max(5, buses[0][2] + 2, max(y for _, y in fan.occupied) + 1,
+                          *(feed.top - 1 for feed in feeds))
+            try:
+                supply = array_spray.delivery(spray, belt, sorter, station=station, reuse_port=reuse,
+                                              buses=buses, towers=tuple(a.tower for a in arms),
+                                              upgrades=upgrades, compact=True, clear_y=clear_y)
+            except ValueError:
+                continue  # No connected power site for this shorter approach.
         pitch = STATION_PITCH[station]
         left, right = -5, pitch - 5
         bottom = min(a.y for a in arms) - margin
@@ -158,7 +174,9 @@ def _heads(ys, items, inputs, coated, station, spray, belt, sorter, upgrades, po
         # tile, must meet the pitch. Packing dissimilar rows pads separately.
         top = max(top, bottom + pitch)
         heads.append(_Head(fan, supply, reuse, feeds, stock, dict(counts), left, bottom, right, top))
-    return tuple(_frontier(heads, belt.id))
+    # The shorter alternatives are a small, separate set. A cheaper upper
+    # bank may not fit at the same signed cursor as a lower bank or vice versa.
+    return tuple(heads) if short else tuple(_frontier(heads, belt.id))
 
 
 def _frontier(heads, belt_id):
@@ -267,7 +285,7 @@ def finish(buildings, supply, feeds, stock, left, bottom) -> tuple[str, ...]:
 def candidates(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine, station: str, *,
                spray: Spray | None = None, upgrades: Upgrades = Upgrades(),
                max_lab_height: int | None = None, warpers: str = "none",
-               limit: int | None = None) -> Iterator[Candidate]:
+               limit: int | None = None, centered: bool = False) -> Iterator[Candidate]:
     """Estimate each arm length/fan-out without materializing its long runs."""
     inputs = frozenset(recipe.inputs)
     lines = array_lines.options(recipe, machine, belt, sorter, station, spray=spray,
@@ -279,8 +297,11 @@ def candidates(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
     coated = frozenset(i for i in (*recipe.inputs, *recipe.outputs) if spray and spray.coats(recipe, i))
     spray_cost = spray.per_cycle(recipe) if spray else None
     for line in lines:
-        heads = _heads(line.ys, line.items, inputs, coated, station, spray, belt, sorter, upgrades,
-                       warpers, 7 if line.lab_layers else 6)
+        args = (line.ys, line.items, inputs, coated, station, spray, belt, sorter, upgrades,
+                warpers, 7 if line.lab_layers else 6)
+        heads = _heads(*args)
+        if centered and spray and not spray.self_spray and spray.delivery in (station, "box"):
+            heads += _heads(*args, short=True)
         returns = sum(i in coated and i in recipe.outputs for i in line.items)
         for head in heads:
             arms = head.fan.arms

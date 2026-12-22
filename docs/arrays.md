@@ -51,7 +51,8 @@ imports flowing and outputs moving, and remove **all** surplus, including
 filtered co-products. Vessel and drone availability, warper traffic, travel
 times, station charging, transient belt starvation and storage overflow are
 not simulated. Use flat terrain near the equator, long axis east–west, and
-respect the displayed repeat pitches.
+respect the displayed repeat pitches unless targeting a [specific latitude](latitude.md)
+or a [pizza slice](pizza.md); then use the reported placement instructions.
 
 ## Placement and capacity model
 
@@ -110,13 +111,36 @@ a dedicated spray hub, which counts against `--max-stations` too. External
 spray and distributor delivery free the cargo station's ports. Follow the
 [priming and hookup instructions](blueprint-format.md).
 
+With `--latitude`, that service can change which arrays fit. Even two extra
+rows at the spray inlet can shift the cursor relative to the whole factory,
+putting a distant bank across a tropic or out of reach of its power towers.
+For a single eastern spray bus without self-spray, the search also tries a
+shorter approach from a free production-station port or a requester box. It
+places the ramp beyond the actual cargo and warper fittings, prices the new
+belts and poles, and rechecks the entire stamp. This does not require
+`--compact`; the original approaches remain available. In throughput runs,
+automatic delivery maximizes production first, so an exposed inlet can win
+if the search finds no equally productive automated layout within the limits.
+Fixed-rate runs still minimize their requested cost (buildings, footprint
+or power).
+
+```sh
+python -m dsp Processor --optimize throughput --research all-no-fog-machines \
+  --station ils --max-stations 1 --proliferator 3 --warpers auto --latitude -40
+```
+
+Here two lines of 99 Mk.III assemblers return **7,425 Processors/min**. The
+same ILS requests both ingredients, warpers and **519.75 Mk.III cans/min**.
+Its seventh used port feeds all six coaters, leaving no manual spray inlet.
+At `--latitude 60`, one line fits and returns **3,712.5/min** instead.
+
 [Warper service](warpers.md) is checked separately for every ILS, even a
 spray-only ILS. A manual feed or distributor uses an incoming port and may
 reduce the number of full arms. For example, forcing `--warpers box` in the
 iron example leaves five complete lines producing 36,000/min. See [station
 allocation](station-allocation.md) for repeated stamps, simultaneous caps,
-and the throughput tie-breaks. At the same rate, automatic spray delivery
-prefers a free slot and port on the production hub, then a requester box,
+and the throughput tie-breaks. At equal maximum throughput, automatic spray
+delivery prefers a free slot and port on the production hub, then a requester box,
 then a separate hub, then a manual inlet. The optional [compaction pass](compact.md)
 can then refold eligible station arrays without changing their rates.
 
