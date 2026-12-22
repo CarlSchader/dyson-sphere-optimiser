@@ -123,6 +123,10 @@ modeled.
 - [Universe Matrix](universe.md) has six ingredients. Its separate array
   generator shares two production hubs across multiple towers, with a
   continuous output collector for each bank. These aren't three-lane folds.
+- [Research-mode science arrays](science.md) (`--science`) feed 1 to 5
+  matrix belts into research-mode Matrix Labs (`recipe=0, params=(2, 0)`)
+  with zero output belts, supporting up to 12 arms on one ILS for white
+  science and up to 2 arms for all five colored matrices.
 - Material permutations are compared for the actual local sorter reaches,
   directions, [stack levels](research.md) and adjusted quantities. A
   shared belt is charged once across the full arm. Duplicated outer belts

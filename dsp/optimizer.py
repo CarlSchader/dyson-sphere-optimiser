@@ -16,6 +16,7 @@ from .catalog import (
 )
 from .chain import Plan, Stage
 from .codec import encode
+from .proliferation import Spray, validate_spray
 from .search import DEFAULT_SEARCH, DEFAULT_SEARCH_BUDGET, SearchInfo, SprayPolicy, unit_plans
 from .upgrades import Upgrades
 from .warpers import POLICIES as WARPERS
@@ -23,6 +24,7 @@ from .warpers import POLICIES as WARPERS
 if TYPE_CHECKING:
     from .compactness import Compaction
     from .pizza import Placement
+    from .science import Science
     from .shared import Part
     from .station_flow import StationFlow
 
@@ -124,6 +126,7 @@ class Result:
     latitude: planet.Latitude | None = None
     pizza: planet.Pizza | None = None
     placements: tuple[Placement, ...] = ()
+    science: Science | None = None
 
     @property
     def hemisphere_rate(self) -> Fraction | None:
@@ -236,14 +239,15 @@ class Result:
 
     def combined_blueprint(self) -> str:
         """Pack one station factory, or export the complete multi-area pizza slice."""
+        label = self.modules[0].stage.recipe.name if self.science is not None else ITEMS[self.product]
         if self.pizza is not None:
             from .codec import encode_slice
 
             stamps = [(p.band, p.x, p.y, p.row.buildings) for p in self.placements]
-            title = f"{ITEMS[self.product]} 1/{self.pizza.slices} {self.pizza.hemisphere}"
+            title = f"{label} 1/{self.pizza.slices} {self.pizza.hemisphere}"
             return encode_slice(self.pizza, stamps, title, self.product)
         segments = self.latitude.segments if self.latitude else 200
-        return encode(self._packed_buildings(), ITEMS[self.product], self.product, segments=segments)
+        return encode(self._packed_buildings(), label, self.product, segments=segments)
 
 
 def _rate(value: Rate) -> Fraction:
@@ -388,6 +392,12 @@ class _Layouts:
     def _estimates(self, stage, machine, sorter, count):
         args = stage.recipe, machine, self.belt, sorter, self.station, count
         kwargs = dict(spray=stage.spray, upgrades=self.upgrades)
+        if stage.recipe.id == 0:
+            from . import science
+
+            for layers, estimate in science.row_options(*args, **kwargs, max_lab_height=self.max_lab_height):
+                yield None, layers, estimate
+            return
         if stage.recipe.kind == "lab":
             for layers, estimate in layout.lab_options(*args, **kwargs, max_lab_height=self.max_lab_height):
                 yield None, layers, estimate
@@ -449,6 +459,11 @@ class _Layouts:
             from . import spatial
 
             row = spatial.row(*args, tile.variant, spray=terminal.spray, upgrades=self.upgrades)
+        elif terminal.recipe.id == 0:
+            from . import science
+
+            row = science.row(*args, spray=terminal.spray, upgrades=self.upgrades,
+                              lab_layers=tile.lab_layers or None)
         else:
             row = layout.row(*args, spray=terminal.spray, upgrades=self.upgrades,
                              lab_layers=tile.lab_layers or None)
@@ -563,6 +578,21 @@ class _Layouts:
         for count in range(1, layout.MAX_COUNT + 1):
             for variant, layers, row in self._estimates(stage, machine, sorter, count):
                 yield count, variant, layers, row, None
+        if multi and stage.recipe.id == 0:
+            from . import science_arrays
+
+            limit = min((cap for cap in (self.limit, self.building_budget) if cap is not None), default=None)
+            for service, fallback in self._science_array_services(stage):
+                rows = science_arrays.candidates(
+                    stage.recipe, machine, self.belt, sorter, self.station,
+                    spray=stage.spray, upgrades=self.upgrades, max_lab_height=self.max_lab_height,
+                    warpers=service, box_fallback=fallback, limit=limit, centered=self.latitude is not None,
+                )
+                for array in rows:
+                    if self.latitude is not None and not array.may_fit(self.latitude):
+                        continue
+                    yield array.count, None, array.lab_layers, array.estimate, array
+            return
         if multi and stage.recipe.id == 75:
             # Six ingredient belts and a product collector share two hubs.
             # Keep the end-unloading one/two-tower rows above as alternatives.
@@ -607,6 +637,22 @@ class _Layouts:
         if spray and spray.delivery == "ils":
             cargo.add(spray.item)
         return len(cargo - {1210}) >= STATION_SLOTS["ils"]
+
+    def _science_array_services(self, stage: Stage):
+        if self.warpers != "auto" or self.station != "ils" or not (self.sector or self.auto_warpers):
+            yield self.warpers, False
+            return
+        has_box = {86, 122} <= self.research.recipes
+        if self.sector:
+            yield ("auto", True) if has_box else ("ils", False)
+            return
+        yield "auto", False
+        if self._full_ils(stage):
+            if has_box:
+                yield "auto", True
+            if (len(stage.inputs) < STATION_SLOTS["ils"]
+                    and self.max_stations is not None and self.max_stations > 1):
+                yield "ils", False
 
     def _array_services(self, stage: Stage):
         if self.warpers != "auto" or self.station != "ils" or not (self.sector or self.auto_warpers):
@@ -826,7 +872,8 @@ class _Layouts:
 
 
 def _select(plans: Iterable[Plan], requested: Fraction | None, supplies: dict[int, Fraction],
-            budget: int | None, layouts: _Layouts) -> tuple[Fraction, Choice, Plan, tuple[Placement, ...]]:
+            budget: int | None, layouts: _Layouts, *,
+            rank_hashes: bool = False) -> tuple[Fraction, Choice, Plan, tuple[Placement, ...]]:
     info = layouts.info
     seen_inputs = set()
     best = None
@@ -868,8 +915,14 @@ def _select(plans: Iterable[Plan], requested: Fraction | None, supplies: dict[in
                 info.reject(exc)
                 continue
         info.feasible += 1
-        if best is None or (-rate, choice) < (-best[0], best[1]):
-            best = rate, choice, unit, tuple(placements)
+        if rank_hashes:
+            spray = unit.stages[0].spray
+            bonus = spray.yield_factor if spray else Fraction(1)
+            key = (-rate, -(rate * bonus), choice)
+        else:
+            key = (-rate, choice)
+        if best is None or key < best[0]:
+            best = key, rate, choice, unit, tuple(placements)
             info.selected_modes = {s.recipe.id: s.spray for s in unit.stages if s.spray}
 
     if best is None:
@@ -887,7 +940,7 @@ def _select(plans: Iterable[Plan], requested: Fraction | None, supplies: dict[in
     if unused and not info.truncated:
         raise ValueError(f"{ITEMS[min(unused)]} is not an external input at this depth")
     info.unobserved_caps = tuple(sorted(unused))
-    return best
+    return best[1:]
 
 
 def _build(product: int, rate: Fraction, solution: Choice, unit: Plan, layouts: _Layouts,
@@ -950,7 +1003,7 @@ def _build(product: int, rate: Fraction, solution: Choice, unit: Plan, layouts: 
                 or _stations(row.counts) != tile.stations):
             raise ValueError(f"{design} placement differs from its estimated cost or capacity")
         outputs = stage.outputs
-        icon = product if product in outputs else next(iter(outputs))
+        icon = product if not outputs or product in outputs else next(iter(outputs))
         installed = sum(tile.lab_layers) if tile.lab_layers else tile.count
         lines = tile.array.arms if tile.array is not None else 0
         modules.append(Module(stages, tile.machine, layouts.belt, tile.sorter, installed, repeat, row, icon,
@@ -1137,6 +1190,192 @@ def generate(
             starters = sum(m.array_lines * m.repeat for m in loops) if startup == "station" else 0
             if flow.startup_ports != starters:
                 raise ValueError("each station-seeded loop needs one dedicated supply-slot outlet")
+        if joint:
+            manual = sum(h.repeat for h in flow.hubs if h.warpers == "belt")
+            if manual + choice.feeds.exposed != choice.open_inlets:
+                raise ValueError("automatic tank connections differ from the selected service counts")
+        if warpers != "none":
+            for hub in flow.hubs:
+                if hub.kind == "ils" and (hub.warpers == "none" or warpers not in ("auto", hub.warpers)):
+                    raise ValueError("a placed ILS is missing the requested warper service")
+    return result
+
+
+def _science_plans(recipe: Recipe, policy: SprayPolicy, research: Research, info: SearchInfo) -> Iterable[Plan]:
+    """Yield the 1 or 2 research-mode unit plans (1 matrix/min of each type)."""
+    base = {i: Fraction(n) for i, n in recipe.inputs.items()}
+    if not policy.tier:
+        info.graphs = info.evaluated = 1
+        yield Plan((Stage(recipe, Fraction(1)),), base, {}, (0,))
+        return
+    # Research mode has no outputs; normalize target='inputs' so Spray.needs_supply
+    # and Spray.coats apply cleanly to every matrix feed belt.
+    spray = Spray(policy.tier, "extra", policy.delivery, policy.self_spray, target="inputs")
+    validate_spray(recipe, spray, research)
+    modes = (spray, None) if policy.target == "auto" else (spray,)
+    info.graphs = 1
+    for mode in modes:
+        if info.evaluated >= info.budget:
+            info.truncated = True
+            return
+        info.evaluated += 1
+        stage = Stage(recipe, Fraction(1), mode)
+        imports = dict(base)
+        if mode is not None and (cans := stage.spray_rate):
+            imports[mode.item] = imports.get(mode.item, Fraction(0)) + cans
+        yield Plan((stage,), imports, {}, (0,))
+
+
+def generate_science(
+    matrices: Iterable[Item] | Item | None = None,
+    rate: Rate | None = None,
+    *,
+    research: str | Research = DEFAULT_RESEARCH,
+    research_speed: int | None = None,
+    hashes_per_matrix: Rate = 900,
+    station: str = "auto",
+    optimize: str = "buildings",
+    budget: int | None = None,
+    max_stations: int | None = None,
+    warpers: str = "none",
+    supply: Mapping[Item, Rate] | None = None,
+    use: Iterable[Item] | Item = (),
+    caps: Iterable[Item] | Item = (),
+    mass_construction: int | None = None,
+    pile_sorter_level: int | None = None,
+    station_stacking: int | None = None,
+    vertical_construction: int | None = None,
+    max_lab_height: int | None = None,
+    proliferator: int = 0,
+    spray_target: str = "both",
+    spray_mode: str = "auto",
+    spray_delivery: str = "auto",
+    self_spray: bool = False,
+    search: str = DEFAULT_SEARCH,
+    search_budget: int = DEFAULT_SEARCH_BUDGET,
+    compact: bool | str = False,
+    latitude: Rate | None = None,
+    pizza: bool = False,
+    slices: int | None = None,
+    hemisphere: str | None = None,
+) -> Result:
+    """Generate research-mode Matrix Lab blueprints consuming `matrices` at `rate`/min.
+
+    Defaults to Universe Matrix (6006) at 60/min. Both Matrix Lab and
+    Self-evolution Lab run at 1x research speed; proliferation adds extra
+    hashes and extra lab power without accelerating matrix consumption.
+    """
+    from . import science
+
+    if spray_mode == "speed":
+        raise ValueError("research-mode labs support extra-hash proliferation only, not speedup")
+    if spray_target == "outputs":
+        raise ValueError("research-mode labs have no outputs to coat")
+    if type(pizza) is not bool:
+        raise ValueError("pizza must be a boolean")
+    if not pizza and (slices is not None or hemisphere is not None):
+        raise ValueError("slices and hemisphere require --pizza")
+    if pizza and latitude is not None:
+        raise ValueError("choose either --latitude or --pizza")
+    if pizza and compact:
+        raise ValueError("--pizza uses its own packing; omit --compact or --dense")
+    if pizza and (spray_delivery == "belt" or warpers == "belt"):
+        raise ValueError("pizza slices require station-connected layouts with no exposed service belts")
+    center = planet.latitude(latitude) if latitude is not None else None
+    sector = planet.pizza_spec(20 if slices is None else slices,
+                               "north" if hemisphere is None else hemisphere) if pizza else None
+    if type(compact) is not bool and compact != "dense":
+        raise ValueError("compact must be a boolean or 'dense'")
+    if optimize not in OBJECTIVES or station not in STATIONS:
+        raise ValueError(f"invalid objective or station: {optimize!r}, {station!r}")
+    if warpers not in WARPERS:
+        raise ValueError(f"invalid warper delivery: {warpers!r}")
+    for value, label in ((budget, "building budget"), (max_stations, "station limit")):
+        if value is not None and (type(value) is not int or value <= 0 or value.bit_length() > 256):
+            raise ValueError(f"{label} must be a positive integer of at most 256 bits")
+    research = resolve_research(research, mass_construction=mass_construction,
+                                pile_sorter_level=pile_sorter_level, station_stacking=station_stacking,
+                                vertical_construction=vertical_construction)
+    height_limit = research.upgrades.lab_cap
+    if max_lab_height is None:
+        max_lab_height = height_limit
+    if type(max_lab_height) is not int or not 1 <= max_lab_height <= height_limit:
+        raise ValueError(f"maximum lab height must be between 1 and {height_limit}")
+
+    equipment = _equipment(research, use, caps)
+    if station == "auto":
+        station = next((s for s in ("ils", "pls") if s in equipment), "none")
+    if station != "none" and station not in equipment:
+        raise ValueError(f"{station.upper()} is locked by research")
+    if pizza and station == "none":
+        raise ValueError("--pizza requires unlocked ILS or PLS stations")
+    if pizza and research.limit is not None:
+        budget = research.limit if budget is None else min(budget, research.limit)
+    if max_stations is not None and station == "none":
+        raise ValueError("a station limit requires ILS or PLS stations, not belt-only input")
+    if warpers == "box" and not {86, 122} <= research.recipes:
+        raise ValueError("box warper delivery requires Depot Mk.I and Logistics Distributor research")
+    belt = max(equipment["belt"], key=lambda m: m.speed)
+
+    selected = science.parse_matrices(matrices)
+    level = (science.default_research_speed(research) if research_speed is None
+             else science.validate_research_speed(research_speed))
+    hpm = science.parse_hashes_per_matrix(hashes_per_matrix)
+    recipe = science.research_recipe(selected, level, hpm)
+    product = selected[0] if len(selected) == 1 else 2901
+    supplies = {i: _rate(v) for i, v in _by_id(supply).items()}
+    if optimize == "throughput":
+        if rate is not None:
+            raise ValueError("omit the target rate when optimizing throughput")
+        if budget is None and not supplies and max_stations is None and not pizza:
+            raise ValueError("throughput needs a station limit, building budget or at least one supply rate")
+        requested = None
+    else:
+        requested = _rate(60 if rate is None else rate)
+
+    policy = SprayPolicy.resolve(proliferator, spray_mode, spray_delivery, (),
+                                 self_spray, station, spray_target)
+    info = SearchInfo(search, search_budget)
+    plans = _science_plans(recipe, policy, research, info)
+    joint = _rank_warpers(station, optimize, warpers, sector)
+    auto_sources = (max_stations is not None or pizza or joint) and spray_delivery == "auto"
+    layouts = _Layouts(equipment, belt, station, research, optimize, info, max_lab_height,
+                       max_stations, warpers, auto_sources, joint, budget, "manual", center, sector)
+    rate, choice, unit, placements = _select(plans, requested, supplies, budget, layouts,
+                                             rank_hashes=optimize == "throughput")
+    actual, modules = _build(product, rate, choice, unit, layouts, placements)
+    info.selected_modes = {s.recipe.id: s.spray for s in actual.stages if s.spray}
+    if layouts.auto_sources and info.selected_modes:
+        sources = {s.spray.delivery for s in actual.stages if s.spray_rate}
+        if sources:
+            policy = replace(policy, delivery=sources.pop() if len(sources) == 1 else "auto")
+    feeds = choice.feeds if choice.feeds.total else None
+    if feeds and joint and max_stations is None:
+        feeds = sum((t.auto_feeds.repeated(n) for t, n in choice.runs), NO_FEEDS)
+    stage = actual.stages[0]
+    base_hash = rate * hpm
+    effective_hash = base_hash * (stage.spray.yield_factor if stage.spray else Fraction(1))
+    meta = science.Science(selected, level, hpm, base_hash, effective_hash)
+    result = Result(product, rate, research, station, optimize, actual, modules, policy, info,
+                    max_lab_height, max_stations, warpers, startup="manual", auto_feeds=feeds,
+                    latitude=center, pizza=sector, placements=placements, science=meta)
+    if compact:
+        from .compactness import refine
+
+        result = refine(result, choice, budget, dense=compact == "dense")
+    if pizza and (not placements or (budget is not None and result.buildings > budget)):
+        raise ValueError("pizza placements exceed the per-slice building or research limit")
+    if station != "none" or max_stations is not None or warpers != "none" or pizza:
+        flow = result.station_flow
+        if flow.product_ports:
+            raise ValueError("research-mode labs cannot emit product return belts")
+        if (max_stations is not None or pizza) and (
+            (max_stations is not None and flow.stations > max_stations)
+            or flow.delivered != rate or flow.stations != choice.stations
+        ):
+            raise ValueError("station connections cannot sustain the selected research rate within the cap")
+        if station != "none" and flow.delivered != rate:
+            raise ValueError("station feeds cannot sustain the selected research rate")
         if joint:
             manual = sum(h.repeat for h in flow.hubs if h.warpers == "belt")
             if manual + choice.feeds.exposed != choice.open_inlets:

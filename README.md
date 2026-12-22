@@ -74,6 +74,10 @@ python -m dsp Graphene --rate 60 --recipe Graphene=32
   `--search rows` to keep the standard unlocked recipes unless pinned.
   Inspect the catalog with `python -m dsp --list recipes`; `--list items`,
   `--list equipment` and `--list techs` also work.
+- For **research-mode Matrix Labs** that consume matrices to generate hashes
+  instead of crafting items, use `--science` (default: white `Universe Matrix`)
+  with optional `--matrix`, `--research-speed` and `--hashes-per-matrix`. See
+  [research-mode science arrays](docs/science.md).
 
 ## Latitude and repeatable pizza slices
 
@@ -503,6 +507,22 @@ request warpers in regular storage. `--dense` tightens the selection from
 retains the simpler two-tower design at 240/min. This large array needs
 unlimited facilities per paste; lower construction limits still apply.
 
+For **research-mode science consumption** (labs burning matrices for hashes,
+not producing items), use `--science`:
+
+```sh
+python -m dsp --science --optimize throughput --station ils --max-stations 1 --research all-no-fog-machines --dense --warpers auto --proliferator 3 --spray-delivery auto
+```
+
+This [research-mode array](docs/science.md) feeds 12 double-sided arms
+(360 towers × 15 Matrix Labs = 5,400 labs) from one ILS, consuming
+**86,400 Universe Matrices/min** for **97,200,000 effective Hash/min**
+(1,620,000 Hash/s) at Research Speed L3 and 900 hashes/matrix. One requester
+box supplies 1,440 Proliferator Mk.III/min for the +25% extra-hash bonus, and
+regular ILS storage handles warpers. `--dense` tightens 207 × 66 to **179 × 74**.
+Use `--matrix blue,red,yellow,purple,green` for colored matrices (up to all
+five on one ILS). Both Matrix Lab and Self-evolution Lab research at 1× speed.
+
 The second pass also reroutes eligible assembly, smelting, chemical, collider
 and refinery lines, including [ordinary Plasma Refining](docs/refinery.md#ordinary-plasma-refining-is-not-a-loop).
 `--compact` balances area and squareness; `--dense` prioritizes
@@ -621,6 +641,14 @@ copy with its band index (equator first), local offsets, fitted row and
 half-open bounding box. A pizza module represents a design, not a standalone
 paste: export only `combined_blueprint()`. Rates and counts are per wedge;
 `planet_rate` assumes identical production in the opposite hemisphere.
+
+For research-mode Matrix Labs consuming matrices instead of producing items,
+use `dsp.generate_science(matrices=None, rate=None, research_speed=None,
+hashes_per_matrix=900, ...)`. `result.science` (a `dsp.Science` instance)
+reports `matrices`, `research_speed`, `hashes_per_matrix`, `base_hash_rate`,
+`hash_rate`, `base_hash_per_sec` and `hash_per_sec`, while
+`result.station_flow` reports `delivered`, `feed_ports`, `feed_capacity` and
+`feed_equivalents`. See [research-mode documentation](docs/science.md).
 
 `generate` also accepts `imports=[...]`, `recipes={item: recipe_id}`,
 `supply={item: rate}`, `budget=...`, `use=[...]` and `mass_construction=...`.

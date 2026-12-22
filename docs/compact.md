@@ -121,7 +121,10 @@ array has its own two-station routes. It tightens the gaps between tower
 pairs and banks without folding the six ingredient belts. In the linked
 example, `--dense` changes the selection from 462 × 50 to 432 × 44,
 keeping the same 180 towers, three collectors and 21,600 matrices/min.
-Its short end-unloading row remains available and is not an array. A cap on tower
+Its short end-unloading row remains available and is not an array.
+[Research-mode lab arrays](science.md) (`--science`) have their own
+compaction pass for 1–5 input belts and zero outputs, preserving tower height
+sequences and research mode `(2, 0)` on every layer. A cap on tower
 height, locked research, a building budget or a different delivery method
 can change the winning line or prevent a fold. Always paste the entire
 vertical stack, not just its visible ground footprint.

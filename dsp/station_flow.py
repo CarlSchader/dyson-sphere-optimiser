@@ -55,6 +55,10 @@ class StationFlow:
     hubs: tuple[Hub, ...]  # one entry per physical hub in each distinct stamp
     returned: Fraction  # requested product/min into stations over ALL repetitions
     belt_equivalents: Fraction
+    delivered: Fraction = Fraction(0)  # consumed matrices/min from stations (per matrix) in science mode
+    feed_ports: int = 0  # active station matrix-feed belts across all repetitions in science mode
+    feed_capacity: Fraction = Fraction(0)  # summed rated matrix-feed belt items/min in science mode
+    feed_equivalents: Fraction = Fraction(0)
 
     @property
     def stations(self):
@@ -107,7 +111,11 @@ def _overflows(bs, inputs, outputs, chain, sources, pickups):
     return result
 
 
-def _hubs(index, module, product, upgrades):
+def _research_lab(b) -> bool:
+    return b.item in (2901, 2902) and not b.recipe and bool(b.params) and b.params[0] == 2
+
+
+def _hubs(index, module, product, upgrades, matrices=(), feeds=None):
     bs = module.row.buildings
     hubs = {i: b for i, b in enumerate(bs) if b.item in _HUBS}
     if not hubs:
@@ -135,7 +143,7 @@ def _hubs(index, module, product, upgrades):
         elif b.item in MACHINES and MACHINES[b.item].kind == "sorter":
             if b.output in belts:
                 sources[b.output].append(b)
-            if b.input in belts and bs[b.output].recipe:
+            if b.input in belts and (bs[b.output].recipe or _research_lab(bs[b.output])):
                 pickups[b.input].add(b.output)
 
     def chain(start, outgoing):
@@ -163,6 +171,7 @@ def _hubs(index, module, product, upgrades):
             path = chain(edge, outgoing)
             if outgoing:
                 item = params[6 * (params[193 + 4 * slot] - 1)]
+                stack = params[328] or upgrades.station_stack
                 # The seed draws from an existing *supply* slot, not a
                 # continuous ingredient demand. It still uses a physical port.
                 if loop and item == loop.item and (item, "supply") in storage:
@@ -171,7 +180,12 @@ def _hubs(index, module, product, upgrades):
                     role = "spray"  # not a recipe ingredient of the same ID
                 else:
                     role = "ingredient"
-                ports.append(Port(slot, item, role, params[328] or upgrades.station_stack))
+                if (feeds is not None and role == "ingredient" and item in matrices
+                        and (item, "demand") in storage and params[192 + 4 * slot] == 1):
+                    consumers = {m for j in path for m in pickups.get(j, ())}
+                    if consumers and all(_research_lab(bs[m]) for m in consumers):
+                        feeds[item].append(60 * stack * min(MACHINES[bs[j].item].speed for j in path))
+                ports.append(Port(slot, item, role, stack))
                 continue
             discharge = next((overflow[j] for j in path if j in overflow), None)
             arms = [s for j in (discharge or path) for s in sources.get(j, ())]
@@ -201,9 +215,23 @@ def summarize(result: Result) -> StationFlow:
     """Count repetitions arithmetically; never expand a large repeated factory."""
     hubs = []
     returned = equivalents = Fraction(0)
+    delivered = feed_capacity = feed_equivalents = Fraction(0)
+    feed_ports = 0
+    matrices = result.science.matrices if result.science is not None else ()
     for index, module in enumerate(result.modules, 1):
-        stamp = tuple(_hubs(index, module, result.product, result.research.upgrades))
+        feeds = defaultdict(list) if matrices else None
+        stamp = tuple(_hubs(index, module, result.product, result.research.upgrades, matrices, feeds))
         hubs.extend(stamp)
+        if matrices:
+            if all(feeds[m] for m in matrices):
+                feed_ports += sum(len(feeds[m]) for m in matrices) * module.repeat
+                feed_capacity += sum(sum(feeds[m]) for m in matrices) * module.repeat
+                rated = min(sum(feeds[m]) for m in matrices)
+                actual = min(result.rate - delivered, module.stage.cycles,
+                             min(module.row.capacity, rated) * module.repeat)
+                delivered += actual
+                feed_equivalents += sum(actual * len(feeds[m]) / sum(feeds[m]) for m in matrices)
+            continue
         ratings = [p.capacity for hub in stamp for p in hub.ports if p.role == "product"]
         if ratings:
             # Stage.outputs is NET of recycle. Several stages may contribute
@@ -217,7 +245,8 @@ def summarize(result: Result) -> StationFlow:
             actual = min(result.rate - returned, scheduled, min(produced, rated) * module.repeat)
             returned += actual
             equivalents += actual * len(ratings) / rated
-    return StationFlow(tuple(hubs), returned, equivalents)
+    return StationFlow(tuple(hubs), returned, equivalents, delivered, feed_ports,
+                       feed_capacity, feed_equivalents)
 
 
 def _belts(hub):
@@ -235,10 +264,20 @@ def lines(result: Result) -> list[str]:
         return []
     cap = f"/{result.max_stations}" if result.max_stations is not None else ""
     ils = sum(h.repeat for h in flow.hubs if h.kind == "ils")
-    text = [f"Stations: {flow.stations}{cap} ({ils} ILS, {flow.stations - ils} PLS; including repeats)",
-            f"{ITEMS[result.product]} returned to stations: {flow.returned}/min; "
-            f"product return belts: {flow.product_ports}, rated {flow.capacity}/min total; "
-            f"{flow.belt_equivalents} full-belt equivalents."]
+    text = [f"Stations: {flow.stations}{cap} ({ils} ILS, {flow.stations - ils} PLS; including repeats)"]
+    if result.science is not None:
+        matrices = result.science.matrices
+        if len(matrices) == 1:
+            subject = f"{ITEMS[matrices[0]]} delivered from stations: {flow.delivered}/min"
+        else:
+            subject = (f"Matrices delivered from stations: {flow.delivered}/min each "
+                       f"({flow.delivered * len(matrices)}/min total)")
+        text.append(f"{subject}; matrix feed belts: {flow.feed_ports}, rated {flow.feed_capacity}/min total; "
+                    f"{flow.feed_equivalents} full-belt equivalents.")
+    else:
+        text.append(f"{ITEMS[result.product]} returned to stations: {flow.returned}/min; "
+                    f"product return belts: {flow.product_ports}, rated {flow.capacity}/min total; "
+                    f"{flow.belt_equivalents} full-belt equivalents.")
     for hub in flow.hubs:
         counts = Counter(p.role for p in hub.ports)
         note = ""
@@ -252,7 +291,9 @@ def lines(result: Result) -> list[str]:
                     f"spray: {counts['spray']}, warper: {counts['warper']}{seed}, unused: {hub.unused}); "
                     f"storage {len(hub.storage)}/{STATION_SLOTS[hub.kind]} ({hub.free_storage} free){note}.")
         text.append(f"    Belts: {_belts(hub)}.")
-    if any(m.stage.feedback for m in result.modules):
+    if result.science is not None:
+        text.append("Deliveries are gross station outputs, not simulated drone or vessel throughput.")
+    elif any(m.stage.feedback for m in result.modules):
         text.append("Station returns exclude internal recycling and the one-time seed. "
                     "Drone and vessel transport rates are not simulated.")
     else:

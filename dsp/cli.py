@@ -11,7 +11,9 @@ from .catalog import (
 )
 from .codec import bounds
 from .feedback import feedback
-from .optimizer import DEFAULT_RESEARCH, OBJECTIVES, STARTUPS, STATIONS, WARPERS, Result, generate, resolve_research
+from .optimizer import (
+    DEFAULT_RESEARCH, OBJECTIVES, STARTUPS, STATIONS, WARPERS, Result, generate, generate_science, resolve_research,
+)
 from .planet import BANDS, DEGREES_PER_ROW, SUPPORTED_SLICES
 from .profiles import dumps_research, loads_research
 from .search import DEFAULT_SEARCH, DEFAULT_SEARCH_BUDGET, DELIVERIES, SEARCH_METHODS, SPRAY_MODES, TARGETS
@@ -47,6 +49,16 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--warpers", choices=WARPERS, default="none",
                    help="supply every ILS (default: none). auto uses regular storage where possible; "
                         "for ILS throughput, equal rates favor fewer manual spray and warper hookups")
+
+    sci = p.add_argument_group("research mode (science consumption)")
+    sci.add_argument("--science", action="store_true",
+                     help="generate research-mode Matrix Lab blueprints consuming science matrices (omit product)")
+    sci.add_argument("--matrix", dest="matrices", metavar="MATRIX", action="append", default=[],
+                     help="matrix color, name or ID (repeatable or comma-separated; default white with --science)")
+    sci.add_argument("--research-speed", type=int, metavar="N",
+                     help="Research Speed upgrade level (default 3 once Information Matrix is unlocked, else 0)")
+    sci.add_argument("--hashes-per-matrix", metavar="N",
+                     help="hashes required per matrix (default 900)")
 
     site = p.add_argument_group("placement on a standard planet")
     location = site.add_mutually_exclusive_group()
@@ -188,7 +200,8 @@ def _search_summary(result: Result) -> list[str]:
         f"(graphs: {info.graphs}, feasible plans: {info.feasible}); {coverage}.",
         f"Layout candidates: {info.rows} rows, {info.spatial} spatial, {info.shared} shared{arrays}. "
         "Bounded search, not a proven global optimum.",
-        f"Chosen recipes (ID:machine effect): {graph}",
+        (f"Research mode effect: {'extra hashes' if modes.get(0) == 'extra' else 'off'}"
+         if result.science is not None else f"Chosen recipes (ID:machine effect): {graph}"),
     ]
     if info.unobserved_caps:
         names = ", ".join(ITEMS[i] for i in info.unobserved_caps)
@@ -213,6 +226,16 @@ def _search_summary(result: Result) -> list[str]:
 
 
 def _flows(stage, show_source: bool) -> str:
+    if stage.recipe.id == 0:
+        line = f"Consume: {_rates(stage.inputs, stage.cycles)}"
+        if stage.spray and stage.spray_rate:
+            line += f"; extra hashes, {stage.spray_rate} proliferator/min"
+            if show_source:
+                line += f" via {stage.spray.delivery}"
+            coated = [ITEMS[i] for i in stage.inputs if stage.spray.coats(stage.recipe, i, demand=True)]
+            if coated:
+                line += f"; coat inputs: {', '.join(coated)}"
+        return line
     line = f"{_rates(stage.inputs, stage.cycles)} -> {_rates(stage.outputs, stage.cycles)}"
     if stage.feedback:
         line = "Net: " + line
@@ -295,11 +318,25 @@ def _placement(result: Result, combined: bool) -> list[str]:
                      f"{area} cells in bounding boxes")
         lines.append(f"  {band.segments} segments, rows {band.min_row}..{band.max_row}, "
                      f"{band.width} x {band.height} cells: {usage}")
+    sci = result.science
+    if sci is not None:
+        lines.extend([
+            f"Hemisphere ({n} copies): {result.hemisphere_rate}/min "
+            f"({n * sci.hash_rate} effective Hash/min, {n * sci.hash_per_sec} Hash/s), "
+            f"{n * result.stations} stations, {n * result.buildings} buildings, {n * result.power_kw} kW.",
+            f"Planet if both hemispheres match ({2 * n} copies): {result.planet_rate}/min "
+            f"({2 * n * sci.hash_rate} effective Hash/min, {2 * n * sci.hash_per_sec} Hash/s), "
+            f"{2 * n * result.stations} stations, {2 * n * result.buildings} buildings, "
+            f"{2 * n * result.power_kw} kW.",
+        ])
+    else:
+        lines.extend([
+            f"Hemisphere ({n} copies): {result.hemisphere_rate}/min, {n * result.stations} stations, "
+            f"{n * result.buildings} buildings, {n * result.power_kw} kW.",
+            f"Planet if both hemispheres match ({2 * n} copies): {result.planet_rate}/min, "
+            f"{2 * n * result.stations} stations, {2 * n * result.buildings} buildings, {2 * n * result.power_kw} kW.",
+        ])
     lines.extend([
-        f"Hemisphere ({n} copies): {result.hemisphere_rate}/min, {n * result.stations} stations, "
-        f"{n * result.buildings} buildings, {n * result.power_kw} kW.",
-        f"Planet if both hemispheres match ({2 * n} copies): {result.planet_rate}/min, "
-        f"{2 * n * result.stations} stations, {2 * n * result.buildings} buildings, {2 * n * result.power_kw} kW.",
         f"Generate --hemisphere {opposite} separately; verify its rate and costs before scaling up.",
         "Packing is bounded; unfilled bands do not imply more production would fit.",
     ])
@@ -310,13 +347,25 @@ def report(result: Result, combined: bool = False) -> str:
     """Quantities and flows are totals across all stamp repetitions."""
     mode = result.station.upper() if result.station != "none" else "belt-only"
     u = result.research.upgrades
+    sci = result.science
     area = "nominal repeat-pitch cells" if result.pizza else "grid cells"
+    if sci is not None:
+        names = ", ".join(ITEMS[i] for i in sci.matrices)
+        each = " each" if len(sci.matrices) > 1 else ""
+        header = [
+            f"Research: {names} {result.rate}/min{each} | {result.optimize} | {mode}",
+            f"Science: Research Speed L{sci.research_speed}, {sci.hashes_per_matrix} hashes/matrix; "
+            f"base {sci.base_hash_rate} Hash/min ({sci.base_hash_per_sec} Hash/s), "
+            f"effective {sci.hash_rate} Hash/min ({sci.hash_per_sec} Hash/s)",
+        ]
+    else:
+        header = [f"Output: {ITEMS[result.product]} {result.rate}/min | {result.optimize} | {mode}"]
     lines = [
-        f"Output: {ITEMS[result.product]} {result.rate}/min | {result.optimize} | {mode}",
+        *header,
         f"Upgrades: Pile Sorter L{u.pile_sorter}, station stacking L{u.station_stacking}, "
         f"Vertical Construction L{u.vertical_construction} (lab height cap {result.max_lab_height})",
         f"External inputs: {_rates(result.plan.imports)}",
-        f"Surplus to remove: {_rates(result.plan.surplus)}",
+        *([] if sci is not None else [f"Surplus to remove: {_rates(result.plan.surplus)}"]),
         f"Total: {result.buildings} buildings, {result.footprint} {area}, "
         f"{result.power_kw} kW (active equipment + station/distributor standby)",
         f"Build list: {_items(result.counts)}",
@@ -327,7 +376,7 @@ def report(result: Result, combined: bool = False) -> str:
     if seeds:
         lines.append(f"One-time startup stock for all placements (not a steady import): {_items(seeds)}")
     capped = result.max_stations is not None or result.pizza is not None
-    if capped or result.warpers != "none" or seeds:
+    if capped or result.warpers != "none" or seeds or (sci is not None and result.station != "none"):
         from . import station_flow
 
         lines.extend(station_flow.lines(result))
@@ -379,11 +428,13 @@ def report(result: Result, combined: bool = False) -> str:
                 lines.append(f"   {_flows(stage, capped)}")
         else:
             recipe, cycles = m.stage.recipe, m.stage.cycles
+            tag = "research mode" if sci is not None else f"recipe {recipe.id}"
+            unit_label = "/min" if sci is not None else " cycles/min"
             lines.extend([
-                f"{i}. {recipe.name} (recipe {recipe.id}): {m.repeat} {m.design} stamp(s), each with "
+                f"{i}. {recipe.name} ({tag}): {m.repeat} {m.design} stamp(s), each with "
                 f"{m.count} x {ITEMS[m.machine.id]}, {pitch}",
                 f"   {ITEMS[m.belt.id]}, {ITEMS[m.sorter.id]}; "
-                f"{cycles} cycles/min required, {m.row.capacity * m.repeat} capacity",
+                f"{cycles}{unit_label} required, {m.row.capacity * m.repeat} capacity",
                 f"   {_flows(m.stage, capped)}",
             ])
         if result.compaction:
@@ -405,16 +456,20 @@ def report(result: Result, combined: bool = False) -> str:
             lines.append(f"   {m.array_lines} Universe Matrix banks sharing two production stations; "
                          "six input belts and one return per bank")
         elif m.array_lines:
-            lines.append(f"   {m.array_lines} parallel production lines per hub")
+            lines.append(f"   {m.array_lines} parallel {'research' if sci is not None else 'production'} lines per hub")
         if m.lab_layers:
-            if dual_lab:
+            if dual_lab or sci is not None:
                 heights = ", ".join(f"{m.lab_layers.count(h)} at height {h}" for h in sorted(set(m.lab_layers)))
-                lines.append(f"   {len(m.lab_layers)} lab towers ({heights}); sorters on ground labs only")
+                noun = "tower" if len(m.lab_layers) == 1 else "towers"
+                lines.append(f"   {len(m.lab_layers)} lab {noun} ({heights}); sorters on ground labs only")
             else:
                 lines.append(f"   Lab heights: {', '.join(map(str, m.lab_layers))}; sorters on ground labs only")
         incoming = u.lane_stack(m.sorter, result.station, True)
-        outgoing = u.lane_stack(m.sorter, result.station, False)
-        lines.append(f"   Belt limits: input stacks {incoming}, output stacks {outgoing} items")
+        if sci is not None:
+            lines.append(f"   Belt limits: input stacks {incoming} items (no outputs)")
+        else:
+            outgoing = u.lane_stack(m.sorter, result.station, False)
+            lines.append(f"   Belt limits: input stacks {incoming}, output stacks {outgoing} items")
         if not combined and m.row.ports:
             x, y, _, _ = bounds(m.row.buildings)
             if x or y:
@@ -425,10 +480,17 @@ def report(result: Result, combined: bool = False) -> str:
 
         lines.extend(packed_ports(result.modules, result.research.limit, buildings=result._packed_buildings()))
     if result.latitude is None and result.pizza is None and not any(m.fold_center for m in result.modules):
-        lines.append("Center near the equator, rows east-west. Connect each module to power and remove surplus.")
+        if sci is not None:
+            lines.append("Center near the equator, rows east-west. Offline geometry checks only; "
+                         "check the paste preview on clear terrain and connect each module to power.")
+        else:
+            lines.append("Center near the equator, rows east-west. Connect each module to power and remove surplus.")
     else:
-        lines.append("Offline geometry checks only. Check the paste preview on clear terrain. "
-                     "Connect each module to power and remove surplus.")
+        tail = "Connect each module to power." if sci is not None else "Connect each module to power and remove surplus."
+        lines.append(f"Offline geometry checks only. Check the paste preview on clear terrain. {tail}")
+    if sci is not None:
+        lines.append("Research-mode labs run at 1x speed for both Matrix Lab and Self-evolution Lab; "
+                     "proliferation adds extra hashes, not speed.")
     if result.station == "none":
         lines.append("Manually route all labeled belt ends, including any exposed intermediates.")
     if seeds:
@@ -462,6 +524,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     try:
+        if not args.science and (args.matrices or args.research_speed is not None or args.hashes_per_matrix is not None):
+            parser.error("--matrix, --research-speed and --hashes-per-matrix require --science")
+        if args.science and (args.list or args.export_research):
+            parser.error("--science cannot be combined with --list or --export-research")
         if args.startup and (args.list or args.export_research):
             parser.error("--startup applies only when generating a feedback blueprint")
         if (args.list or args.export_research) and (args.latitude is not None or args.pizza
@@ -481,24 +547,52 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.list:
             _listing(args.list, research)
             return 0
-        if not args.product:
-            parser.error("provide an output product or use --list")
-        depth = int(args.inputs) if args.inputs.isdecimal() else args.inputs
-        result = generate(
-            args.product, args.rate, research=research, inputs=depth, station=args.station,
-            startup=args.startup or "manual",
-            optimize=args.optimize, budget=args.budget, max_stations=args.max_stations,
-            warpers=args.warpers, imports=args.imports,
-            supply=_mapping(args.supply, "--supply", str), recipes=_mapping(args.recipe, "--recipe", int),
-            use=args.use, caps=args.cap, max_lab_height=args.max_lab_height,
-            proliferator=args.proliferator, spray_target=args.spray_target,
-            spray_mode=args.spray_mode, spray_delivery=args.spray_delivery,
-            spray_recipes=args.spray_recipes, self_spray=args.self_spray,
-            search=args.search, search_budget=args.search_budget, compact=args.compact,
-            latitude=args.latitude, pizza=args.pizza, slices=args.slices, hemisphere=args.hemisphere,
-        )
-        if args.startup and not result.seeds:
-            parser.error("--startup requires a running feedback recipe selected with --recipe")
+        if args.science:
+            if args.product:
+                parser.error("omit the positional product when using --science; select matrices with --matrix")
+            if args.inputs != "direct":
+                parser.error("--inputs does not apply to --science")
+            if args.imports:
+                parser.error("--import does not apply to --science")
+            if args.recipe:
+                parser.error("--recipe does not apply to --science")
+            if args.startup:
+                parser.error("--startup does not apply to --science")
+            if args.spray_recipes:
+                parser.error("--spray-recipe does not apply to --science")
+            result = generate_science(
+                args.matrices or None, args.rate, research=research,
+                research_speed=args.research_speed,
+                hashes_per_matrix=900 if args.hashes_per_matrix is None else args.hashes_per_matrix,
+                station=args.station, optimize=args.optimize, budget=args.budget,
+                max_stations=args.max_stations, warpers=args.warpers,
+                supply=_mapping(args.supply, "--supply", str),
+                use=args.use, caps=args.cap, max_lab_height=args.max_lab_height,
+                proliferator=args.proliferator, spray_target=args.spray_target,
+                spray_mode=args.spray_mode, spray_delivery=args.spray_delivery,
+                self_spray=args.self_spray, search=args.search, search_budget=args.search_budget,
+                compact=args.compact, latitude=args.latitude, pizza=args.pizza,
+                slices=args.slices, hemisphere=args.hemisphere,
+            )
+        else:
+            if not args.product:
+                parser.error("provide an output product or use --list")
+            depth = int(args.inputs) if args.inputs.isdecimal() else args.inputs
+            result = generate(
+                args.product, args.rate, research=research, inputs=depth, station=args.station,
+                startup=args.startup or "manual",
+                optimize=args.optimize, budget=args.budget, max_stations=args.max_stations,
+                warpers=args.warpers, imports=args.imports,
+                supply=_mapping(args.supply, "--supply", str), recipes=_mapping(args.recipe, "--recipe", int),
+                use=args.use, caps=args.cap, max_lab_height=args.max_lab_height,
+                proliferator=args.proliferator, spray_target=args.spray_target,
+                spray_mode=args.spray_mode, spray_delivery=args.spray_delivery,
+                spray_recipes=args.spray_recipes, self_spray=args.self_spray,
+                search=args.search, search_budget=args.search_budget, compact=args.compact,
+                latitude=args.latitude, pizza=args.pizza, slices=args.slices, hemisphere=args.hemisphere,
+            )
+            if args.startup and not result.seeds:
+                parser.error("--startup requires a running feedback recipe selected with --recipe")
         strings = []
         if args.combine or args.pizza:
             strings = [result.combined_blueprint()]
