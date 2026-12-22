@@ -113,8 +113,12 @@ modeled.
   eligible lines without changing quantities, service roles or co-product
   flows. Pinned X-ray Cracking and Reformed Refinement use [separate seeded banks](refinery.md)
   with internal priority returns; only net overflow reaches the station.
-  Three-lane matrix lines permit up to 33 grounded lab towers per arm, with
-  balanced heights limited by research and any requested `--max-lab-height`.
+  [Three-lane matrix arrays](compact.md#stacked-matrix-labs) permit up to
+  33 ground-level lab bases per straight arm, with tower heights limited by
+  Vertical Construction and `--max-lab-height`. Folding counts the bases,
+  not the floors. Both Matrix Labs and Self-evolution Labs use two input
+  belts and one return per line. Universe Matrix, with six ingredients,
+  uses its separate row layout and cannot be folded this way.
 - Material permutations are compared for the actual local sorter reaches,
   directions, [stack levels](research.md) and adjusted quantities. A
   shared belt is charged once across the full arm. Duplicated outer belts
@@ -182,8 +186,8 @@ delivery prefers a free slot and port on the production hub, then a requester bo
 then a separate hub, then a manual inlet. The optional [compaction pass](compact.md)
 can then refold eligible station arrays without changing their rates.
 
-`tests/test_arrays.py`, `tests/test_collider_arrays.py` and the chemical and
-refinery compaction tests read back saturated arrays, follow all twelve
+`tests/test_arrays.py`, `tests/test_collider_arrays.py` and the lab, chemical
+and refinery compaction tests read back saturated arrays, follow all twelve
 chains to their actual station sockets, and check power, per-belt loads,
 services and construction limits.
 Representative long, mirrored, sprayed and stacked exports also passed

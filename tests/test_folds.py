@@ -1,5 +1,5 @@
 from collections import Counter, defaultdict
-from itertools import combinations
+from itertools import combinations, product
 from math import hypot
 import unittest
 
@@ -147,7 +147,7 @@ class FoldTests(unittest.TestCase):
             offset = round((b.x - node.x) * (20 if node.yaw == 90 else -20))
             self.assertEqual(offset, b.input_offset if incoming else b.output_offset)
             uses[machine].append((lane, slot, b.params))
-        self.assertEqual(len(uses), line.count)
+        self.assertEqual(len(uses), len(line.lab_layers) or line.count)
         return [tuple(sorted(v)) for v in uses.values()]
 
     def assert_power(self, buildings):
@@ -166,6 +166,25 @@ class FoldTests(unittest.TestCase):
                     return start if b.x2 is None else max(start, hypot(b.x2 - p.x, b.y2 - p.y))
                 self.assertLessEqual(min(map(distance, poles)), 8.34)
 
+    def test_stacked_lab_passes_slice_the_original_base_order(self):
+        # Nine bases, not 125 positions. Restarting at layer index zero for
+        # each pass would silently give the last tower an extra floor.
+        line = arm(9, 2901, 125, 3)
+        self.assertEqual(line.lab_layers, (14,) * 8 + (13,))
+        straight = tuple(tuple((x, y) for x in range(end + 1)) for end, y in zip(line.ends, line.ys))
+        expected = self.contact_profile(*stamp(line, straight, None), line)
+        for sign, close in product((-1, 1), (False, True)):
+            turn = folds.fold(line, 3, sign=sign, close_labs=close)
+            self.assertEqual(turn.runs, (3, 3, 3))
+            self.check_paths(line, turn)
+            bs, contacts = stamp(line, turn.paths, turn, direction=-sign)
+            self.assertEqual(self.contact_profile(bs, contacts, line), expected)
+            towers = Counter((b.x, b.y) for b in bs if b.item == 2901)
+            self.assertEqual(tuple(towers.values()), line.lab_layers)
+            self.assertEqual({b.yaw for b in bs if b.item == 2901}, {0, 180})
+            self.assertEqual((turn.counts[2901], turn.counts[2014]), (125, 27))
+            self.assert_power(bs)
+
     def test_invalid_or_unsupported_arms(self):
         line = arm(28, 2305, 4, 4)
         for n in (True, 0, 5):
@@ -173,4 +192,9 @@ class FoldTests(unittest.TestCase):
                 folds.fold(line, n)
         with self.assertRaises(ValueError):
             folds.fold(line, 2, sign=0)
-        self.assertEqual(list(folds.options(arm(9, 2901, 3, 3))), [])
+        tower = arm(9, 2901, 3, 3)
+        self.assertEqual(tower.lab_layers, (3,))
+        self.assertEqual({t.runs for t in folds.options(tower)}, {(1,)})
+        # Three floors don't make two independently routable passes.
+        with self.assertRaises(ValueError):
+            folds.fold(tower, 2)

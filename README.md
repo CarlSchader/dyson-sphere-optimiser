@@ -454,8 +454,27 @@ on the equator (row 0)**, not just near it.
 Keep the exported orientation and repeat east–west only. If you use
 `--latitude`, instead follow the actual signed cursor row in the report.
 
-The second pass reroutes eligible assembly, smelting, chemical, collider and
-refinery lines, including [ordinary Plasma Refining](docs/refinery.md#ordinary-plasma-refining-is-not-a-loop).
+For [stacked labs](docs/compact.md#stacked-matrix-labs), the second pass
+routes by ground-level tower bases without changing their heights:
+
+```sh
+python -m dsp 'Electromagnetic Matrix' --optimize throughput --station ils --max-stations 1 --research all-no-fog-machines --dense --warpers auto --proliferator 3 --spray-delivery auto
+```
+
+This ILS returns **28,800 blue matrices/min** from four lines of twelve
+15-high towers (720 labs). Supply 28,800/min each of Magnetic Coils and
+Circuit Boards through the ILS and 1,440 Mk.III cans/min through the
+requester box. The ILS has one spare storage slot but **no free belt port**.
+The box needs bots and an in-range proliferator provider. Forcing
+`--spray-delivery ils` uses that slot and a port for 1,080 Mk.III cans/min,
+leaving three lines that return 21,600 matrices/min.
+`--dense` moves all four lines to one side of the station: the selection
+shrinks from 173 × 43 to **76 × 37** and empty ground drops from 5,109 cells
+to **604**. `--compact` instead bends each line into two runs of six towers
+for a **56 × 64** selection at the same rate.
+
+The second pass also reroutes eligible assembly, smelting, chemical, collider
+and refinery lines, including [ordinary Plasma Refining](docs/refinery.md#ordinary-plasma-refining-is-not-a-loop).
 `--compact` balances area and squareness; `--dense` prioritizes
 unused ground area. Extra belts cannot earn space credit. Both keep throughput and
 service roles, respect the building budget and per-paste limits, and retain

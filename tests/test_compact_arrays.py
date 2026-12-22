@@ -118,4 +118,17 @@ class CompactArrayTests(unittest.TestCase):
                 for i, n in base.estimate.counts.items():
                     if i not in (2201, 2003):
                         self.assertEqual(t.counts[i], n)
-        self.assertFalse(folded(best(9, 2902)))
+
+    def test_lab_relayout_preserves_towers_and_requires_a_real_service_port(self):
+        base = best(9, 2902, warpers="auto")
+        self.assertEqual(base.arms, 4)
+        shapes = folded(base)
+        self.assertTrue(shapes)
+        for row in shapes:
+            self.assertEqual(row.capacity, base.estimate.capacity)
+            self.assertEqual(row.counts[2902], sum(base.lab_layers))
+            self.assertEqual(row.counts[2014], 3 * len(base.lab_layers))
+            self.assertIn(1210, row.buildings[0].params[:30:6])
+        # All twelve cargo ports are used. A forced warper belt cannot be
+        # conjured up by dropping a matrix return or consuming a storage slot.
+        self.assertFalse(folded(base, "belt"))

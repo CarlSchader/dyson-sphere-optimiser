@@ -65,6 +65,62 @@ straight, closely spaced lines on the same side of the hub. With
 `--compact --budget 3193`, two passes fit in 112 × 56 cells instead of the
 square. All these choices keep the same production and service requirements.
 
+## Stacked matrix labs
+
+```sh
+python -m dsp 'Electromagnetic Matrix' --optimize throughput --station ils \
+  --max-stations 1 --research all-no-fog-machines --dense --warpers auto \
+  --proliferator 3 --spray-delivery auto
+```
+
+One ILS serves four independent lines. Each line has **12 ground bases**, each
+supporting a tower **15 Matrix Labs high**. With Mk.III speedup, the 180 labs
+on each line deliver 7,200 blue matrices/min, filling a four-high Mk.III
+return belt. Supply the entire factory with **28,800 Magnetic Coils/min** and
+**28,800 Circuit Boards/min**. Eight input belts and four product belts use all
+twelve station ports. Warpers use regular ILS storage. Although **one of
+five storage slots is free**, a spray belt from the station would need a
+thirteenth physical port. Automatic delivery therefore uses a requester box
+for **1,440 Proliferator Mk.III/min**. Supply logistics bots and an in-range
+provider.
+
+To supply everything from the ILS, replace `--spray-delivery auto` with
+`--spray-delivery ils` in the command above. The station now requests
+**1,080 Mk.III cans/min** through its remaining storage slot and sends them
+to the nine coaters on one outbound belt. That leaves room for three whole
+production lines, returning **21,600 matrices/min**. The station uses ten
+ports: six ingredients, three returns and one spray feed. The two spare
+ports cannot serve another three-belt line.
+
+| Choice | Tight selection | Repeat pitch | Empty ground cells | Buildings |
+| --- | --- | --- | ---: | ---: |
+| Original | 173 × 43 | 176 × 46 | 5,109 | 2,085 |
+| `--dense` | 76 × 37 | 77 × 39 | 604 | 1,914 |
+| `--compact` | 56 × 64 | 56 × 68 | 1,140 | 2,211 |
+
+`--dense` puts all four straight lines on the same side of the station, with
+five cells between adjacent tower centres and power poles behind the labs.
+`--compact` instead turns each line back on itself after six towers, using
+six-cell spacing and poles in the gaps. That layout is closer to square,
+but its longer belts cost more buildings. Both still return **28,800
+Electromagnetic Matrices/min**. Use the **repeat pitch**, not the tight
+selection dimensions, to leave clearance between neighboring stamps.
+
+Only the bottom lab accepts sorters. Extra floors increase the number of
+machines, power and building cost, **not** the number of belts or sorter
+connections. This example has 720 labs but only 48 sets of three cargo
+sorters, plus one sorter for the requester box. A fold preserves the sequence
+of tower heights along each line. For example, `--max-lab-height 8` can
+maintain the same rate with 23 towers per line: 19 eight-high followed by
+four seven-high. The stack stays upright when the next pass reverses
+direction. Every upper lab is linked to the one directly below it.
+
+This routing applies to three-lane matrix production (blue through green)
+with either lab tier. The white Universe Matrix recipe uses the six-input
+row layout instead. A cap on tower height, locked research, a building budget
+or a different delivery method can change the winning line or prevent a fold.
+Always paste the entire vertical stack, not just its visible ground footprint.
+
 ## Particle colliders
 
 ```sh
@@ -148,20 +204,18 @@ ordinary input/output routes, distinct from [seeded refinery loops](refinery.md)
   follows the same route in reverse. There are no new merges or unconnected
   ends at the bends. In the 63-cell square each of three lines visits three
   passes of nine assemblers each.
-- The array pass supports smelting and assembly with two to four lanes,
-  chemical plants with two or three lanes, three-lane Plasma Refining, and
-  two- through four-lane particle colliders.
-  Chemical and ordinary refinery passes have a seven-cell plant pitch
-  instead of eight. The short approach leaves five
-  straight cargo cells per coater; a separate spray station or self-coating
+- The array pass supports two- to four-lane smelting, assembly and collider
+  lines, two- or three-lane chemical plants, and three-lane Plasma Refining
+  and matrix labs. Chemical and ordinary refinery passes have a seven-cell
+  plant pitch instead of eight. The short approach leaves five straight
+  cargo cells per coater; a separate spray station or self-coating
   loop keeps the longer approach. Each line uses the same pass counts.
   Moving the lines to one side can improve the shape even with one straight
   run per line. Separately, [seeded refinery loops](refinery.md#bounds-and-compaction)
   can fold each bank into two or three passes, retaining its own priority
-  split, recycle path and startup method. Lab towers, conventional rows
-  and direct-transfer groups keep their original
-  layouts. A service conflict, facility or building limit, or no qualifying
-  improvement can also leave a stamp unchanged.
+  split, recycle path and startup method. Conventional rows and direct-transfer
+  groups keep their original layouts. A service conflict, facility or
+  building limit, or no qualifying improvement can also leave a stamp unchanged.
   Ordinary replacements must fit within 480 by 84 cells. Only individually
   checked collider folds can use a taller repeat pitch (up to 120 rows),
   as described above. The normal multi-module packing limit stays unchanged.
@@ -190,7 +244,7 @@ buildings. The selector compares the eligible choices under the whole
 factory's building budget, counting repetitions. It never adds buildings
 when the primary objective is `buildings`.
 
-`tests/test_compact_arrays.py`, `tests/test_collider_arrays.py`,
+`tests/test_compact_arrays.py`, `tests/test_lab_compaction.py`, `tests/test_collider_arrays.py`,
 `tests/test_chemical_compaction.py` and `tests/test_refinery_compaction.py`
 decode and trace complete folded routes, including the order of sorter
 contacts and both directions of coating.

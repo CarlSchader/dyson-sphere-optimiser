@@ -47,7 +47,8 @@ def _fanouts(base: arrays.Candidate, pitch: int) -> Iterator[Fanout]:
     # after the final elbow. Self-spray and separate stations still need the
     # full approach for their return ramp or auxiliary hub.
     spray = base._spray
-    short = (base._recipe.kind in ("chemical", "refinery", "collider") and n <= 3 and spray and not spray.self_spray
+    short = (base._recipe.kind in ("chemical", "refinery", "collider", "lab") and n <= 3
+             and spray and not spray.self_spray
              and (spray.delivery in ("belt", "box") or base._head.reuse_port is not None))
     east = next(_arms(ys, 15 if spray and not short else 10))
     # Continue in socket order on each side. Two-lane bundles can start at

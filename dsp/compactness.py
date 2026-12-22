@@ -118,7 +118,13 @@ def _roles(result: Result, module: Module):
     machines = Counter((b.item, b.model, b.recipe, b.params, b.filter_id) for b in module.row.buildings
                        if b.item not in (module.belt.id, 2201, 2103, 2104))
     exposed = Counter(port.partition(" (")[0] for port in module.row.ports)
-    return hubs, machines, exposed
+    # Counts alone cannot distinguish a moved layer from a preserved tower.
+    # Compare the vertical sequence and relative parent links in arm order.
+    stacks = ()
+    if module.lab_layers:
+        stacks = tuple((b.z, i - b.input if b.input >= 0 else None)
+                       for i, b in enumerate(module.row.buildings) if b.item == module.machine.id)
+    return hubs, machines, exposed, stacks
 
 
 @dataclass(frozen=True)

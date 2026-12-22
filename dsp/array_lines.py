@@ -148,6 +148,11 @@ class Line:
     _spray: Spray | None
     lab_layers: tuple[int, ...] = ()
 
+    @property
+    def bases(self) -> int:
+        """Number of horizontal machine sites, not the installed layer count."""
+        return len(self.lab_layers) or self.count
+
     def append_to(self, buildings: list[Building], x: int, y: int, direction: int,
                   belt_indices: tuple[dict[int, int], ...]) -> None:
         """Populate a routed bundle. Keys in each lane index are *local* Xs.
@@ -159,7 +164,7 @@ class Line:
             raise ValueError("invalid line orientation or belt bundle")
         for u, v in self.towers:
             buildings.append(Building(_POLE.id, _POLE.model, x + direction * u, y + direction * v))
-        self.append_bank(buildings, x, y, direction, belt_indices, len(self.lab_layers) or self.count)
+        self.append_bank(buildings, x, y, direction, belt_indices, self.bases)
 
     @property
     def banks(self) -> _Banks:
@@ -170,8 +175,8 @@ class Line:
 
     def append_bank(self, buildings: list[Building], x: int, y: int, direction: int,
                     belt_indices: tuple[dict[int, int], ...], bases: int, *,
-                    pitch: int | None = None) -> None:
-        """Stamp a straight run at the host's pitch, leaving power to the host."""
+                    pitch: int | None = None, first_base: int = 0) -> None:
+        """Stamp a run in cargo order, retaining its original tower heights."""
         kind = self._machine.kind
         if pitch is None:
             pitch = _PITCH[kind]
@@ -183,7 +188,7 @@ class Line:
             machine = len(buildings)
             buildings.append(layout.facility(self._recipe, self._machine, mx, my, yaw, self._spray))
             if self.lab_layers:
-                for level in range(1, self.lab_layers[i]):
+                for level in range(1, self.lab_layers[first_base + i]):
                     buildings.append(replace(buildings[machine], z=3 * level, input=len(buildings) - 1))
             for item, lane_y, dx, indices in zip(self.items, self.ys, sockets, belt_indices):
                 if dx is None:
