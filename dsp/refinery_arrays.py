@@ -220,6 +220,10 @@ class Candidate:
     lab_layers = ()
 
     @property
+    def open_warpers(self) -> int:
+        return sum(feed.depot is None for feed in self._head.feeds)
+
+    @property
     def arms(self) -> int:
         return len(self._head.fan.arms)
 

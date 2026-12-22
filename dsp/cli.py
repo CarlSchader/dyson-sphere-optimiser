@@ -45,7 +45,8 @@ def _parser() -> argparse.ArgumentParser:
                    help="one-time seed for a pinned feedback recipe (default: manual)")
     p.add_argument("--station", choices=STATIONS, default="auto", help="auto prefers ILS, PLS, then none")
     p.add_argument("--warpers", choices=WARPERS, default="none",
-                   help="supply every ILS via a regular slot, belt or distributor (default: none)")
+                   help="supply every ILS (default: none). auto uses regular storage where possible; "
+                        "for ILS throughput, equal rates favor fewer manual spray and warper hookups")
 
     site = p.add_argument_group("placement on a standard planet")
     location = site.add_mutually_exclusive_group()
@@ -82,8 +83,8 @@ def _parser() -> argparse.ArgumentParser:
                        metavar="ID", help="limit spraying to these recipe IDs (repeatable; default all)")
     spray.add_argument("--spray-delivery", choices=DELIVERIES, default="auto",
                        help="auto normally matches the station or uses a belt. With --max-stations and "
-                            "--optimize throughput: maximize rate first; ties prefer a reused station, "
-                            "requester box, dedicated station, then exposed belt")
+                            "--optimize throughput: after rate and automatic hookup preferences, "
+                            "prefer station reuse, requester box, dedicated station, then exposed belt")
     spray.add_argument("--self-spray", action="store_true", help="coat the incoming proliferator too")
 
     tech = p.add_argument_group("research and equipment")
@@ -330,8 +331,7 @@ def report(result: Result, combined: bool = False) -> str:
         from . import station_flow
 
         lines.extend(station_flow.lines(result))
-        rank_services = (result.latitude is not None and result.optimize == "throughput"
-                         and result.station == "ils" and result.warpers == "auto")
+        rank_services = result.rank_warpers
         if rank_services:
             hubs = result.station_flow.hubs
             stored, boxes, exposed = (sum(h.repeat for h in hubs if h.warpers == method)

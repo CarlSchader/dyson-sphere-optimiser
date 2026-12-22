@@ -12,7 +12,7 @@ A station cap by itself bounds throughput. `--optimize throughput` maximizes sus
 
 ## Delivery tie-breaks
 
-With `--latitude`, `--optimize throughput` and `--warpers auto`, equal net rates first favor fewer exposed automatic service inlets. Count automatic warper and spray inlets together, including repetitions. An exposed belt explicitly requested by the user is not an automatic choice. A warper box does not count as a spray box, and an ILS with a free storage slot still uses it for warpers.
+In an ILS factory with `--optimize throughput --warpers auto`, equal net rates first favor fewer exposed automatic service inlets. This applies to ordinary and `--latitude` placements; `--pizza` already forbids exposed inlets. Count automatic warper and spray inlets together, including repetitions. An exposed belt explicitly requested by the user is not an automatic choice. A warper box does not count as a spray box, and an ILS with a free storage slot still uses it for warpers.
 
 At a station cap with automatic spray delivery, remaining ties prefer reusing a production ILS/PLS to a distributor requester box, a box to a dedicated spray station, and a dedicated station to an exposed inlet. Having a free storage slot does not imply that a free port exists. Locked or over-budget hardware is never preferred to a feasible solution.
 
@@ -20,7 +20,7 @@ For a mixed factory with a station cap and automatic spray, minimize the remaini
 
 For example, at −60° the [dense Titanium Alloy example](../README.md#getting-more-production-from-each-station) normally reuses the production ILS for Mk.III and receives warpers via a requester. Add `--budget 891` and the search can still return 3,600/min by reversing the arrangement: the requester now needs a **proliferator** provider, leaving an ILS slot for warpers. The change avoids an exposed inlet without sacrificing throughput.
 
-With a specified latitude but **no station cap**, `--optimize throughput --warpers auto` can also compare a spray requester when a full ILS would otherwise need a manual warper inlet. It does not add a loose spray belt to that search. For these competing automatic feeds, equally automated plans prefer spray reuse, then a spray requester, then a dedicated spray station. Remaining ties favor fewer buildings. Explicit spray choices skip the spray preference. A fixed target rate still uses its selected objective (buildings, footprint or power) rather than the throughput service order.
+With **no station cap**, `--optimize throughput --warpers auto` can also compare a spray requester when a full ILS would otherwise need a manual warper inlet. It does not add a loose spray belt to that search. For these competing automatic feeds, equally automated plans prefer spray reuse, then a spray requester, then a dedicated spray station. Remaining ties favor fewer buildings. Explicit spray choices skip the spray preference. A fixed target rate still uses its selected objective (buildings, footprint or power) rather than the throughput service order.
 
 ## What is optimized exactly?
 

@@ -181,9 +181,10 @@ spray-only ILS. A manual feed or distributor uses an incoming port and may
 reduce the number of full arms. For example, forcing `--warpers box` in the
 iron example leaves five complete lines producing 36,000/min. See [station
 allocation](station-allocation.md) for repeated stamps, simultaneous caps,
-and the throughput tie-breaks. At equal maximum throughput, automatic spray
-delivery prefers a free slot and port on the production hub, then a requester box,
-then a separate hub, then a manual inlet. The optional [compaction pass](compact.md)
+and the throughput tie-breaks. At equal maximum throughput, `--warpers auto`
+on ILS factories first favors fewer manual hookups across automatic services.
+Remaining automatic spray ties prefer a free slot and port on the production
+hub, then a requester box, then a separate hub, then a manual inlet. The optional [compaction pass](compact.md)
 can then refold eligible station arrays without changing their rates.
 
 `tests/test_arrays.py`, `tests/test_collider_arrays.py` and the lab, chemical

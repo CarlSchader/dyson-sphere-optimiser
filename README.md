@@ -297,7 +297,9 @@ python -m dsp 'Circuit Board' --rate 1800 --inputs raw --proliferator 3 --spray-
 - `--spray-delivery auto` normally matches the production station, or uses a
   belt for stationless production. With `--max-stations`, it compares the
   matching hub, an unlocked box and an exposed belt for each sprayed module.
-  `--pizza` compares hubs and unlocked boxes only, even without a station cap.
+  Even without a station cap, ILS throughput runs with `--warpers auto` can
+  compare a spray box when storage is tight. `--pizza` compares hubs and
+  unlocked boxes only, even without a station cap.
   Explicit `ils` / `pls` require a matching station with a free slot and port
   or an additional hub. Supply drones and power even if production itself is
   belt-only. `box` needs logistics **bots** and an in-range supplying
@@ -360,7 +362,7 @@ interstellar shipping rates.
   spray hubs and repeated stamps. It requires a production station; `none` is
   not a way around the cap. Fixed-rate objectives keep their usual priorities.
 - `--optimize throughput --max-stations N` always maximizes **net output first**.
-  With `--latitude` and `--warpers auto`, equal rates first favor fewer
+  With `--warpers auto` on ILS factories, equal rates first favor fewer
   manual hookups across automatic spray and warper feeds combined. Automatic
   spray delivery then prefers reusing a production ILS/PLS, a requester box,
   a dedicated spray station and finally a manual belt. Remaining ties favor
@@ -371,21 +373,33 @@ interstellar shipping rates.
   multiple physical production lines sharing a hub's 12 ports. `--search rows`
   keeps the cap but skips arrays, alternative graphs and direct-transfer groups.
 - `--warpers auto` supplies **every ILS**, even a spray-only ILS. It uses a
-  regular storage slot when possible. At a specified latitude, throughput
-  search also considers a warper requester box for a full ILS, even without
-  `--max-stations`. It keeps the labeled belt as a fallback for tight budgets,
-  clearance or locked equipment.
-  Pizza mode disallows exposed belts; ordinary plans without either placement
-  mode still use a manual belt for a full hub. `ils` requires compatible
-  storage; `belt` and `box` reserve an inlet port, and `box` adds a depot and
-  distributor. PLS-only plans need no warpers; explicit delivery requires an
-  ILS. The default is `none`.
+  regular storage slot when possible. In ILS throughput runs, with or without
+  `--latitude` or `--max-stations`, a full hub can use a warper requester
+  box instead. A labeled belt is still a fallback for tight budgets,
+  clearance or locked equipment. Fixed-rate plans keep the smaller manual
+  inlet for a full ILS; pizza mode forbids exposed belts. `ils` requires
+  compatible storage; `belt` and `box` reserve an inlet port, and `box`
+  adds a depot and distributor. PLS-only plans need no warpers; explicit
+  delivery requires an ILS. The default is `none`.
 - Warper service assumes **Logistics Carrier Engine Lv.4**, not tracked by the
   research profile. Regular storage refills the tank internally. Warper usage
   depends on vessel traffic, not recipe demand, so it is not charged at a fixed
   rate. See [warper setup and prerequisites](docs/warpers.md).
 
-For example, one full ILS can still receive warpers automatically:
+For example, this factory **builds Matrix Labs** rather than making science:
+
+```sh
+python -m dsp 'Matrix Lab' --optimize throughput --station ils --max-stations 1 --research all-no-fog-machines --dense --warpers auto --proliferator 3 --spray-delivery auto
+```
+
+At **1,125 labs/min** all five ILS slots hold manufacturing materials: four
+ingredients and the finished labs. Two separate requester boxes supply the
+five coaters with **318.75 Mk.III cans/min** and the ILS tank with **Space
+Warpers**. Supply logistics bots and an in-range provider for each item.
+This 906-building row needs no manual belt. `--dense` has no line to fold
+here; it isn't what enables automatic delivery.
+
+If spray fits in the production ILS, only the warper box may be needed:
 
 ```sh
 python -m dsp 'Titanium Alloy' --optimize throughput --station ils --max-stations 1 --research all-no-fog-machines --dense --warpers auto --proliferator 3 --spray-delivery auto --latitude -60

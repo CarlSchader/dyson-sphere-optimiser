@@ -1,10 +1,14 @@
 """Station constraints, routing and gross return throughput through the public API."""
 
+from collections import Counter
+from contextlib import redirect_stderr, redirect_stdout
 from fractions import Fraction
+from io import StringIO
 import unittest
 
 from dsp import RESEARCH, generate
-from dsp.cli import report
+from dsp.cli import main, report
+from tests.test_slice_codec import read_slice
 
 
 class StationSearchTests(unittest.TestCase):
@@ -67,7 +71,99 @@ class StationSearchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "storage"):
             generate("Matrix Lab", warpers="ils", **args)
         full = generate("Matrix Lab", warpers="auto", **args)
-        self.assertEqual(full.station_flow.hubs[0].warpers, "belt")
+        self.assertEqual(full.station_flow.hubs[0].warpers, "box")
+        self.assertFalse(full.modules[0].row.ports)
+        self.assertIsNone(full.auto_feeds)  # a warper requester is not a spray feed
+        fixed = generate("Matrix Lab", 60, warpers="auto", max_stations=1)
+        self.assertEqual(fixed.station_flow.hubs[0].warpers, "belt")
+
+    def test_matrix_lab_cli_two_real_requesters_without_a_latitude(self):
+        args = ["Matrix Lab", "--optimize", "throughput", "--station", "ils", "--max-stations", "1",
+                "--research", "all-no-fog-machines", "--dense", "--warpers", "auto",
+                "--proliferator", "3", "--spray-delivery", "auto"]
+        out, err = StringIO(), StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(main(args), 0)
+        text, = out.getvalue().splitlines()
+        _, _, records = read_slice(text)
+        counts = Counter(l[0] for _, l, _ in records)
+        self.assertEqual((len(records), counts[2104], counts[2103]), (906, 1, 0))
+        self.assertEqual((counts[2107], counts[2101], counts[2313]), (2, 2, 5))
+        hub, = [p[0] for p, l, _ in records if l[0] == 2104]
+        settings = records[hub][2]
+        # Four manufacturing ingredients and the produced lab fill all slots.
+        self.assertEqual(set(settings[:30:6]), {1101, 1110, 1301, 1202, 2901})
+        self.assertIn((2901, 1, 1, 20000), [settings[i:i + 4] for i in range(0, 30, 6)])
+        depots = set()
+        for item in (1143, 1210):
+            # Trace from the requesting distributor through the depot and
+            # filtered extractor. A labeled inlet without an arm is not enough.
+            (bot, mode), = [(l, t) for _, l, t in records if l[0] == 2107 and l[11] == item]
+            self.assertEqual(mode[:4], (0, 2, 150000, 1))
+            depot = bot[3]
+            depots.add(depot)
+            self.assertEqual(records[depot][1][0], 2101)
+            self.assertEqual(records[depot][2][10:40], (item,) * 30)
+            arm, = [l for _, l, _ in records if l[0] == 2014 and l[3] == depot]
+            self.assertEqual(arm[11], item)
+            node = arm[2]
+            self.assertEqual(records[node][2], (item, 0))
+            path = set()
+            while node not in (-1, hub):
+                pose, links, _ = records[node]
+                self.assertEqual(links[0], 2003)
+                self.assertNotIn(pose[2:5], path)
+                path.add(pose[2:5])
+                node = links[2]
+            if item == 1210:
+                self.assertEqual((node, len(path)), (hub, 3))
+                self.assertIn(links[4], range(12))
+                port = 192 + 4 * links[4]
+                self.assertEqual(settings[port:port + 2], (2, 0))  # tank inlet, no regular slot
+            else:
+                self.assertEqual(node, -1)
+                for p, l, _ in records:
+                    if l[0] == 2313:
+                        self.assertIn((p[2] - (1 if p[8] == 90 else -1), p[3], 1), path)
+        self.assertEqual(len(depots), 2)
+        summary = err.getvalue()
+        for line in ("Matrix Lab returned to stations: 1125/min", "1275/4/min via box", "104784 kW",
+                     "warpers via distributor + box", "in-range Space Warper provider",
+                     "in-range proliferator provider",
+                     "Automatic warper feeds (including repeats): regular storage 0, requester boxes 1",
+                     "Automatic spray feeds (including repeats): reused production hubs 0, requester boxes 1"):
+            self.assertIn(line, summary)
+        self.assertNotIn("belt input (", summary)
+
+    def test_full_ils_automatic_and_explicit_fallbacks_preserve_output(self):
+        profile = RESEARCH["all-no-fog-machines"]
+        args = dict(optimize="throughput", station="ils", max_stations=1, research=profile,
+                    compact="dense", warpers="auto", proliferator=3, spray_delivery="auto")
+        for override, spray, tank, cost in (
+            (dict(budget=906), "box", "box", 906),
+            (dict(budget=902), "box", "belt", 902),
+            (dict(warpers="belt"), "box", "belt", 902),
+            (dict(spray_delivery="belt"), "belt", "box", 902),
+            (dict(research=profile.without_technologies(1608)), "belt", "belt", 898),
+        ):
+            with self.subTest(override=tuple(override), cost=cost):
+                result = generate("Matrix Lab", **(args | override))
+                module, = result.modules
+                self.assertEqual((result.rate, result.spray_rate), (1125, Fraction(1275, 4)))
+                self.assertEqual((module.stage.spray.delivery, result.station_flow.hubs[0].warpers), (spray, tank))
+                self.assertEqual(result.buildings, cost)
+                self.assertEqual(len(module.row.ports), (spray, tank).count("belt"))
+                filters = {b.filter_id for b in module.row.buildings if b.item == 2107}
+                expected = {i for i, kind in ((1143, spray), (1210, tank)) if kind == "box"}
+                self.assertEqual(filters, expected)
+        two = generate("Matrix Lab", **(args | dict(max_stations=2)))
+        self.assertEqual((two.rate, two.buildings, two.counts[2107]), (2250, 1812, 4))
+        self.assertEqual((two.auto_feeds.total, two.auto_feeds.boxes), (2, 2))
+        self.assertTrue(all(h.warpers == "box" for h in two.station_flow.hubs))
+        dedicated = generate("Matrix Lab", **(args | dict(search="rows", max_stations=2, spray_delivery="ils")))
+        self.assertEqual([h.warpers for h in dedicated.station_flow.hubs], ["box", "ils"])
+        self.assertEqual(dedicated.counts[2107], 1)
+        self.assertFalse(dedicated.modules[0].row.ports)
 
     def test_repeated_auxiliary_stations_count_against_the_same_cap(self):
         args = dict(search="rows", station="pls", proliferator=3, spray_mode="extra",

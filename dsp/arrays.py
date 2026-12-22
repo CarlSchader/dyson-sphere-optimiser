@@ -223,6 +223,10 @@ class Candidate:
     warpers_fitted = True
 
     @property
+    def open_warpers(self) -> int:
+        return sum(feed.depot is None for feed in self._head.warps)
+
+    @property
     def reuses_station(self) -> bool:
         return self._head.reuse_port is not None
 

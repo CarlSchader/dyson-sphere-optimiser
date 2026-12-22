@@ -20,7 +20,7 @@ python3 -m dsp 'Iron Ingot' --station ils --warpers box --format report
 | `ils` | Use an existing Space Warper slot, or reserve one of the five regular slots for local **and** remote demand. No physical port is needed. A full station without a compatible slot is ineligible. |
 | `belt` | Keep the five regular slots intact. Supply the marked, ground-level Space Warper belt from the indicated side. This inlet consumes one port and three belt nodes. |
 | `box` | Use an incoming belt from a filtered Depot Mk.I with a Logistics Distributor set to demand Space Warpers. Supply logistics bots and a provider in range. The blueprint includes a sorter and adds a Tesla Tower if needed. |
-| `auto` | Use regular storage where possible. With `--latitude --optimize throughput`, also consider a requester box for a full ILS. Otherwise a full ILS uses a labeled manual inlet, except in pizza mode where exposed inlets are forbidden. PLS-only plans need nothing. |
+| `auto` | Use regular storage where possible. In ILS throughput runs also consider a requester box for a full hub, with a manual inlet as fallback. Fixed-rate plans use a manual inlet for full stations. Pizza mode disallows exposed inlets. PLS-only plans need nothing. |
 
 A new demand slot requests **500 Space Warpers** in regular storage. This
 buffer is separate from the dedicated 50-warper tank. A station already
@@ -40,16 +40,27 @@ some distant supplier. Manual hookup coordinates follow the conventions in
 [blueprint placement](blueprint-format.md). Bot travel, vessel routing and
 external connecting belts are not generated.
 
-## Automatic service at a specified latitude
+## Automatic service when maximizing throughput
 
-Throughput comes first. At equal output, `--warpers auto` at a specified
-latitude prefers fewer exposed automatic service belts across the factory,
-including automatic proliferator feeds. This avoids simply moving a manual
-hookup from warpers to spray. A full ILS can take a requester-fed warper belt
+For an ILS factory, `--optimize throughput --warpers auto` uses the same
+service preferences with or without `--latitude`. Throughput comes first.
+At equal output, the search prefers fewer exposed automatic service belts
+across the factory, including automatic proliferator feeds. This avoids
+simply moving a manual hookup from warpers to spray. A full ILS can take a requester-fed warper belt
 while another ILS in the same factory uses regular storage. A box needs a
 clear belt approach, depot, requesting distributor, sorter and power. If the
 research, space or budget doesn't allow it at the best rate, a labeled manual
 inlet is still valid. An explicit `--warpers belt` stays manual.
+
+In the [Matrix Lab example](../README.md#getting-more-production-from-each-station),
+the ILS stores Iron Ingots, Glass, Circuit Boards, Magnetic Coils and the
+Matrix Lab product. One distributor requests Proliferator Mk.III for the
+coaters. A **second** distributor requests Space Warpers: a filtered depot
+and sorter send these along a short belt into the ILS tank. There is no
+sixth regular slot. Both boxes require bots and separate in-range suppliers.
+The 906-building layout returns 1,125 labs/min. With `--budget 902` it can
+keep that rate by leaving the warper belt for you to supply. If distributor
+research is locked, both services require manual supply at this rate.
 
 In the [Titanium Alloy example](../README.md#getting-more-production-from-each-station),
 three ingredients, the product and Mk.III spray occupy all five slots. At

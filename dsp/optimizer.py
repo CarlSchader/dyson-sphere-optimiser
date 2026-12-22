@@ -43,6 +43,10 @@ def _stations(counts: Mapping[int, int]) -> int:
     return counts.get(2103, 0) + counts.get(2104, 0)
 
 
+def _rank_warpers(station: str, objective: str, warpers: str, sector: planet.Pizza | None) -> bool:
+    return sector is None and station == "ils" and objective == "throughput" and warpers == "auto"
+
+
 def _base_power(counts: Mapping[int, int]) -> int:
     return sum(_EQUIPMENT[i].kw * n for i, n in counts.items())
 
@@ -157,6 +161,11 @@ class Result:
     def stations(self) -> int:
         """All production and auxiliary stations across all stamp repetitions."""
         return _stations(self.counts)
+
+    @property
+    def rank_warpers(self) -> bool:
+        """Whether automatic tank inlets contribute to the throughput tie-break."""
+        return _rank_warpers(self.station, self.optimize, self.warpers, self.pizza)
 
     @property
     def station_flow(self) -> StationFlow:
@@ -341,6 +350,7 @@ class _Layouts:
     max_stations: int | None
     warpers: str
     auto_sources: bool
+    auto_warpers: bool
     building_budget: int | None
     startup: str
     latitude: planet.Latitude | None
@@ -355,11 +365,6 @@ class _Layouts:
     @property
     def upgrades(self) -> Upgrades:
         return self.research.upgrades
-
-    @property
-    def auto_warpers(self) -> bool:
-        return (self.latitude is not None and self.objective == "throughput"
-                and self.station == "ils" and self.warpers == "auto")
 
     def _sorters(self, stage: Stage) -> list[Machine]:
         """Only prune when another sorter matches or beats every relevant rate."""
@@ -474,12 +479,6 @@ class _Layouts:
         row = fit_centered(self.materialize(tile, stages[-1]), self.latitude)
         if row.width != tile.width or row.height != tile.height:
             tile = replace(tile, width=row.width, height=row.height, footprint=row.width * row.height)
-        if self.auto_warpers:
-            # A pre-fit proposal is optimistic. Charge actual tank inlets before
-            # admitting it to a family or accepting it as a centered winner.
-            exposed = sum(p.startswith("warper belt input ") for p in row.ports)
-            if exposed:
-                tile = replace(tile, open_warpers=exposed)
         return tile
 
     @staticmethod
@@ -514,7 +513,13 @@ class _Layouts:
             raise ValueError(f"stamp needs {tile.stations} stations; station limit is {self.max_stations}")
         if self.limit is not None and tile.buildings > self.limit:
             raise ValueError(f"module exceeds the {self.limit}-building research limit")
-        if self.warpers == "none" or not estimate.counts.get(2104) or getattr(tile.array, "warpers_fitted", False):
+        if self.warpers == "none" or not estimate.counts.get(2104):
+            return tile
+        if getattr(tile.array, "warpers_fitted", False):
+            # The array head already reserves and prices the real feed hardware.
+            # No need to expand long banks merely to count its loose tank belts.
+            if self.auto_warpers and (exposed := tile.array.open_warpers):
+                return replace(tile, open_warpers=exposed)
             return tile
         from .warpers import needs_fit, regular_belts
 
@@ -528,12 +533,17 @@ class _Layouts:
             if extra is not None:
                 if self.limit is not None and tile.buildings + extra > self.limit:
                     raise ValueError(f"warper delivery exceeds the {self.limit}-building research limit")
-                return replace(tile, buildings=tile.buildings + extra) if extra else tile
+                if not extra:
+                    return tile
+                # Each regular tank inlet has exactly three belt nodes.
+                exposed = extra // 3 if self.auto_warpers else tile.open_warpers
+                return replace(tile, buildings=tile.buildings + extra, open_warpers=exposed)
         row = self.materialize(tile, stages[-1])
         if self.limit is not None and len(row.buildings) > self.limit:
             raise ValueError(f"warper delivery exceeds the {self.limit}-building research limit")
+        exposed = sum(p.startswith("warper belt input ") for p in row.ports) if self.auto_warpers else 0
         return replace(tile, buildings=len(row.buildings), footprint=row.width * row.height,
-                       width=row.width, height=row.height,
+                       width=row.width, height=row.height, open_warpers=exposed or tile.open_warpers,
                        power=tile.power + _base_power(row.counts) - _base_power(estimate.counts),
                        fitted=row if tile.shared is not None else None)
 
@@ -568,17 +578,20 @@ class _Layouts:
                         continue
                     yield array.count, None, array.lab_layers, array.estimate, array
 
+    def _full_ils(self, stage: Stage) -> bool:
+        cargo, spray = self._cargo((stage,))
+        if spray and spray.delivery == "ils":
+            cargo.add(spray.item)
+        return len(cargo - {1210}) >= STATION_SLOTS["ils"]
+
     def _array_services(self, stage: Stage):
         if self.warpers != "auto" or self.station != "ils" or not (self.sector or self.auto_warpers):
             yield self.warpers
             return
-        # A pizza must be closed. A centered stamp retains the original
-        # automatic belt fallback when rate, unlocks or available space bind.
+        # A pizza must be closed. Ordinary stamps retain the automatic belt
+        # fallback when rate, unlocks or available space bind.
         yield "ils" if self.sector else "auto"
-        cargo, spray = self._cargo((stage,))
-        if spray and spray.delivery == "ils":
-            cargo.add(spray.item)
-        if len(cargo - {1210}) >= STATION_SLOTS["ils"]:
+        if self._full_ils(stage):
             if self.auto_warpers and self.max_stations is not None and self.max_stations > 1:
                 yield "ils"  # allow a separate spray hub to reserve the warper slot
             if {86, 122} <= self.research.recipes:
@@ -622,7 +635,7 @@ class _Layouts:
     def _price(self, tile, extra=0):
         return tile.price(self.objective, station_cap=self.max_stations is not None, extra=extra)
 
-    def _centered_single(self, stage: Stage, target: Fraction | None) -> Family:
+    def _best_single(self, stage: Stage, target: Fraction | None) -> Family:
         """Fit in optimistic score order when no other stamp shares our caps.
 
         A service can add buildings, power or area and a fit can enlarge the
@@ -647,8 +660,12 @@ class _Layouts:
 
         ranked = [(bound, t, row, trial) for t, row, trial in self._proposals(stage)
                   if (bound := score(t)) is not None]
+        # Keep the ordinary station-capped preference for faster stamps at
+        # otherwise equal scores, even when a material cap limits the rate.
+        fastest = self.latitude is None and self.max_stations is not None
+        ranked.sort(key=lambda p: (p[0], -p[1].capacity if fastest else 0))
         best = winner = problem = None
-        for bound, tile, row, trial in sorted(ranked, key=lambda p: p[0]):
+        for bound, tile, row, trial in ranked:
             if best is not None and bound >= best:
                 break
             try:
@@ -660,7 +677,10 @@ class _Layouts:
             if actual is not None and (best is None or actual < best):
                 best, winner = actual, tile
         if winner is None:
-            raise ValueError(f"{stage.recipe.name}: {problem or 'no stamp within the selected limits'}")
+            if problem is None:
+                limits = "station limit, " if self.max_stations is not None else ""
+                problem = f"no stamp within the {limits}building budget or research limit"
+            raise ValueError(f"{stage.recipe.name}: {problem}")
         return Family([winner])
 
     def single(self, stage: Stage) -> Family:
@@ -750,15 +770,17 @@ class _Layouts:
         # With a single stage the complete limits apply to its own repetitions.
         # Otherwise only optimize a stage in isolation when there is no shared
         # resource to trade off; retain every useful option under joint caps.
-        independent = self.latitude is not None and (
-            len(unit.stages) == 1 or self.max_stations is None and self.building_budget is None)
+        independent = len(unit.stages) == 1 or (self.max_stations is None and self.building_budget is None)
         for i, stage in enumerate(unit.stages):
-            demand = stage.cycles * target if independent and target is not None else None
-            key = stage.recipe.id, stage.spray, independent, demand
+            # Fit winner-first only where projection or a potential tank
+            # requester would otherwise force expansion of many losing rows.
+            rank_first = independent and (self.latitude is not None or self.auto_warpers and self._full_ils(stage))
+            demand = stage.cycles * target if rank_first and target is not None else None
+            key = stage.recipe.id, stage.spray, rank_first, demand
             if key not in self.cache:
-                if independent:
+                if rank_first:
                     try:
-                        self.cache[key] = self._centered_single(stage, demand)
+                        self.cache[key] = self._best_single(stage, demand)
                     except ValueError as exc:
                         self.info.reject(exc)
                         self.cache[key] = Family([])  # A shared module might still work.
@@ -1045,10 +1067,10 @@ def generate(
     info = SearchInfo(search, search_budget)
     plans = unit_plans(product, research, inputs, frozenset(_ids(imports)), supplies,
                        _by_id(recipes), policy, info)
-    joint = center is not None and optimize == "throughput" and warpers == "auto" and station == "ils"
+    joint = _rank_warpers(station, optimize, warpers, sector)
     auto_sources = (max_stations is not None or pizza or joint) and spray_delivery == "auto"
     layouts = _Layouts(equipment, belt, station, research, optimize, info, max_lab_height,
-                       max_stations, warpers, auto_sources, budget, startup, center, sector)
+                       max_stations, warpers, auto_sources, joint, budget, startup, center, sector)
     rate, choice, unit, placements = _select(plans, requested, supplies, budget, layouts)
     actual, modules = _build(product, rate, choice, unit, layouts, placements)
     info.selected_modes = {s.recipe.id: s.spray for s in actual.stages if s.spray}
@@ -1089,6 +1111,10 @@ def generate(
             starters = sum(m.array_lines * m.repeat for m in loops) if startup == "station" else 0
             if flow.startup_ports != starters:
                 raise ValueError("each station-seeded loop needs one dedicated supply-slot outlet")
+        if joint:
+            manual = sum(h.repeat for h in flow.hubs if h.warpers == "belt")
+            if manual + choice.feeds.exposed != choice.open_inlets:
+                raise ValueError("automatic tank connections differ from the selected service counts")
         if warpers != "none":
             for hub in flow.hubs:
                 if hub.kind == "ils" and (hub.warpers == "none" or warpers not in ("auto", hub.warpers)):

@@ -80,8 +80,25 @@ class AutomaticSprayTests(unittest.TestCase):
         self.assertEqual(result.stations, 2)
         self.assertEqual(result.auto_feeds.reused, 1)
         self.assertEqual(result.auto_feeds.total, 1)
-        self.assertIn("belt", [hub.warpers for hub in result.station_flow.hubs])
-        self.assertEqual(result.auto_feeds.exposed, 0)
+        # The full production hub uses a warper requester. The other hub
+        # still has room for warpers in regular storage. Neither needs a
+        # manual feed, and the warper requester isn't charged as a spray box.
+        self.assertCountEqual([hub.warpers for hub in result.station_flow.hubs], ["box", "ils"])
+        self.assertFalse(result.modules[0].row.ports)
+        self.assertEqual(result.counts[2107], 1)
+        self.assertEqual((result.auto_feeds.exposed, result.auto_feeds.boxes), (0, 0))
+
+    def test_folded_array_honors_explicit_ils_spray_and_auto_warper_box(self):
+        # The three ingredients and product leave a single slot. Explicit
+        # ILS spray takes it, so the warper tank needs a *real* other source.
+        result = generate(1126, **self.graphite, spray_delivery="ils", compact="dense")
+        module, = result.modules
+        self.assertEqual((result.rate, module.design, module.array_lines), (1500, "array", 2))
+        self.assertTrue(result.compaction[0].changed)
+        self.assertFalse(module.row.ports)
+        self.assertIsNone(result.auto_feeds)  # spray source was explicitly chosen
+        self.assertEqual(result.station_flow.hubs[0].warpers, "box")
+        self.assertEqual([b.filter_id for b in module.row.buildings if b.item == 2107], [1210])
 
     def test_optional_unsprayed_and_fixed_target_choices_are_unchanged(self):
         plain = generate("Deuterium", optimize="throughput", max_stations=1, supply={1120: 60},
