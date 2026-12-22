@@ -65,6 +65,66 @@ straight, closely spaced lines on the same side of the hub. With
 `--compact --budget 3193`, two passes fit in 112 × 56 cells instead of the
 square. All these choices keep the same production and service requirements.
 
+## Particle colliders
+
+```sh
+python -m dsp Antimatter --optimize throughput --station ils --max-stations 1 \
+  --research all-no-fog-machines --compact --warpers auto --proliferator 3 \
+  --spray-delivery auto
+```
+
+At full speed, four [collider lines](arrays.md#miniature-particle-colliders)
+share one ILS. The same 88 machines turn **10,560 Critical Photons/min** into
+**10,560 Antimatter/min and 10,560 Hydrogen/min** in all three layouts.
+Drain both outputs. All twelve cargo ports are occupied; the ILS stocks
+warpers internally, and a requester box requires logistics bots and a nearby
+provider of **528 Proliferator Mk.III/min**.
+
+| Choice | Tight selection | Empty ground cells | Buildings |
+| --- | --- | ---: | ---: |
+| Original | 421 × 43 | 11,949 | 3,117 |
+| `--compact` | 93 × 104 | 2,925 | 3,649 |
+| `--dense` | 211 × 37 | 1,651 | 3,070 |
+
+The balanced option turns each 22-machine line into three passes of 8, 7
+and 7 machines. The collider's side sockets are offset toward one end; on a
+reversed pass the socket offsets rotate with the hull. Critical Photons go
+out from the station, while the independently filtered Hydrogen and Antimatter
+belts run back through each bend. The dense option instead arranges four
+straight lines on one side of the station. `--mass-construction 4` limits
+the stamp to 3,600 buildings, so the squarest option is too expensive; two
+passes per line fit in 120 × 73 cells with 3,301 buildings at the same rate.
+
+**Place the tall 93 × 104 selection's cursor exactly on the equator (row 0).**
+Its repeat pitch is 93 × 105. Keep the east–west orientation; do not rotate
+or repeat toward the poles. If `--latitude` is set, follow the signed cursor
+in the report instead. These taller folds require a successful [physical
+fit](latitude.md) on the actual row, including sorter contacts, station
+mouths, power links and collision clearance. This is an offline check, not a
+live paste test: inspect the preview on clear ground. `--combine` can reuse
+one such validated stamp unchanged. It does not enable taller multi-stamp
+packing. If that packing fails, use separate blueprints.
+
+## Plasma Refining
+
+The [ordinary recipe 16 example](refinery.md#ordinary-plasma-refining-is-not-a-loop)
+uses one ILS, 100 Oil Refineries, twelve coaters and a spray requester. With
+Mk.III speedup each of its four independent lines takes 1,500 Crude Oil/min,
+returns 1,500 Refined Oil/min and separately returns 750 Hydrogen/min.
+Compaction does **not** combine the two product belts or recirculate hydrogen.
+
+| Choice | Tight selection | Empty ground cells | Buildings |
+| --- | --- | ---: | ---: |
+| Original | 427 × 43 | 13,851 | 3,193 |
+| `--compact` | 84 × 71 | 1,437 | 3,221 |
+| `--dense` | 112 × 48 | 969 | 3,035 |
+
+Here the balanced choice makes three passes (9, 8 and 8 refineries) per
+line. The dense choice uses two passes (13 and 12), fewer belts and a
+smaller total area. Without spray the same 100 refineries return half the
+products; `--compact` still fits them in an 84 × 71 selection. These are
+ordinary input/output routes, distinct from [seeded refinery loops](refinery.md).
+
 ## What changes
 
 - The original station, supplies, machine bank sizes, sorter reaches, recipe,
@@ -89,18 +149,22 @@ square. All these choices keep the same production and service requirements.
   ends at the bends. In the 63-cell square each of three lines visits three
   passes of nine assemblers each.
 - The array pass supports smelting and assembly with two to four lanes,
-  and chemical plants with two or three lanes. Chemical passes have a
-  seven-cell plant pitch instead of eight. The short approach leaves five
+  chemical plants with two or three lanes, three-lane Plasma Refining, and
+  two- through four-lane particle colliders.
+  Chemical and ordinary refinery passes have a seven-cell plant pitch
+  instead of eight. The short approach leaves five
   straight cargo cells per coater; a separate spray station or self-coating
   loop keeps the longer approach. Each line uses the same pass counts.
   Moving the lines to one side can improve the shape even with one straight
   run per line. Separately, [seeded refinery loops](refinery.md#bounds-and-compaction)
   can fold each bank into two or three passes, retaining its own priority
-  split, recycle path and startup method. Ordinary plasma refining, lab
-  towers, conventional rows and direct-transfer groups keep their original
+  split, recycle path and startup method. Lab towers, conventional rows
+  and direct-transfer groups keep their original
   layouts. A service conflict, facility or building limit, or no qualifying
   improvement can also leave a stamp unchanged.
-  Replacements must fit within the 480 by 84 equatorial bounds.
+  Ordinary replacements must fit within 480 by 84 cells. Only individually
+  checked collider folds can use a taller repeat pitch (up to 120 rows),
+  as described above. The normal multi-module packing limit stays unchanged.
 
 ## How shapes are compared
 
@@ -126,7 +190,8 @@ buildings. The selector compares the eligible choices under the whole
 factory's building budget, counting repetitions. It never adds buildings
 when the primary objective is `buildings`.
 
-`tests/test_compact_arrays.py` and `tests/test_chemical_compaction.py`
+`tests/test_compact_arrays.py`, `tests/test_collider_arrays.py`,
+`tests/test_chemical_compaction.py` and `tests/test_refinery_compaction.py`
 decode and trace complete folded routes, including the order of sorter
 contacts and both directions of coating.
 The examples also passed independent offline placement and path checks,

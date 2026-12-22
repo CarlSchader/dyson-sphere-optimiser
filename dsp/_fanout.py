@@ -78,19 +78,23 @@ def _arms(ys: tuple[int, ...], start: int):
             yield arm(direction, 12, upper)
             yield arm(direction, -12, lower)
     else:
-        centre = ((8, (1, -4), (5, -4), (5, -3)), (9, (4, -1), (4, -2)),
-                  (10, (4, 0), (5, 0), (5, 2)), (11, (4, 1), (4, 3)))
+        lo, lower, upper, hi = ys
+        centre = ((8, (1, -4), (5, -4), (5, lo)), (9, (4, -1), (4, lower)),
+                  (10, (4, 0), (5, 0), (5, upper)), (11, (4, 1), (4, hi)))
         yield arm(1, 0, centre)
         yield arm(-1, 0, centre)
-        yield arm(1, 12, ((0, (1, 4), (1, 9)), (1, (0, 4), (0, 10)),
-                          (2, (-1, 4), (-1, 14)), (3, (-4, 1), (-4, 15))))
+        # Keep the outer return at y=15 within the transverse spray bus,
+        # including the wider four-lane particle-collider strip.
+        y = 15 - hi
+        yield arm(1, y, ((0, (1, 4), (1, y + lo)), (1, (0, 4), (0, y + lower)),
+                         (2, (-1, 4), (-1, y + upper)), (3, (-4, 1), (-4, y + hi))))
         # Offset the west bends by one cell to pass outside the upper
         # bundle's fourth approach, which uses the top west socket.
-        yield arm(-1, 0, ((10, (4, 0), (5, 0), (5, -3)), (11, (4, 1), (6, 1), (6, -2)),
-                          (0, (1, 4), (5, 4), (5, 2)), (1, (0, 4), (0, 5), (7, 5), (7, 3))))
+        yield arm(-1, 0, ((10, (4, 0), (5, 0), (5, lo)), (11, (4, 1), (6, 1), (6, lower)),
+                          (0, (1, 4), (5, 4), (5, upper)), (1, (0, 4), (0, 5), (7, 5), (7, hi))))
 
 
-@lru_cache(maxsize=6)
+@lru_cache(maxsize=8)
 def fanouts(ys: tuple[int, ...], coated: bool) -> tuple[Fanout, ...]:
     """Enumerate compatible subsets, anchored by a central east arm."""
     anchor, *others = _arms(ys, 16 if coated else 10)

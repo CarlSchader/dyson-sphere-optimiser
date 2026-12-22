@@ -16,9 +16,10 @@ Cell = tuple[int, int]
 
 
 def _fold_pitch(line: Line) -> int:
-    # The chemical plant's rear corners leave pole sites even at pitch 7.
+    # Chemical rear notches and the rotated refinery's narrow end both
+    # leave room for a pole even at a seven-cell pitch.
     kind = line._machine.kind
-    return 7 if kind == "chemical" else _PITCH[kind]
+    return 7 if kind in ("chemical", "refinery") else _PITCH[kind]
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,10 +137,48 @@ def _chemical_rows(line, sizes, xs, ys, sign, pitch):
     return towers, low, high + 1
 
 
+def _refinery_rows(line, sizes, passes, pitch):
+    """One pole in every other east-end gap of the local refinery bank."""
+    towers = []
+    low, high = 0, 0
+    for leg, size in zip(passes, sizes):
+        d = leg.direction
+        center = leg.y + d * line.banks[0][0]
+        low, high = min(low, leg.y - 1, center - 1), max(high, leg.y + 1, center + 1)
+        for j in range(0, size, 2):
+            x, _, _ = _center(j, line.banks, pitch)
+            towers.append((leg.x + d * (x + 3), center))
+    return towers, low, high + 1
+
+
+def _collider_rows(line, sizes, passes, pitch):
+    """Power wide particle colliders from gaps between adjacent passes.
+
+    Three- and two-lane banks put poles in the rear service row. Opposite
+    banks share that row but offset their poles towards their own asymmetric
+    sockets. Four-lane banks instead need poles on both outer edges.
+    """
+    towers = []
+    low, high = 0, 0
+    for leg, size in zip(passes, sizes):
+        d = leg.direction
+        if len(line.items) == 4:
+            offsets = ((-2, -5), (2, 5))
+        else:
+            offsets = ((-2 * d, d * (line.banks[0][0] + 3)),)
+        for j in range(size):
+            u, _, _ = _center(j, line.banks, pitch)
+            for dx, dy in offsets:
+                towers.append((leg.x + d * u + dx, leg.y + dy))
+        low = min(low, leg.y - d, leg.y + offsets[0][1])
+        high = max(high, leg.y - d, leg.y + offsets[-1][1])
+    return towers, low, high + 1
+
+
 def fold(line: Line, runs: int, sign: int = 1) -> Fold:
     """Refold without changing the number, role, order or reach of any arm."""
     kind = line._machine.kind
-    if kind not in ("assembler", "smelter", "chemical") or sign not in (-1, 1):
+    if kind not in ("assembler", "smelter", "chemical", "refinery", "collider") or sign not in (-1, 1):
         raise ValueError("unsupported line or fold direction")
     sizes = _parts(line, runs)
     lanes = len(line.items)
@@ -153,10 +192,13 @@ def fold(line: Line, runs: int, sign: int = 1) -> Fold:
     for j, (u, v, _) in enumerate(last):
         d = 1 if j % 2 == 0 else -1
         xs.append(xs[-1] + d * (u + (pitch + 1) // 2))
-        if kind == "chemical":
+        if kind == "collider" and lanes == 4:
+            spacing = 10
+        elif kind in ("chemical", "refinery", "collider"):
             # One-sided banks alternate between touching at their backs
-            # and touching at their belts. Three-belt runs step 11 then 3.
-            spacing = 2 * v + 5 if d == sign else 3
+            # and touching at their belts. A refinery faces along the line.
+            rear = {"chemical": 5, "refinery": 3, "collider": 6}[kind]
+            spacing = 2 * v + rear if d == sign else 3
         ys.append(ys[-1] + sign * spacing)
     # The first conveyor must start at x=0, with any west hairpins also
     # entirely in the machine zone (never back across the coating strip).
@@ -169,6 +211,10 @@ def fold(line: Line, runs: int, sign: int = 1) -> Fold:
     right = max([xs[-1], *(u + overhang + 1 for u in xs[1:-1:2])])
     if kind == "chemical":
         towers, bottom, top = _chemical_rows(line, sizes, xs, ys, sign, pitch)
+    elif kind == "refinery":
+        towers, bottom, top = _refinery_rows(line, sizes, passes, pitch)
+    elif kind == "collider":
+        towers, bottom, top = _collider_rows(line, sizes, passes, pitch)
     else:
         towers = []
         for leg, (u, _, _) in zip(passes, last):
@@ -187,7 +233,7 @@ def fold(line: Line, runs: int, sign: int = 1) -> Fold:
 
 def options(line: Line, *, sign: int = 1) -> Iterator[Fold]:
     """Enumerate balanced passes, bounded to the equatorial placement strip."""
-    if line._machine.kind not in ("assembler", "smelter", "chemical"):
+    if line._machine.kind not in ("assembler", "smelter", "chemical", "refinery", "collider"):
         return
     maximum = max(1, line.count // len(line.banks))
     for runs in range(1, min(maximum, 12) + 1):

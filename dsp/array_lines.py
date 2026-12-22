@@ -20,7 +20,7 @@ from .upgrades import Upgrades
 
 _MAX_WIDTH = 200
 _POLE = MACHINES[2201]
-_PITCH = {"smelter": 3, "assembler": 4, "lab": 6, "chemical": 8, "refinery": 8}
+_PITCH = {"smelter": 3, "assembler": 4, "lab": 6, "chemical": 8, "refinery": 8, "collider": 9}
 _Banks = tuple[tuple[int, tuple[int | None, ...]], ...]
 
 # Belts are indexed south to north. Each bank lists (machine y, socket
@@ -42,7 +42,16 @@ _SINGLE = {
     ("chemical", 2): ((2, (0, -1)),),
     ("chemical", 3): ((3, (0, -1, 1)),),
     ("refinery", 3): ((3, (0, -1, 1)),),
+    # The collider's socket columns are all WEST of its origin, in metres.
+    # Its broad body needs three clear grid cells to the nearest belt.
+    ("collider", 2): ((3, (-2, -1)),),
+    ("collider", 3): ((4, (-3, -2, -1)),),
+    ("collider", 4): ((0, (-2, -1, -1, -2)),),
 }
+
+
+def _lanes(kind: str, n: int) -> tuple[int, ...]:
+    return (-4, -3, 3, 4) if (kind, n) == ("collider", 4) else _YS[n]
 
 
 @lru_cache(maxsize=64)
@@ -66,6 +75,17 @@ def _center(i: int, banks: _Banks, pitch: int) -> tuple[int, int, tuple[int | No
 
 @lru_cache(maxsize=1024)
 def _power(last: int, lanes: int, pitch: int) -> tuple[tuple[int, int], ...]:
+    if pitch == 9 and lanes == 4:
+        # Four belts surround the collider. Putting poles in its narrow
+        # inter-machine gap fails under E/W compression. Stagger the two
+        # exterior rows (also clears the next arm's opposing row of poles).
+        sites = []
+        for x, y in ((3, -5), (8, 5)):
+            sites.append((x, y))
+            while last - 2 - x > 6:
+                x += 12
+                sites.append((x, y))
+        return tuple(sites)
     if pitch == 4:
         # The gap between assemblers at pitch four admits a tower. Its
         # 8.34-cell radius covers both banks including all sorter pickups.
@@ -92,7 +112,7 @@ def _profiles(kind, inputs, quantities, machine_rate, sorter, station, upgrades)
     rates = []
     for cy, sockets in _SINGLE.get((kind, n), _BANKS[n]):
         arms = []
-        for y, dx in zip(_YS[n], sockets):
+        for y, dx in zip(_lanes(kind, n), sockets):
             _, _, reach = _socket(kind, cy, y, dx)
             arms.append(tuple(60 * upgrades.sorter_rate(sorter, reach, station, j < inputs) / q
                               for j, q in enumerate(quantities)))
@@ -170,7 +190,10 @@ class Line:
                     continue
                 demand = item in self._recipe.inputs
                 face, slot, reach = _socket(kind, v, lane_y, dx)
-                belt = indices[u + dx]
+                # Link to the native cargo pivot nearest the contact, not
+                # the coordinate in metres (-3 m is -2.385 grid cells).
+                belt_dx = round(dx / layout._GRID)
+                belt = indices[u + belt_dx]
                 sx = mx + direction * dx / layout._GRID
                 socket = (sx, my + direction * face, 0)
                 contact = (sx, y + direction * lane_y, 0)
@@ -178,7 +201,7 @@ class Line:
                 arm_yaw = 0 if b[1] > a[1] else 180
                 # Both pose and belt reverse for westbound work. Offset is
                 # measured in cargo steps along the directed belt, not east.
-                offset = round((dx / layout._GRID - dx) * (20 if demand else -20))
+                offset = round((dx / layout._GRID - belt_dx) * (20 if demand else -20))
                 buildings.append(Building(
                     self._sorter.id, self._sorter.model, *a, arm_yaw, *b, arm_yaw,
                     input=belt if demand else machine, output=machine if demand else belt,
@@ -221,7 +244,9 @@ def options(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine, st
     banks = _SINGLE.get((kind, n), _BANKS[n])
     for bases in range(1, len(banks) * (_MAX_WIDTH // pitch) + 1):
         last, _, sockets = _center(bases - 1, banks, pitch)
-        width = last + max(2, pitch // 2)
+        # A collider extends 3.54 cells east of its origin, into the fourth
+        # cell. Include that complete terminal site in the occupied margin.
+        width = last + max(2, pitch // 2) + int(kind == "collider")
         if width > _MAX_WIDTH:
             break
         whole, odd = divmod(bases, len(banks))
@@ -236,7 +261,7 @@ def options(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine, st
         for layers, capacity in choices:
             installed = sum(layers) if layers else bases
             bill = {machine.id: installed, sorter.id: bases * n, _POLE.id: len(towers)}
-            yield Line(installed, capacity, bill, width, items, _YS[n], ends, towers,
+            yield Line(installed, capacity, bill, width, items, _lanes(kind, n), ends, towers,
                        recipe, machine, sorter, spray, layers)
         if local >= belt_cap and not lab:
             break

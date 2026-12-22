@@ -38,6 +38,10 @@ Other direct examples with all research, one ILS, and no spray:
 | Processor | 8 | 4 | 14,400 |
 | Electric Motor | 9 | 3 | 10,800 |
 | Electromagnetic Matrix | 8 | 4 | 28,800 |
+| Antimatter (74) | 4 | 4 + 4 Hydrogen | 5,280 |
+| Deuterium (40) | 6 | 6 | 15,840 |
+| Strange Matter (104) | 9 | 3 | 495 |
+| Refined Oil (16) | 4 | 4 + 4 Hydrogen | 3,000 |
 
 The titanium array puts one ore belt on each outer edge of a three-belt
 bundle. Each bank draws only from its own ore belt, while both banks put
@@ -54,12 +58,45 @@ not simulated. Use flat terrain near the equator, long axis east–west, and
 respect the displayed repeat pitches unless targeting a [specific latitude](latitude.md)
 or a [pizza slice](pizza.md); then use the reported placement instructions.
 
+## Miniature Particle Colliders
+
+```sh
+python -m dsp Antimatter --optimize throughput --station ils --max-stations 1 \
+  --research all-no-fog-machines --compact --warpers auto --proliferator 3 --spray-delivery auto
+```
+
+Four **independent** lines of 22 colliders use all twelve ports. Each line
+consumes 2,640 Critical Photons/min and returns 2,640 Antimatter/min and
+2,640 Hydrogen/min **on separate filtered belts**. The station therefore
+receives **10,560 Antimatter/min**, plus the same amount of Hydrogen.
+Provide an outlet for both or production will stall. Select Hydrogen with
+`--recipe Hydrogen=74` to count it as the target instead.
+
+Mass-energy Storage (74) permits speedup, not extra products. Each collider
+performs 60 cycles/min with Mk.III speedup, 30 without it. Coating the
+inputs and both outputs takes **528 Mk.III cans/min** from a single
+requester box. Supply logistics bots and an in-range proliferator provider.
+The ILS requests warpers in regular storage. Forcing `--spray-delivery ils`
+under the same station cap reserves an outgoing port for canisters, leaving
+room for three lines and 7,920 Antimatter/min. For the [tall compact layout](compact.md#particle-colliders),
+place the cursor **exactly on the equator** unless a different `--latitude`
+was requested and validated. Do not rotate the stamp. `--search rows` retains the
+ordinary single-row alternative: 40 colliders at 4,800/min, no array to fold.
+
+The input belt can be the limiting factor **before** line length. With the
+same options, Deuterium uses six two-belt lines with 15 colliders apiece:
+7,200 Hydrogen/min per line already fills a four-high Mk.III feed. Total
+output is **21,600 Deuterium/min**. Strange Matter uses three four-belt lines
+with 22 colliders each, returning **990/min**. These examples use the
+respective direct collider recipes; stochastic hydrogen fractionation is not
+modeled.
+
 ## Placement and capacity model
 
 - `dsp/_fanout.py` enumerates compatible assignments of station sockets to
   parallel arms. It anchors a central east line and tries subsets with a
-  central west line and outer lines twelve cells north or south. North and
-  south approaches turn east or west; west-facing lines rotate both axes
+  central west line and outer lines above or below it, normally twelve cells
+  away. North and south approaches turn east or west; west-facing lines rotate both axes
   and their sockets. The four-belt case has a separate west approach to
   clear the outside bend. Two-, three- and four-belt bundles permit at most
   six, four or three arms respectively, before service ports. No two cargo
@@ -70,10 +107,11 @@ or a [pizza slice](pizza.md); then use the reported placement instructions.
   belts for four lanes. A second three-lane option duplicates the limiting
   side of a two-material recipe as described above. Two- and three-lane
   chemical production and ordinary three-lane Plasma Refining use a single
-  wide bank (up to 25 plants). A [chemical compaction pass](compact.md#chemical-plants)
-  can reroute those same plants around nested belt turns, without changing
-  the selected quantities, service roles or co-product flows. Pinned X-ray
-  Cracking and Reformed Refinement use [separate seeded banks](refinery.md)
+  wide bank (up to 25 plants). Collider banks use a nine-cell pitch and up
+  to 22 machines, with both asymmetric housing and offset sorter sockets
+  rotated on reversed passes. A [compaction pass](compact.md) can reroute
+  eligible lines without changing quantities, service roles or co-product
+  flows. Pinned X-ray Cracking and Reformed Refinement use [separate seeded banks](refinery.md)
   with internal priority returns; only net overflow reaches the station.
   Three-lane matrix lines permit up to 33 grounded lab towers per arm, with
   balanced heights limited by research and any requested `--max-lab-height`.
@@ -92,8 +130,8 @@ or a [pizza slice](pizza.md); then use the reported placement instructions.
   try every possible use for spare ports. A station-capped plan can still
   use ordinary rows, [spatial modules](spatial.md), or [direct transfer
   groups](shared.md). These remain alternatives for unsupported arrays,
-  including colliders, four or more ingredients, four-lane chemical plants
-  and Universe Matrix. The search is bounded; the global gap is unknown.
+  including four or more ingredients, four-lane chemical plants and Universe
+  Matrix. The search is bounded; the global gap is unknown.
 
 ## Shared services
 
@@ -144,9 +182,10 @@ delivery prefers a free slot and port on the production hub, then a requester bo
 then a separate hub, then a manual inlet. The optional [compaction pass](compact.md)
 can then refold eligible station arrays without changing their rates.
 
-`tests/test_arrays.py` and `tests/test_chemical_compaction.py` read back
-saturated arrays, follow all twelve chains to their actual station sockets,
-and check power, per-belt loads, services and construction limits.
+`tests/test_arrays.py`, `tests/test_collider_arrays.py` and the chemical and
+refinery compaction tests read back saturated arrays, follow all twelve
+chains to their actual station sockets, and check power, per-belt loads,
+services and construction limits.
 Representative long, mirrored, sprayed and stacked exports also passed
 independent DSP Workshop decoding and placement diagnostics including
 repeated stamps and narrowest grid spacing through 15.12° latitude.

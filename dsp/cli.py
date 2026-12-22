@@ -393,6 +393,11 @@ def report(result: Result, combined: bool = False) -> str:
                          f"{old.width} x {old.height} -> {new.width} x {new.height}; "
                          f"empty ground cells {old.empty} -> {new.empty}; "
                          f"width-height gap {old.imbalance} -> {new.imbalance}")
+        if m.fold_center is not None:
+            center = m.fold_center
+            site = "the equator (row 0)" if center.row == 0 else f"row {center.row:+d} ({float(center.degrees):+g}°)"
+            lines.append(f"   Tall collider fold: place the paste cursor exactly on {site}. "
+                         "Repeat east-west only; do not rotate or shift north/south.")
         if m.stage.feedback:
             lines.extend(_feedback_lines(result, m, i))
         elif m.array_lines:
@@ -411,7 +416,7 @@ def report(result: Result, combined: bool = False) -> str:
         from .packing import packed_ports
 
         lines.extend(packed_ports(result.modules, result.research.limit, buildings=result._packed_buildings()))
-    if result.latitude is None and result.pizza is None:
+    if result.latitude is None and result.pizza is None and not any(m.fold_center for m in result.modules):
         lines.append("Center near the equator, rows east-west. Connect each module to power and remove surplus.")
     else:
         lines.append("Offline geometry checks only. Check the paste preview on clear terrain. "

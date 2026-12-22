@@ -436,8 +436,27 @@ Supply 24,000 Fire Ice/min through the ILS and 1,000 Proliferator Mk.III/min
 through the requester box. The ILS receives **24,000 Graphene/min** and
 **12,000 Hydrogen/min** on separate belts. Keep both outputs moving.
 
-The second pass reroutes eligible assembly, smelting, chemical and seeded
-refinery lines. `--compact` balances area and squareness; `--dense` prioritizes
+For Antimatter, use a station limit with joint search to enable parallel
+collider lines:
+
+```sh
+python -m dsp Antimatter --optimize throughput --station ils --max-stations 1 --research all-no-fog-machines --compact --warpers auto --proliferator 3 --spray-delivery auto
+```
+
+One ILS serves [four lines of 22 colliders](docs/arrays.md#miniature-particle-colliders).
+Supply 10,560 Critical Photons/min and 528 Mk.III cans/min. The requester box
+needs logistics bots and an in-range proliferator provider. Drain **10,560
+Antimatter/min and 10,560 Hydrogen/min** independently. Both use filtered
+return belts; only Antimatter counts toward the target rate. `--compact`
+changes the 421 × 43 selection to [93 × 104](docs/compact.md#particle-colliders);
+`--dense` uses 211 × 37 instead. **Place the tall fold's paste cursor exactly
+on the equator (row 0)**, not just near it.
+Keep the exported orientation and repeat east–west only. If you use
+`--latitude`, instead follow the actual signed cursor row in the report.
+
+The second pass reroutes eligible assembly, smelting, chemical, collider and
+refinery lines, including [ordinary Plasma Refining](docs/refinery.md#ordinary-plasma-refining-is-not-a-loop).
+`--compact` balances area and squareness; `--dense` prioritizes
 unused ground area. Extra belts cannot earn space credit. Both keep throughput and
 service roles, respect the building budget and per-paste limits, and retain
 the original stamp if no eligible alternative improves it. Read the new belt
@@ -487,17 +506,18 @@ python -m dsp Graphene --rate 240 --search joint --proliferator 3 --search-budge
 ## Placement and limits
 
 - Use flat, clear ground. By default, stay near the equator with rows
-  running east–west. For `--latitude` or `--pizza` follow the reported
-  cursor and orientation instead. Standalone repeat pitches include station
-  clearance. Connect **each
-  module** to power, even for a combined paste. Separate port coordinates
+  running east–west. For `--latitude`, `--pizza` or a **tall collider fold**,
+  follow the reported cursor and orientation instead. Standalone repeat
+  pitches include station clearance. Connect **each module** to power, even
+  for a combined paste. Separate port coordinates
   start at the southwest corner of the reserved tile. Subtract the reported
   selection offset to get coordinates from the pasted selection's southwest
   corner. Combined port coordinates already use the selection origin.
 - Outside pizza mode, small station factories can use `--combine`. Packing
   is a separate step bounded to 480 by 84 cells, the per-paste research limit
-  and any requested latitude band. If packing fails, omit `--combine` and
-  place separate rows.
+  and any requested latitude band. A *single*, already verified tall
+  collider stamp can be exported with `--combine` unchanged, not packed
+  with other stamps. If packing fails, omit `--combine` and place separate rows.
 - Stations use local demand/supply, plus remote demand/supply for ILS. These
   settings also trade intermediates with the wider network. For an isolated
   raw chain, isolate that network or change remote intermediate slots to

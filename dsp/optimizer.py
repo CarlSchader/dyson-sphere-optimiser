@@ -77,6 +77,9 @@ class Module:
     array_lines: int = 0  # separate production lines sharing one hub, per array stamp
     segments: int | None = 200  # None means placement-only within a multi-area slice
     original_row: layout.Row | None = field(default=None, repr=False, compare=False)
+    # A tall collider fold is certified at this encoded cursor, not at any
+    # shelf offset. Keep the pristine geometry in original_row as usual.
+    fold_center: planet.Latitude | None = field(default=None, repr=False, compare=False, kw_only=True)
 
     @property
     def stage(self) -> Stage:
@@ -184,7 +187,28 @@ class Result:
         return tuple(replace(m, row=m.original_row) if m.original_row else m for m in self.modules)
 
     def _packed_buildings(self):
-        from .packing import pack
+        from .packing import MAX_HEIGHT, MAX_WIDTH, pack
+
+        if any(m.fold_center is not None for m in self.modules):
+            from .compact_arrays import COLLIDER_MAX_HEIGHT
+
+            # A single verified stamp needs neither shelf padding nor a
+            # second projection. Never extend the general packer's bounds
+            # or translate this geometry into a row it was not checked at.
+            if self.pizza is not None or len(self.modules) != 1 or self.modules[0].repeat != 1:
+                raise ValueError("a tall collider stamp cannot share a packed blueprint; use separate blueprints")
+            m, = self.modules
+            row = m.row
+            center = self.latitude or planet.latitude(0)
+            if (m.design != "array" or m.machine.kind != "collider" or m.original_row is None
+                    or m.fold_center is None or m.fold_center.row != center.row
+                    or m.fold_center.segments != m.segments or m.segments != center.segments
+                    or not 0 < row.width <= MAX_WIDTH or not MAX_HEIGHT < row.height <= COLLIDER_MAX_HEIGHT
+                    or not _stations(row.counts) or row.counts != m.original_row.counts):
+                raise ValueError("tall collider stamp was not fitted at this latitude and size")
+            if self.research.limit is not None and len(row.buildings) > self.research.limit:
+                raise ValueError(f"combined blueprint exceeds Mass Construction limit of {self.research.limit}")
+            return row.buildings
 
         buildings = pack(self._original_modules(), self.research.limit)
         if self.latitude is not None:

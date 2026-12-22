@@ -23,6 +23,28 @@ Graphite/min. This is not the summed rating of four output belts. These are
 steady-state planning rates; the blueprint neither throttles the machines
 nor simulates transport delays or logistics vehicles.
 
+## Ordinary Plasma Refining is not a loop
+
+```sh
+python -m dsp 'Refined Oil' --recipe 'Refined Oil=16' --optimize throughput \
+  --station ils --max-stations 1 --compact --warpers auto --proliferator 3
+```
+
+Recipe 16 takes crude oil and discharges two products. There is **no**
+startup stock, priority splitter or internal return. The example uses four
+25-refinery lines on one ILS: four Crude Oil feeds, four Refined Oil
+returns and four separate Hydrogen returns. Supply
+6,000 Crude Oil/min and 250 Mk.III cans/min to produce **6,000 Refined
+Oil/min and 3,000 Hydrogen/min**. The spray feed is a requester box, so
+provide bots and an in-range proliferator provider. Keep both outputs moving.
+Without spray, the same 100 refineries produce 3,000 oil and 1,500 hydrogen
+per minute. To count Hydrogen as the target, use `Hydrogen --recipe Hydrogen=16`.
+
+These are [ordinary station arrays](arrays.md). The [compaction pass](compact.md)
+can fold the cargo paths while keeping the two unload filters and their
+station slots distinct. The startup instructions below apply only to the
+explicitly seeded recipes 58 and 121.
+
 ## Starting each loop
 
 1. Supply power, enable fresh ingredients and arrange removal of every output.

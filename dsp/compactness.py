@@ -142,25 +142,34 @@ def _options(result: Result, module: Module, array, dense: bool):
     if array is None:
         return options, 0, "not a parallel array"
 
-    from .compact_arrays import candidates
+    from .compact_arrays import COLLIDER_MAX_HEIGHT, candidates
+    from .planet import latitude
 
+    tall_allowed = module.machine.kind == "collider" and module.design == "array"
+    max_height = COLLIDER_MAX_HEIGHT if tall_allowed else MAX_HEIGHT
     tested = 0
     roles = _roles(result, module)
     try:
         variants = (array.compact_rows() if hasattr(array, "compact_rows") else
-                    candidates(array, warpers=array.warpers, upgrades=result.research.upgrades))
+                    candidates(array, warpers=array.warpers, upgrades=result.research.upgrades,
+                               allow_tall=tall_allowed))
         for row in variants:
             tested += 1
             original = None
-            if result.latitude is not None:
+            center = result.latitude
+            if tall_allowed and row.height > MAX_HEIGHT and center is None:
+                # Beyond the normal equatorial strip, merely asking the user
+                # to paste near the equator is not a clearance certificate.
+                center = latitude(0)
+            if center is not None:
                 from .lat_layout import fit_centered
 
                 original = row
                 try:
-                    row = fit_centered(original, result.latitude)
+                    row = fit_centered(original, center)
                 except ValueError:
                     continue  # Never replace a viable stamp with an invalid fold.
-            if row.capacity < module.row.capacity or not (0 < row.width <= MAX_WIDTH and 0 < row.height <= MAX_HEIGHT):
+            if row.capacity < module.row.capacity or not (0 < row.width <= MAX_WIDTH and 0 < row.height <= max_height):
                 continue
             if row.width * row.height > module.row.width * module.row.height:
                 continue
@@ -183,7 +192,8 @@ def _options(result: Result, module: Module, array, dense: bool):
                     continue
                 # Only belts and Tesla towers may differ in quantity. Both draw
                 # zero kW; preserving all other settings preserves working power.
-                replacement = replace(module, row=row, original_row=original)
+                replacement = replace(module, row=row, original_row=original,
+                                      fold_center=center if row.height > MAX_HEIGHT else None)
                 if _roles(result, replacement) != roles:
                     continue
             except (ValueError, IndexError, KeyError):

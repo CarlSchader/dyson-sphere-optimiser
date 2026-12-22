@@ -159,8 +159,11 @@ def _heads(ys, items, inputs, coated, station, spray, belt, sorter, upgrades, po
                 continue  # No connected power site for this shorter approach.
         pitch = STATION_PITCH[station]
         left, right = -5, pitch - 5
-        bottom = min(a.y for a in arms) - margin
-        top = max(a.y for a in arms) + margin
+        # One-sided collider banks need more room behind their machines
+        # than in front of the belts; west arms rotate the entire hull.
+        below, above = margin
+        bottom = min(a.y - (below if a.direction == 1 else above) for a in arms)
+        top = max(a.y + (above if a.direction == 1 else below) for a in arms)
         counts = Counter({_HUB[station]: 1, 2201: len(arms),
                           belt.id: sum(len(lane.lead) for a in arms for lane in a.lanes)})
         if spray:
@@ -302,8 +305,13 @@ def candidates(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
     coated = frozenset(i for i in (*recipe.inputs, *recipe.outputs) if spray and spray.coats(recipe, i))
     spray_cost = spray.per_cycle(recipe) if spray else None
     for line in lines:
+        margin = (7, 7) if line.lab_layers else (6, 6)
+        if machine.kind == "collider":
+            # Bounds include the front Tesla row and the rear of the native
+            # collider; four-lane banks instead carry a power row on each side.
+            margin = {2: (4, 7), 3: (4, 8), 4: (7, 7)}[len(line.ys)]
         args = (line.ys, line.items, inputs, coated, station, spray, belt, sorter, upgrades,
-                warpers, 7 if line.lab_layers else 6)
+                warpers, margin)
         heads = _heads(*args)
         if centered and spray and not spray.self_spray and spray.delivery in (station, "box"):
             heads += _heads(*args, short=True)

@@ -19,6 +19,10 @@ from .stations import STATION_PITCH
 from .upgrades import Upgrades
 from .wiring import belt_path, coater
 
+# Only the centered second pass may use this larger search envelope. The
+# caller projects and validates every taller stamp before it can be selected.
+COLLIDER_MAX_HEIGHT = 120
+
 
 def _bend(port: int, y: int) -> tuple[Cell, ...]:
     """Outside corners on the way from a socket to an eastern strip."""
@@ -39,11 +43,11 @@ def _fanouts(base: arrays.Candidate, pitch: int) -> Iterator[Fanout]:
     """Try splits north and south of the unchanged central east approach."""
     ys = base._line.ys
     n = len(ys)
-    # The narrow chemical fan leaves five straight cargo cells at x=5..9
+    # The narrow one-sided fan leaves five straight cargo cells at x=5..9
     # after the final elbow. Self-spray and separate stations still need the
     # full approach for their return ramp or auxiliary hub.
     spray = base._spray
-    short = (base._recipe.kind == "chemical" and spray and not spray.self_spray
+    short = (base._recipe.kind in ("chemical", "refinery", "collider") and n <= 3 and spray and not spray.self_spray
              and (spray.delivery in ("belt", "box") or base._head.reuse_port is not None))
     east = next(_arms(ys, 15 if spray and not short else 10))
     # Continue in socket order on each side. Two-lane bundles can start at
@@ -143,7 +147,7 @@ def _services(base, fan, poles, warpers, upgrades):
     return None
 
 
-def _stamp(base, fan, fold, poles, services):
+def _stamp(base, fan, fold, poles, services, max_height):
     reuse, supply, feeds, stock = services
     line = base._line
     left = min(-5, min(x for x, _ in fan.occupied))
@@ -158,7 +162,7 @@ def _stamp(base, fan, fold, poles, services):
             right, top = max(right, extra.right), max(top, extra.top)
     width = max(STATION_PITCH[base._station], right - left)
     height = max(STATION_PITCH[base._station], top - bottom)
-    if (width > MAX_WIDTH or height > MAX_HEIGHT
+    if (width > MAX_WIDTH or height > max_height
             or width * height > base.estimate.width * base.estimate.height):
         return None
     buildings = [base.hub(fan, reuse)]
@@ -185,12 +189,14 @@ def _stamp(base, fan, fold, poles, services):
                       output_coaters=base.estimate.output_coaters)
 
 
-def candidates(base: arrays.Candidate, *, warpers: str, upgrades: Upgrades) -> Iterator[layout.Row]:
-    """Yield alternatives for a selected array, including any spray station."""
+def candidates(base: arrays.Candidate, *, warpers: str, upgrades: Upgrades,
+               allow_tall: bool = False) -> Iterator[layout.Row]:
+    """Yield alternatives; tall collider proposals require subsequent centered validation."""
+    max_height = COLLIDER_MAX_HEIGHT if allow_tall and base._recipe.kind == "collider" else MAX_HEIGHT
     for sign in (1, -1):
         for fold in folds.options(base._line, sign=sign):
             pitch = fold.top - fold.bottom
-            if pitch * base.arms > MAX_HEIGHT:
+            if pitch * base.arms > max_height:
                 continue
             for fan in _fanouts(base, pitch):
                 poles = _power(fan, fold)
@@ -198,6 +204,6 @@ def candidates(base: arrays.Candidate, *, warpers: str, upgrades: Upgrades) -> I
                     continue
                 services = _services(base, fan, poles, warpers, upgrades)
                 if services is not None:
-                    row = _stamp(base, fan, fold, poles, services)
+                    row = _stamp(base, fan, fold, poles, services, max_height)
                     if row:
                         yield row
