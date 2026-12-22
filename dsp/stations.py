@@ -1,7 +1,6 @@
 """DSP logistics station storage, belt bindings and transport settings."""
 
 from .catalog import ITEMS, STATION_MAX_STORAGE, STATION_SLOTS
-from .proliferation import SPRAY_ITEMS
 
 # Center-to-center repeat pitch in grid cells including low-latitude margin.
 STATION_PITCH = {"pls": 14, "ils": 27}
@@ -19,10 +18,10 @@ def max_charge_per_tick(item: int) -> int:
 
 
 def storage_slot(kind: str, item: int, *, demand: bool) -> tuple[int, ...]:
-    """Request full storage except for incoming proliferator and warper stock."""
+    """Request full storage except for incoming Proliferator Mk.III and warpers."""
     logic = _DEMAND if demand else _SUPPLY
     limit = STATION_MAX_STORAGE[kind]
-    if demand and item in SPRAY_ITEMS:
+    if demand and item == 1143:
         limit = 2_000
     elif demand and item == WARPER:
         limit = 500

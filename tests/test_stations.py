@@ -62,7 +62,7 @@ class StationTests(unittest.TestCase):
             items = [1141, 1142, 1143, 1210]
             incoming = station_params(kind, items, [], {})
             outgoing = station_params(kind, [], items, {})
-            self.assertEqual(incoming[3:24:6], (2_000, 2_000, 2_000, 500))
+            self.assertEqual(incoming[3:24:6], (maximum, maximum, 2_000, 500))
             self.assertEqual(outgoing[3:24:6], (maximum,) * 4)
             self.assertEqual(incoming[1:24:6], (2,) * 4)
             self.assertEqual(outgoing[1:24:6], (1,) * 4)
@@ -76,25 +76,31 @@ class StationTests(unittest.TestCase):
                                        warpers='auto')
                     (_, _, p), = logistics_records(factory.modules[0].blueprint)
                     limits = {p[i]: p[i + 3] for i in range(0, 30, 6) if p[i]}
-                    expected = {1101: maximum, 1104: maximum, 1301: maximum, 1140 + tier: 2_000}
+                    expected = {1101: maximum, 1104: maximum, 1301: maximum,
+                                1140 + tier: 2_000 if tier == 3 else maximum}
                     if kind == 'ils':
                         expected[1210] = 500
                     self.assertEqual(limits, expected)
 
     def test_encoded_product_and_service_slots_use_different_limits(self):
         for kind, maximum in [('pls', 10_000), ('ils', 20_000)]:
-            with self.subTest(station=kind):
-                # Mk.III is both the manufactured item and a separate spray feed.
-                factory = generate(1143, 60, station=kind, search='rows', warpers='auto',
-                                   proliferator=3, spray_mode='speed', spray_delivery=kind)
-                records = list(logistics_records(factory.combined_blueprint()))
-                slots = [(p[i], p[i + 1], p[i + 3]) for _, _, p in records
-                         for i in range(0, 30, 6) if p[i]]
-                expected = [(1142, 2, 2_000), (1124, 2, maximum), (1143, 1, maximum), (1143, 2, 2_000)]
-                if kind == 'ils':
-                    expected += [(1210, 2, 500)] * 2
-                self.assertCountEqual(slots, expected)
+            # Each tier is both the product and a separate spray feed. Mk.I
+            # and Mk.II are also ordinary ingredients of the next tier.
+            for tier, ingredients in [(1, (1006,)), (2, (1141, 1112)), (3, (1142, 1124))]:
+                with self.subTest(station=kind, tier=tier):
+                    item = 1140 + tier
+                    factory = generate(item, 60, station=kind, search='rows', warpers='auto',
+                                       proliferator=tier, spray_mode='speed', spray_delivery=kind)
+                    records = logistics_records(factory.combined_blueprint())
+                    slots = [(p[i], p[i + 1], p[i + 3]) for _, _, p in records
+                             for i in range(0, 30, 6) if p[i]]
+                    expected = [(i, 2, maximum) for i in ingredients]
+                    expected += [(item, 1, maximum), (item, 2, 2_000 if tier == 3 else maximum)]
+                    if kind == 'ils':
+                        expected += [(1210, 2, 500)] * 2
+                    self.assertCountEqual(slots, expected)
 
+            with self.subTest(station=kind, product=1210):
                 # Automatic warper service must not replace the factory's supply slot.
                 factory = generate(1210, 60, station=kind, search='rows', warpers='auto')
                 (_, _, p), = logistics_records(factory.modules[0].blueprint)
