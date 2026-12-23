@@ -1,163 +1,148 @@
 # Dyson Sphere Program Blueprint Optimiser
 
-Generate vanilla Dyson Sphere Program factory and research-mode science blueprints for a target rate, station cap, building budget, latitude, or repeatable pizza slice. Runs on Python 3.11+ with zero runtime dependencies.
+[Dyson Sphere Program](https://store.steampowered.com/app/1366540/Dyson_Sphere_Program/) is a factory-building game where players build automated production lines across planets and share layouts as copy-pasteable blueprint strings.
+
+Tell this tool what item you want to make and how fast (or what limits you want to fit inside), and it generates a ready-to-import `BLUEPRINT:...` string along with a shopping list and material rates. Runs on Python 3.11+ with no external dependencies.
 
 ## Quick start
+
+Clone the repository and run it directly:
 
 ```sh
 python -m dsp 'Circuit Board' --rate 120
 ```
 
-Blueprints (`BLUEPRINT:...`) go to stdout, one per distinct module in supplier-first order; the build list, material flows, and placement notes go to stderr. Redirect or pipe stdout directly:
+- **stdout** prints only raw `BLUEPRINT:...` lines — copy a line to your clipboard and paste it into DSP's Blueprint menu.
+- **stderr** prints the shopping list, input/output rates per minute, power draw, and placement notes.
+
+Because the blueprint and summary use separate streams, you can save or copy the blueprint cleanly:
 
 ```sh
-# Save blueprint and report separately
+# Save the blueprint and summary to separate files
 python -m dsp 'Circuit Board' --rate 120 > circuit.txt 2> report.txt
 
-# Include upstream smelters (25 buildings, direct smelter-to-assembler transfer)
+# Build from raw ores instead of importing ingots (25 buildings)
 python -m dsp 'Circuit Board' --rate 120 --inputs raw
 
-# Pack independent rows into a single paste
+# Match your save's tech progress (early, mid, late, all-no-fog-machines, or all)
+python -m dsp 'Circuit Board' --rate 120 --research early
+python -m dsp Processor --rate 60 --research mid
+
+# Pack a multi-module factory into a single paste
 python -m dsp 'Circuit Board' --rate 120 --inputs raw --search rows --combine
 ```
 
-To use the `dsp-opt` command outside the repository, install in a virtual environment with `python -m pip install .`.
-
-## Examples
-
-### Station throughput and compaction
-
-Adding `--max-stations` lets joint search pack parallel production lines onto a station's twelve ports. `--compact` folds winning arrays toward a square; `--dense` minimizes empty ground area without changing throughput.
+To install the `dsp-opt` command in a virtual environment so you can run it from anywhere:
 
 ```sh
-# 14,850 Processors/min on one ILS, folded to 127 x 77
+python -m pip install .
+dsp-opt 'Circuit Board' --rate 120
+```
+
+## Maximizing output and compact layouts
+
+Give `--optimize throughput` a station or building limit (`--max-stations` or `--budget`) to pack as much production as possible into one logistics station instead of targeting a fixed rate. Add `--compact` to fold long lines toward a square, or `--dense` to minimize unused ground space without losing output.
+
+```sh
+# 14,850 Processors/min from one Interstellar Logistics Station, folded to 127 x 77
 python -m dsp Processor --optimize throughput --station ils --max-stations 1 \
   --research all-no-fog-machines --proliferator 3 --warpers auto --compact
 
-# 21,600 Universe Matrices/min across two stations (three shared six-feed banks)
+# 21,600 Universe Matrices/min across two stations
 python -m dsp 'Universe Matrix' --optimize throughput --station ils --max-stations 2 \
   --research all-no-fog-machines --proliferator 3 --warpers auto --dense
 ```
 
-Representative single-paste outputs with `--optimize throughput --station ils --research all-no-fog-machines --proliferator 3 --warpers auto`:
+Example single-paste outputs with `--optimize throughput --station ils --research all-no-fog-machines --proliferator 3 --warpers auto`:
 
-| Target | Flags | Rate | Tight size | Buildings |
+| Item | Layout flags | Output | Size (cells) | Buildings |
 | --- | --- | --- | --- | ---: |
 | Processor | `--max-stations 1 --compact` | 14,850/min | 127 × 77 | 4,755 |
 | Casimir Crystal | `--max-stations 1 --compact` | 2,250/min | 63 × 63 | 2,432 |
-| Antimatter | `--max-stations 1 --compact` | 10,560/min (+ H₂) | 93 × 104 | 3,649 |
+| Antimatter | `--max-stations 1 --compact` | 10,560/min (+ Hydrogen) | 93 × 104 | 3,649 |
 | Electromagnetic Matrix | `--max-stations 1 --dense` | 28,800/min | 76 × 37 | 1,914 |
 | Universe Matrix | `--max-stations 2 --dense` | 21,600/min | 432 × 44 | 14,705 |
-| White research (`--science`) | `--max-stations 1 --dense` | 86,400/min (97.2M Hash/min) | 179 × 74 | 7,347 |
 
-### Research-mode science
+## Other modes
 
-`--science` configures labs in research mode (white Universe Matrix by default, or 1–5 colored matrices via `--matrix`). Both Matrix Labs and Self-evolution Labs run at 1× research speed, and proliferation applies the extra-hash bonus without changing matrix consumption per lab.
+- **Planet placement** ([latitude guide](docs/latitude.md), [pizza guide](docs/pizza.md)): use `--latitude` to build away from the equator where the planet's grid narrows, or `--pizza` to build a wedge-shaped blueprint you can tile around a hemisphere (20 slices per hemisphere by default).
 
-```sh
-# 86,400 white matrices/min on one ILS (12 arms, 5,400 labs, 97.2M eff. Hash/min)
-python -m dsp --science --optimize throughput --station ils --max-stations 1 \
-  --research all-no-fog-machines --proliferator 3 --warpers auto --dense
+  ```sh
+  # Fit a factory at 60° N (3,712.5 Processors/min)
+  python -m dsp Processor --optimize throughput --max-stations 1 \
+    --research all-no-fog-machines --proliferator 3 --warpers auto --latitude 60
 
-# All five colored matrices on one ILS (14,400/min each, 16.2M eff. Hash/min, no loose belts)
-python -m dsp --science --matrix blue,red,yellow,purple,green \
-  --optimize throughput --station ils --max-stations 1 \
-  --research all-no-fog-machines --proliferator 3 --warpers auto --dense
-```
+  # One 1/20th northern wedge (56,520 Circuit Boards/min per slice; 1,130,400/min per hemisphere)
+  python -m dsp 'Circuit Board' --pizza --optimize throughput > north.txt
+  ```
 
-### Planet latitude and pizza slices
+- **Research labs** ([science guide](docs/science.md)): use `--science` for Matrix Labs in research mode (consuming matrices to research technologies instead of crafting items), defaulting to white Universe Matrices or any combination of colored matrices via `--matrix`.
 
-Target a signed cursor latitude (`--latitude`, north positive) or plan one repeatable multi-area hemisphere wedge (`--pizza`, default 20 slices per hemisphere covering 18° from the equator to 64.8°).
+  ```sh
+  # 86,400 white matrices/min on one ILS (97.2M hashes/min with Mk.III proliferator)
+  python -m dsp --science --optimize throughput --station ils --max-stations 1 \
+    --research all-no-fog-machines --proliferator 3 --warpers auto --dense
 
-```sh
-# Inspect standard-planet latitude bands
-python -m dsp --list bands
+  # All five colored matrices on one ILS (14,400/min each)
+  python -m dsp --science --matrix blue,red,yellow,purple,green --optimize throughput \
+    --station ils --max-stations 1 --research all-no-fog-machines --proliferator 3 --warpers auto --dense
+  ```
 
-# Single stamp fitted at row +167 (60.12° N, 100 segments) -> 3,712.5 Processors/min
-python -m dsp Processor --optimize throughput --max-stations 1 \
-  --research all-no-fog-machines --proliferator 3 --warpers auto --latitude 60
+- **Refinery feedback loops** ([refinery guide](docs/refinery.md)): pin X-ray Cracking (`58`) or Reformed Refinement (`121`) to build self-recycling refinery loops that export net overflow after a one-time startup seed.
 
-# One 1/20th northern wedge -> 56,520 Boards/min per slice (1,130,400/min per hemisphere)
-python -m dsp 'Circuit Board' --pizza --optimize throughput > north.txt
+  ```sh
+  python -m dsp Hydrogen --recipe Hydrogen=58 --optimize throughput \
+    --station ils --max-stations 1 --research all-no-fog-machines --dense
+  ```
 
-# Generate the southern hemisphere separately rather than rotating the northern paste
-python -m dsp 'Circuit Board' --pizza --hemisphere south --optimize throughput > south.txt
-```
+## Common flags
 
-### Research profiles and seeded refinery loops
+Run `python -m dsp --help` for all options, or `--list items|recipes|equipment|techs|bands` to browse game names and IDs.
 
-Default `--research all` unlocks everything, including Dark Fog machines and maximum upgrades; `all-no-fog-machines` excludes only the three Dark Fog production facilities. Save profiles with `--export-research` and reload them with `--research-file`.
-
-```sh
-# Export a mid-game profile with ILS unlocked and Vertical Construction L1
-python -m dsp --research mid --unlock-tech 1605 --vertical-construction 1 --export-research > save.json
-python -m dsp 'Electromagnetic Matrix' --rate 140 --research-file save.json --format report
-
-# Pin a seeded refinery loop (X-ray Cracking 58 or Reformed Refinement 121) -> 4,440 net Hydrogen/min
-python -m dsp Hydrogen --recipe Hydrogen=58 --optimize throughput \
-  --station ils --max-stations 1 --research all-no-fog-machines --dense
-```
-
-## CLI options
-
-Run `python -m dsp --help` for the complete flag reference, or `--list items|recipes|equipment|techs|bands` to inspect the catalog.
-
-| Flag | Purpose |
+| Flag | What it does |
 | --- | --- |
-| `--rate N` | Target items/min (default `60`; accepts fractions; omit with `--optimize throughput`). |
-| `--optimize MODE` | `buildings` (default), `footprint`, `power`, or `throughput`. |
-| `--inputs LEVEL` | `direct` (default), integer depth `N`, or `raw`. |
-| `--import ITEM`, `--supply ITEM=RATE` | Stop expansion at an item, optionally capping its net input rate (repeatable). |
-| `--recipe ITEM=ID` | Pin a recipe ID, including rare recipes or seeded loops (`58`, `121`). |
-| `--budget N`, `--max-stations N` | Cap total buildings or total ILS/PLS across all repeats and auxiliaries. |
-| `--station MODE`, `--warpers MODE` | Station (`auto`, `ils`, `pls`, `none`) and ILS warper feed (`none`, `auto`, `ils`, `belt`, `box`). |
-| `--proliferator 0..3` | Coat inputs/outputs (`--spray-target`, `--spray-mode`, `--spray-delivery`, `--self-spray`). |
-| `--search MODE`, `--compact` / `--dense` | `joint` (default) or `rows`; optional second-pass array folding. |
-| `--latitude DEG` | Fit and export stamps centered at a signed cursor latitude. |
-| `--pizza`, `--slices N`, `--hemisphere SIDE` | Plan one repeatable wedge (`2`, `4`, `5`, `10`, `20`, `40` per `north`/`south` hemisphere). |
-| `--science`, `--matrix LIST` | Research-mode labs (`--research-speed N`, `--hashes-per-matrix N`). |
-| `--research PRESET`, `--research-file PATH` | Presets (`early`, `mid`, `late`, `all-no-fog-machines`, `all`), overrides, and JSON profiles. |
-| `--combine`, `--format MODE` | Pack rows into one paste; choose `both` (default), `blueprints`, or `report`. |
+| `--rate N` | Target output per minute (default `60`; fractions like `75/2` work; omit for throughput mode). |
+| `--optimize MODE` | Minimize `buildings` (default), `footprint`, or `power`, or maximize `throughput`. |
+| `--inputs LEVEL` | `direct` (final step only, default), a number of steps `N`, or `raw` (down to ores/oil). |
+| `--import ITEM`, `--supply ITEM=RATE` | Import an item instead of crafting it, optionally with a per-minute cap. |
+| `--recipe ITEM=ID` | Force a specific recipe ID (rare recipes, alternate routes, or refinery loops). |
+| `--max-stations N`, `--budget N` | Limit total logistics stations or total buildings across the whole factory. |
+| `--station MODE`, `--warpers MODE` | Station type (`auto`, `ils`, `pls`, `none`) and ILS Space Warper supply (`none`, `auto`, `ils`, `belt`, `box`). |
+| `--proliferator 0..3` | Spray belts with Proliferator Mk.I–III (`--spray-mode`, `--spray-target`, `--spray-delivery`, `--self-spray`). |
+| `--compact`, `--dense` | Fold parallel station arrays toward a square or less empty ground. |
+| `--latitude DEG`, `--pizza` | Build for a specific north/south latitude or as a repeatable planet wedge (`--slices`, `--hemisphere`). |
+| `--science`, `--matrix LIST` | Generate research-mode labs (`--research-speed`, `--hashes-per-matrix`). |
+| `--research PRESET`, `--research-file PATH` | Choose a tech preset or save/load your own JSON profile (`--export-research`, `--unlock-tech`, `--lock-tech`). |
+| `--combine`, `--format MODE` | Pack modules into one blueprint; print `both` (default), `blueprints`, or `report`. |
 
 ## Python API
 
 ```python
-from dsp import RESEARCH, generate, generate_science
+from dsp import RESEARCH, generate
 
 research = RESEARCH["mid"].with_technologies(1605)
 factory = generate("Circuit Board", 120, research=research, inputs="raw", optimize="power")
 print(factory.rate, factory.buildings, factory.power_kw)
 print(factory.combined_blueprint())
-
-stamped = generate("Circuit Board", 120, latitude=-40)
-print(stamped.latitude.row, stamped.latitude.segments, stamped.modules[0].blueprint)
-
-wedge = generate("Circuit Board", optimize="throughput", pizza=True, slices=20, hemisphere="north")
-print(wedge.rate, wedge.hemisphere_rate, wedge.planet_rate, len(wedge.placements))
-print(wedge.combined_blueprint())
-
-sci = generate_science(optimize="throughput", station="ils", max_stations=1,
-                       research="all-no-fog-machines", proliferator=3, warpers="auto", compact="dense")
-print(sci.rate, sci.science.hash_rate, sci.station_flow.delivered)
 ```
 
-Invalid or infeasible requests raise `ValueError`.
+`generate(...)` accepts the same options as the CLI (`optimize`, `max_stations`, `proliferator`, `warpers`, `compact`, `latitude`, `pizza`, etc.). For research-mode labs, use `dsp.generate_science(...)`. Invalid or impossible requests raise `ValueError`.
 
 ## Documentation
 
-- [Parallel production lines](docs/arrays.md) and [folding station arrays](docs/compact.md)
-- [Universe Matrix six-feed arrays](docs/universe.md) and [research-mode labs](docs/science.md)
-- [Planetary latitude bands](docs/latitude.md) and [repeatable pizza slices](docs/pizza.md)
-- [Station-capped allocation](docs/station-allocation.md) and [Space Warper delivery](docs/warpers.md)
-- [Seeded refinery loops](docs/refinery.md), [spatial modules](docs/spatial.md), and [shared direct-transfer groups](docs/shared.md)
-- [Research presets and data sources](docs/research.md), [JSON research profiles](docs/profiles.md), and [blueprint format & notices](docs/blueprint-format.md)
+- [Parallel station arrays](docs/arrays.md) · [Folding arrays (`--compact` / `--dense`)](docs/compact.md)
+- [Universe Matrix arrays](docs/universe.md) · [Research-mode labs (`--science`)](docs/science.md)
+- [Planet latitude bands](docs/latitude.md) · [Repeatable pizza slices](docs/pizza.md)
+- [Station-capped optimization](docs/station-allocation.md) · [Space Warper delivery](docs/warpers.md)
+- [Seeded refinery loops](docs/refinery.md) · [Routed layouts](docs/spatial.md) · [Direct-transfer modules](docs/shared.md)
+- [Research presets & data](docs/research.md) · [JSON research profiles](docs/profiles.md) · [Blueprint format & notices](docs/blueprint-format.md)
 
-## Notes
+## Good to know
 
-- Targets vanilla Dyson Sphere Program `0.10.35.29659`. Offline validation and blueprint decoding are not live in-game paste tests.
-- Connect each module to power, supply requested inputs and proliferator/warper providers, drain surplus co-products, and keep drones/vessels/bots in inventory for station auto-replenishment.
-- Reported kW covers active equipment plus station/distributor standby; variable charging draw (300 MW ILS / 60 MW PLS / 9 MW distributor caps) and vessel travel times are not simulated.
-- Search is bounded (not a proof of global optimality); see [TODOS.md](TODOS.md) for open scope.
+- Targets vanilla Dyson Sphere Program `0.10.35.29659`. Blueprints are checked with offline decoders and geometry checks, not pasted in a live game — check the in-game ghost on flat ground before building.
+- Connect each module to power, supply requested inputs and any proliferator/warper providers, clear surplus byproducts, and keep drones, vessels, and bots in your inventory for auto-replenishment.
+- Power totals include running machines and station standby, not variable station charging or drone/vessel shipping times.
+- The search is fast and bounded, not a mathematical proof of global optimality (see [TODOS.md](TODOS.md)).
 - Run the test suite with `python -m unittest`.
 
 ## License
