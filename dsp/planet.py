@@ -218,3 +218,78 @@ def pizza_spec(slices: int = 20, hemisphere: str = 'north') -> Pizza:
             lo, hi = -hi, -lo
         rings.append(SliceBand(band, band.cells // slices, lo, hi))
     return Pizza(slices, hemisphere, tuple(rings))
+
+
+# High-latitude rings with height >= 10 rows so neither dishes nor stations
+# cross a tropic: Bands 4..7 (65.16° through 82.80°).
+POLAR_BANDS = BANDS[4:8]
+
+
+@dataclass(frozen=True)
+class PolarBand:
+    band: Band
+    min_row: int  # signed and inclusive, always the LOCAL y=0 of this band
+    max_row: int
+
+    @property
+    def index(self) -> int:
+        return self.band.index
+
+    @property
+    def segments(self) -> int:
+        return self.band.segments
+
+    @property
+    def cells(self) -> int:
+        return self.band.cells
+
+    @property
+    def height(self) -> int:
+        return self.max_row - self.min_row + 1
+
+    @property
+    def width(self) -> int:
+        """Full circumference in small build cells around this ring."""
+        return self.band.cells
+
+
+@dataclass(frozen=True)
+class Polar:
+    hemisphere: str
+    bands: tuple[PolarBand, ...]  # equatorward-to-poleward contiguous rings
+
+    @property
+    def min_latitude(self) -> Fraction:
+        """Equatorward edge in unsigned degrees (where the paste cursor sits)."""
+        return self.bands[0].band.first_row * DEGREES_PER_ROW
+
+    @property
+    def max_latitude(self) -> Fraction:
+        """Poleward edge in unsigned degrees."""
+        return self.bands[-1].band.last_row * DEGREES_PER_ROW
+
+    @property
+    def cursor_row(self) -> int:
+        """Signed planet row where the blueprint cursor sits."""
+        root = self.bands[0]
+        return root.min_row if self.hemisphere == 'north' else root.max_row
+
+    @property
+    def cursor_latitude(self) -> Fraction:
+        """Signed degrees of the blueprint paste cursor row."""
+        return self.cursor_row * DEGREES_PER_ROW
+
+
+def polar_spec(hemisphere: str = 'north', start_band: int = 4) -> Polar:
+    """Concentric polar rings from `start_band` (4..7) through Band 7."""
+    if hemisphere not in ('north', 'south'):
+        raise ValueError("hemisphere must be 'north' or 'south'")
+    if type(start_band) is not int or not 4 <= start_band <= 7:
+        raise ValueError('polar start_band must be 4, 5, 6 or 7')
+    rings = []
+    for band in BANDS[start_band:8]:
+        lo, hi = band.first_row, band.last_row
+        if hemisphere == 'south':
+            lo, hi = -hi, -lo
+        rings.append(PolarBand(band, lo, hi))
+    return Polar(hemisphere, tuple(rings))

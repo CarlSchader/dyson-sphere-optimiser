@@ -23,7 +23,9 @@ from .warpers import POLICIES as WARPERS
 
 if TYPE_CHECKING:
     from .compactness import Compaction
+    from .photons import Photons
     from .pizza import Placement
+    from .planet import Polar
     from .science import Science
     from .shared import Part
     from .station_flow import StationFlow
@@ -45,12 +47,13 @@ def _stations(counts: Mapping[int, int]) -> int:
     return counts.get(2103, 0) + counts.get(2104, 0)
 
 
-def _rank_warpers(station: str, objective: str, warpers: str, sector: planet.Pizza | None) -> bool:
-    return sector is None and station == "ils" and objective == "throughput" and warpers == "auto"
+def _rank_warpers(station: str, objective: str, warpers: str, sector: planet.Pizza | None,
+                  polar: planet.Polar | None = None) -> bool:
+    return sector is None and polar is None and station == "ils" and objective == "throughput" and warpers == "auto"
 
 
 def _base_power(counts: Mapping[int, int]) -> int:
-    return sum(_EQUIPMENT[i].kw * n for i, n in counts.items())
+    return sum(_EQUIPMENT[i].kw * n for i, n in counts.items() if i in _EQUIPMENT)
 
 
 def _delivered(stage: Stage, delivery: str | None) -> Stage:
@@ -101,7 +104,7 @@ class Module:
     @property
     def blueprint(self) -> str:
         if self.segments is None:
-            raise ValueError("pizza modules require the complete wedge; use result.combined_blueprint()")
+            raise ValueError("multi-area pizza and polar modules require the full paste; use result.combined_blueprint()")
         name = f"{ITEMS[self.icon]} factory" if self.parts else f"{self.stage.recipe.name} x{self.count}"
         return encode(self.row.buildings, name, self.icon, segments=self.segments)
 
@@ -127,6 +130,8 @@ class Result:
     pizza: planet.Pizza | None = None
     placements: tuple[Placement, ...] = ()
     science: Science | None = None
+    photons: Photons | None = None
+    polar: Polar | None = None
 
     @property
     def hemisphere_rate(self) -> Fraction | None:
@@ -168,7 +173,7 @@ class Result:
     @property
     def rank_warpers(self) -> bool:
         """Whether automatic tank inlets contribute to the throughput tie-break."""
-        return _rank_warpers(self.station, self.optimize, self.warpers, self.pizza)
+        return _rank_warpers(self.station, self.optimize, self.warpers, self.pizza, self.polar)
 
     @property
     def station_flow(self) -> StationFlow:
@@ -238,14 +243,21 @@ class Result:
         return buildings
 
     def combined_blueprint(self) -> str:
-        """Pack one station factory, or export the complete multi-area pizza slice."""
-        label = self.modules[0].stage.recipe.name if self.science is not None else ITEMS[self.product]
+        """Pack one station factory, or export a multi-area pizza or polar blueprint."""
+        label = (self.modules[0].stage.recipe.name
+                 if self.science is not None or self.photons is not None else ITEMS[self.product])
         if self.pizza is not None:
             from .codec import encode_slice
 
             stamps = [(p.band, p.x, p.y, p.row.buildings) for p in self.placements]
             title = f"{label} 1/{self.pizza.slices} {self.pizza.hemisphere}"
             return encode_slice(self.pizza, stamps, title, self.product)
+        if self.polar is not None:
+            from .codec import encode_polar
+
+            stamps = [(p.band, p.x, p.y, p.row.buildings) for p in self.placements]
+            title = f"{label} {self.polar.hemisphere} polar"
+            return encode_polar(self.polar, stamps, title, self.product)
         segments = self.latitude.segments if self.latitude else 200
         return encode(self._packed_buildings(), label, self.product, segments=segments)
 
@@ -359,6 +371,7 @@ class _Layouts:
     startup: str
     latitude: planet.Latitude | None
     sector: planet.Pizza | None
+    lenses: str | None = None
     pizza_cache: object | None = None
     cache: dict[tuple, Family] = field(default_factory=dict)
 
@@ -373,6 +386,9 @@ class _Layouts:
     def _sorters(self, stage: Stage) -> list[Machine]:
         """Only prune when another sorter matches or beats every relevant rate."""
         available = self.equipment["sorter"]
+        if (stage.recipe.kind == "receiver" and self.lenses == "none"
+                and (stage.spray is None or (stage.spray.delivery != "box" and not stage.spray.self_spray))):
+            return available[:1]
         # The refinery's internal arm lifts cargo from its own discharge,
         # not the station. Ordinary open-lane dominance doesn't apply.
         if self.objective == "power" or stage.feedback:
@@ -392,6 +408,16 @@ class _Layouts:
     def _estimates(self, stage, machine, sorter, count):
         args = stage.recipe, machine, self.belt, sorter, self.station, count
         kwargs = dict(spray=stage.spray, upgrades=self.upgrades)
+        if stage.recipe.kind == "receiver":
+            from . import photons
+
+            pitches = (8, 9, 10) if self.latitude is not None or self.sector is not None else (8,)
+            for pitch in pitches:
+                yield pitch, (), photons.row_estimate(
+                    stage.recipe, self.belt, sorter, self.station, count,
+                    lenses=self.lenses, spray=stage.spray, upgrades=self.upgrades, pitch=pitch,
+                )
+            return
         if stage.recipe.id == 0:
             from . import science
 
@@ -455,6 +481,14 @@ class _Layouts:
             row = tile.shared.row
         elif tile.array is not None:
             row = tile.array.row()
+        elif terminal.recipe.kind == "receiver":
+            from . import photons
+
+            row = photons.row(
+                terminal.recipe, self.belt, tile.sorter, self.station, tile.count,
+                lenses=self.lenses, spray=terminal.spray, upgrades=self.upgrades,
+                pitch=tile.variant or 8,
+            )
         elif tile.variant is not None:
             from . import spatial
 
@@ -578,6 +612,22 @@ class _Layouts:
         for count in range(1, layout.MAX_COUNT + 1):
             for variant, layers, row in self._estimates(stage, machine, sorter, count):
                 yield count, variant, layers, row, None
+        if multi and stage.recipe.kind == "receiver":
+            from . import photon_arrays
+
+            limit = min((cap for cap in (self.limit, self.building_budget) if cap is not None), default=None)
+            for service, fallback in self._science_array_services(stage):
+                rows = photon_arrays.candidates(
+                    stage.recipe, self.belt, sorter, self.station,
+                    lenses=self.lenses, spray=stage.spray, upgrades=self.upgrades,
+                    warpers=service, box_fallback=fallback, limit=limit,
+                    centered=self.latitude is not None or self.sector is not None,
+                )
+                for array in rows:
+                    if self.latitude is not None and not array.may_fit(self.latitude):
+                        continue
+                    yield array.count, None, (), array.estimate, array
+            return
         if multi and stage.recipe.id == 0:
             from . import science_arrays
 
@@ -669,22 +719,31 @@ class _Layouts:
 
     def _proposals(self, stage: Stage):
         recipe = stage.recipe
-        if recipe.kind not in self.equipment:
-            raise ValueError(f"{recipe.name}: no unlocked {recipe.kind} available")
+        if recipe.kind == "receiver":
+            from .photons import RAY_RECEIVER
+
+            machines = [RAY_RECEIVER]
+        else:
+            if recipe.kind not in self.equipment:
+                raise ValueError(f"{recipe.name}: no unlocked {recipe.kind} available")
+            machines = self.equipment[recipe.kind]
         if self.info.method == "joint" and recipe.id == 75 and self.max_stations == 1:
             raise ValueError("Universe Matrix needs at least two production stations for its seven cargo types")
         for source in self._sources((stage,)):
             trial = _delivered(stage, source)
             spray = trial.spray
             sorters = self._sorters(trial)
-            for machine in self.equipment[recipe.kind]:
+            for machine in machines:
                 for sorter in sorters:
                     for count, variant, layers, row, array in self._single_tiles(trial, machine, sorter):
                         power = _base_power(row.counts)
                         if spray:
                             power += machine.kw * row.counts[machine.id] * (spray.power_factor - 1)
+                            # Ray Receiver port 0 emits unstacked 1-high photons (90 kW/coater).
+                            out_sorter = MACHINES[2011] if recipe.kind == "receiver" else None
                             power += self.upgrades.spray_power_extra(
-                                row.counts, self.station, spray, sorter=sorter, output_coaters=row.output_coaters,
+                                row.counts, self.station, spray, sorter=sorter,
+                                output_coaters=row.output_coaters, output_sorter=out_sorter,
                             )
                         stations = _stations(row.counts)
                         tile = Tile(machine, sorter, count, row.capacity, sum(row.counts.values()),
@@ -696,7 +755,7 @@ class _Layouts:
                             self.info.refineries += 1
                         elif array is not None:
                             self.info.arrays += 1
-                        elif variant is None:
+                        elif variant is None or recipe.kind == "receiver":
                             self.info.rows += 1
                         else:
                             self.info.spatial += 1
@@ -997,7 +1056,7 @@ def _build(product: int, rate: Fraction, solution: Choice, unit: Plan, layouts: 
                 segments = layouts.latitude.segments
         parts = tile.shared.stages if tile.shared is not None else ()
         design = ("refinery" if stage.feedback else "shared" if parts else "array" if tile.array is not None
-                  else "spatial" if tile.variant is not None else "row")
+                  else "row" if stage.recipe.kind == "receiver" else "spatial" if tile.variant is not None else "row")
         if (len(row.buildings) != tile.buildings or row.capacity != tile.capacity
                 or (not layouts.sector and row.width * row.height != tile.footprint)
                 or _stations(row.counts) != tile.stations):
@@ -1046,6 +1105,8 @@ def generate(
     pizza: bool = False,
     slices: int | None = None,
     hemisphere: str | None = None,
+    lenses: str = "auto",
+    polar: bool = False,
 ) -> Result:
     """Generate blueprints for `rate` products/min (default 60).
 
@@ -1083,14 +1144,22 @@ def generate(
     """
     if type(pizza) is not bool:
         raise ValueError("pizza must be a boolean")
-    if not pizza and (slices is not None or hemisphere is not None):
-        raise ValueError("slices and hemisphere require --pizza")
-    if pizza and latitude is not None:
-        raise ValueError("choose either --latitude or --pizza")
+    if type(polar) is not bool:
+        raise ValueError("polar must be a boolean")
+    if sum((latitude is not None, pizza, polar)) > 1:
+        raise ValueError("choose at most one of --latitude, --pizza or --polar")
+    if not pizza and slices is not None:
+        raise ValueError("slices require --pizza")
+    if not (pizza or polar) and hemisphere is not None:
+        raise ValueError("hemisphere requires --pizza or --polar")
     if pizza and compact:
         raise ValueError("--pizza uses its own packing; omit --compact or --dense")
+    if polar and compact:
+        raise ValueError("--polar uses its own concentric ring packing; omit --compact or --dense")
     if pizza and (spray_delivery == "belt" or warpers == "belt" or startup == "belt"):
         raise ValueError("pizza slices require station-connected production with no exposed service belts")
+    if polar and (spray_delivery == "belt" or warpers == "belt" or startup == "belt"):
+        raise ValueError("polar rings require station-connected layouts with no exposed service belts")
     center = planet.latitude(latitude) if latitude is not None else None
     sector = planet.pizza_spec(20 if slices is None else slices,
                                "north" if hemisphere is None else hemisphere) if pizza else None
@@ -1121,7 +1190,9 @@ def generate(
         raise ValueError(f"{station.upper()} is locked by research")
     if pizza and station == "none":
         raise ValueError("--pizza requires unlocked ILS or PLS production stations")
-    if pizza and research.limit is not None:
+    if polar and station == "none":
+        raise ValueError("--polar requires unlocked ILS or PLS stations")
+    if (pizza or polar) and research.limit is not None:
         budget = research.limit if budget is None else min(budget, research.limit)
     if max_stations is not None and station == "none":
         raise ValueError("a station limit requires ILS or PLS production, not belt-only output")
@@ -1131,6 +1202,21 @@ def generate(
         raise ValueError("box warper delivery requires Depot Mk.I and Logistics Distributor research")
     belt = max(equipment["belt"], key=lambda m: m.speed)
     product = item_id(product)
+    if product == 1208:
+        return _generate_photons(
+            rate, research=research, lenses=lenses, inputs=inputs, imports=imports,
+            supply=supply, recipes=recipes, startup=startup, station=station,
+            optimize=optimize, budget=budget, max_stations=max_stations, warpers=warpers,
+            equipment=equipment, belt=belt, max_lab_height=max_lab_height,
+            proliferator=proliferator, spray_target=spray_target, spray_mode=spray_mode,
+            spray_delivery=spray_delivery, spray_recipes=spray_recipes, self_spray=self_spray,
+            search=search, search_budget=search_budget, compact=compact,
+            center=center, sector=sector, polar=polar, hemisphere=hemisphere,
+        )
+    if lenses != "auto":
+        raise ValueError("--lenses applies only to Critical Photon generation")
+    if polar:
+        raise ValueError("--polar applies only to Critical Photon generation")
     supplies = {i: _rate(v) for i, v in _by_id(supply).items()}
     if optimize == "throughput":
         if rate is not None:
@@ -1376,6 +1462,192 @@ def generate_science(
             raise ValueError("station connections cannot sustain the selected research rate within the cap")
         if station != "none" and flow.delivered != rate:
             raise ValueError("station feeds cannot sustain the selected research rate")
+        if joint:
+            manual = sum(h.repeat for h in flow.hubs if h.warpers == "belt")
+            if manual + choice.feeds.exposed != choice.open_inlets:
+                raise ValueError("automatic tank connections differ from the selected service counts")
+        if warpers != "none":
+            for hub in flow.hubs:
+                if hub.kind == "ils" and (hub.warpers == "none" or warpers not in ("auto", hub.warpers)):
+                    raise ValueError("a placed ILS is missing the requested warper service")
+    return result
+
+
+def _photon_plans(lenses: str, policy: SprayPolicy, research: Research, info: SearchInfo) -> Iterable[Plan]:
+    """Yield unit (1 Critical Photon/min) plans for Ray Receiver generation."""
+    from . import photons
+
+    if not policy.tier:
+        candidates = (None,)
+    elif lenses == "none":
+        if policy.target == "auto":
+            candidates = (None,)
+        else:
+            candidates = (Spray(policy.tier, "off", policy.delivery, policy.self_spray, target="outputs"),)
+    elif policy.target == "outputs":
+        candidates = (Spray(policy.tier, "off", policy.delivery, policy.self_spray, target="outputs"),)
+    elif policy.target == "auto":
+        candidates = (Spray(policy.tier, "speed", policy.delivery, policy.self_spray, target="inputs"), None)
+    else:
+        candidates = (Spray(policy.tier, "speed", policy.delivery, policy.self_spray, target=policy.target),)
+
+    info.graphs = 1
+    for spray in candidates:
+        if info.evaluated >= info.budget:
+            info.truncated = True
+            return
+        info.evaluated += 1
+        recipe = photons.photon_recipe(lenses, spray)
+        if spray is not None:
+            validate_spray(recipe, spray, research)
+        cycles = Fraction(1, recipe.outputs[1208])
+        stage = Stage(recipe, cycles, spray)
+        imports = {i: n * cycles for i, n in recipe.inputs.items()}
+        if spray is not None and (cans := stage.spray_rate):
+            imports[spray.item] = imports.get(spray.item, Fraction(0)) + cans
+        yield Plan((stage,), imports, {}, (0,))
+
+
+def _generate_photons(
+    rate: Rate | None, *, research: Research, lenses: str, inputs: str | int,
+    imports: Iterable[Item] | Item, supply: Mapping[Item, Rate] | None,
+    recipes: Mapping[Item, int] | None, startup: str, station: str, optimize: str,
+    budget: int | None, max_stations: int | None, warpers: str,
+    equipment: dict[str, list[Machine]], belt: Machine, max_lab_height: int,
+    proliferator: int, spray_target: str, spray_mode: str, spray_delivery: str,
+    spray_recipes: Iterable[int] | int, self_spray: bool, search: str, search_budget: int,
+    compact: bool | str, center: planet.Latitude | None, sector: planet.Pizza | None,
+    polar: bool, hemisphere: str | None,
+) -> Result:
+    """Generate Ray Receiver Critical Photon blueprints (equatorial, latitude, pizza, or polar)."""
+    from . import photons
+
+    if inputs != "direct" or tuple(_ids(imports)) or _by_id(recipes) or startup != "manual":
+        raise ValueError("Critical Photon generation uses Ray Receivers and imports lenses externally")
+    if spray_recipes:
+        raise ValueError("Critical Photon generation does not use crafting recipe IDs; omit --spray-recipe")
+    lens_mode = photons.resolve_lenses(lenses, research)
+    if lens_mode != "none" and spray_mode == "extra":
+        raise ValueError("ray receiver lenses use speedup proliferation only, not extra products")
+    if lens_mode == "none" and spray_target == "inputs":
+        raise ValueError("lens-free ray receivers have no lens input to coat")
+
+    supplies = {i: _rate(v) for i, v in _by_id(supply).items()}
+    if optimize == "throughput":
+        if rate is not None:
+            raise ValueError("omit the target rate when optimizing throughput")
+        if budget is None and not supplies and max_stations is None and not sector and not polar:
+            raise ValueError("throughput needs a station limit, building budget, supply rate, pizza or polar mode")
+        requested = None
+    else:
+        requested = _rate(60 if rate is None else rate)
+
+    policy = SprayPolicy.resolve(proliferator, spray_mode, spray_delivery, (),
+                                 self_spray, station, spray_target)
+    info = SearchInfo(search, search_budget)
+
+    if polar:
+        from . import polar as polar_mod
+
+        auto_sources = spray_delivery == "auto"
+        plan = polar_mod.solve(
+            lens_mode, research, belt, equipment["sorter"], station,
+            hemisphere="north" if hemisphere is None else hemisphere,
+            requested=requested, supplies=supplies, budget=budget,
+            max_stations=max_stations, objective=optimize,
+            spray_policy=policy, warpers=warpers,
+            auto_sources=auto_sources, auto_warpers=False,
+        )
+        stage = plan.stage
+        info.graphs = info.evaluated = info.feasible = 1
+        info.selected_modes = {0: stage.spray} if stage.spray else {}
+        ext = {i: n * stage.cycles for i, n in stage.inputs.items()}
+        if stage.spray is not None and (cans := stage.spray_rate):
+            ext[stage.spray.item] = ext.get(stage.spray.item, Fraction(0)) + cans
+        actual = Plan((stage,), ext, {}, (0,))
+        total_cap = sum(r.row.capacity for r in plan.rings)
+        modules = []
+        for ring in plan.rings:
+            ring_cycles = stage.cycles * (ring.row.capacity / total_cap)
+            ring_spray = _delivered(stage, ring.delivery).spray
+            ring_stage = Stage(stage.recipe, ring_cycles, ring_spray)
+            ring_power = _base_power(ring.row.counts)
+            if ring_spray and ring_spray.needs_supply(stage.recipe):
+                ring_power += research.upgrades.spray_power_extra(
+                    ring.row.counts, station, ring_spray, sorter=ring.sorter,
+                    output_coaters=ring.row.output_coaters, output_sorter=MACHINES[2011],
+                )
+            modules.append(Module(
+                (ring_stage,), photons.RAY_RECEIVER, belt, ring.sorter,
+                ring.receivers, 1, ring.row, 1208, ring_power, "polar",
+                array_lines=ring.arms, segments=None,
+            ))
+        if auto_sources and stage.spray is not None:
+            sources = {m.stage.spray.delivery for m in modules if m.stage.spray_rate}
+            if sources:
+                policy = replace(policy, delivery=sources.pop() if len(sources) == 1 else "auto")
+        feeds = plan.auto_feeds if plan.auto_feeds and plan.auto_feeds.total else None
+        receivers = sum(m.count for m in modules)
+        rate_per, mw_per = photons.receiver_rate(lens_mode, stage.spray)
+        lens_item = photons.LENS_ITEMS.get(lens_mode)
+        lens_rate = Fraction(0) if lens_item is None else stage.cycles
+        meta = photons.Photons(lens_mode, lens_item, receivers, rate_per, mw_per,
+                               mw_per * receivers, lens_rate)
+        result = Result(1208, plan.rate, research, station, optimize, actual, tuple(modules),
+                        policy, info, max_lab_height, max_stations, warpers, startup="manual",
+                        auto_feeds=feeds, placements=plan.rings, photons=meta, polar=plan.spec)
+        if budget is not None and result.buildings > budget:
+            raise ValueError("polar rings exceed the building or research limit")
+        if any(m.row.ports for m in modules):
+            raise ValueError("polar rings cannot contain exposed service belts")
+        flow = result.station_flow
+        if (max_stations is not None and flow.stations > max_stations) or flow.returned != plan.rate:
+            raise ValueError("polar station connections cannot sustain the selected photon rate within the cap")
+        if warpers != "none":
+            for hub in flow.hubs:
+                if hub.kind == "ils" and (hub.warpers == "none" or warpers not in ("auto", hub.warpers)):
+                    raise ValueError("a placed polar ILS is missing the requested warper service")
+        return result
+
+    plans = _photon_plans(lens_mode, policy, research, info)
+    joint = _rank_warpers(station, optimize, warpers, sector)
+    auto_sources = (max_stations is not None or sector is not None or joint) and spray_delivery == "auto"
+    layouts = _Layouts(equipment, belt, station, research, optimize, info, max_lab_height,
+                       max_stations, warpers, auto_sources, joint, budget, "manual",
+                       center, sector, lenses=lens_mode)
+    rate, choice, unit, placements = _select(plans, requested, supplies, budget, layouts)
+    actual, modules = _build(1208, rate, choice, unit, layouts, placements)
+    info.selected_modes = {s.recipe.id: s.spray for s in actual.stages if s.spray}
+    if layouts.auto_sources and info.selected_modes:
+        sources = {s.spray.delivery for s in actual.stages if s.spray_rate}
+        if sources:
+            policy = replace(policy, delivery=sources.pop() if len(sources) == 1 else "auto")
+    feeds = choice.feeds if choice.feeds.total else None
+    if feeds and joint and max_stations is None:
+        feeds = sum((t.auto_feeds.repeated(n) for t, n in choice.runs), NO_FEEDS)
+    stage = actual.stages[0]
+    receivers = sum(m.count * m.repeat for m in modules)
+    rate_per, mw_per = photons.receiver_rate(lens_mode, stage.spray)
+    lens_item = photons.LENS_ITEMS.get(lens_mode)
+    lens_rate = Fraction(0) if lens_item is None else stage.cycles
+    meta = photons.Photons(lens_mode, lens_item, receivers, rate_per, mw_per,
+                           mw_per * receivers, lens_rate)
+    result = Result(1208, rate, research, station, optimize, actual, modules, policy, info,
+                    max_lab_height, max_stations, warpers, startup="manual", auto_feeds=feeds,
+                    latitude=center, pizza=sector, placements=placements, photons=meta)
+    if compact:
+        from .compactness import refine
+
+        result = refine(result, choice, budget, dense=compact == "dense")
+    if sector is not None and (not placements or (budget is not None and result.buildings > budget)):
+        raise ValueError("pizza placements exceed the per-slice building or research limit")
+    if max_stations is not None or warpers != "none" or sector is not None:
+        flow = result.station_flow
+        if (max_stations is not None or sector is not None) and (
+            (max_stations is not None and flow.stations > max_stations)
+            or flow.returned != rate or flow.stations != choice.stations
+        ):
+            raise ValueError("station connections cannot sustain the selected photon rate within the cap")
         if joint:
             manual = sum(h.repeat for h in flow.hubs if h.warpers == "belt")
             if manual + choice.feeds.exposed != choice.open_inlets:

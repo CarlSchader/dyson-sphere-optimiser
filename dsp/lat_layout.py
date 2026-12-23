@@ -20,7 +20,7 @@ from .planet import Latitude, SliceBand, scale_x
 CellBounds = tuple[int, int, int, int]
 Hub = tuple[int, float, float, int]  # item, longitude cell from west, signed row, segments
 _ANGLE = tau / 1000
-_PORTS = (2103, 2104, 2020)
+_PORTS = (2103, 2104, 2020, 2208)
 _BELTS = (2001, 2002, 2003)
 _SORTERS = (2011, 2012, 2013, 2014)
 # Placement probes may visit one source for many candidate origins. Do not
@@ -79,7 +79,7 @@ def _attached(base, x, y, origin_y, segments):
 
 
 def _ports(original, bs, origin_y, segments):
-    """Locate both fitted belt nodes from actual port links, not proximity."""
+    """Locate fitted belt mouths from actual port links, not proximity."""
     previous = {b.output: i for i, b in enumerate(bs) if b.item in _BELTS and b.output >= 0}
     mouths = {}
     for i, b in enumerate(original):
@@ -90,6 +90,15 @@ def _ports(original, bs, origin_y, segments):
         elif b.output >= 0 and bs[b.output].item in _PORTS:
             owner, second = b.output, previous.get(i, -1)
         else:
+            continue
+        if bs[owner].item == 2208:
+            # A Ray Receiver has a one-node fractional mouth; the adjoining
+            # grid belt stays on its cell and inherits only the port exemption.
+            p = original[i]
+            bs[i].x, bs[i].y = _attached(original[owner], p.x, p.y, origin_y, segments)
+            mouths[i] = owner
+            if second >= 0 and bs[second].item in _BELTS:
+                mouths[second] = owner
             continue
         if second < 0 or bs[second].item not in _BELTS:
             raise ValueError("port needs a complete two-node belt mouth")
@@ -185,7 +194,7 @@ def may_fit_centered(estimate: Estimate, latitude: Latitude) -> bool:
     # centre: its wire extent is not the full ground footprint. A three-cell
     # hull on both sides of one record forces at least *one* occupied cell
     # beyond the selection midpoint in both directions, not necessarily three.
-    radius = int(2103 in estimate.counts or 2104 in estimate.counts)
+    radius = int(bool(estimate.counts.keys() & {2103, 2104, 2208}))
     return latitude.min_row + radius <= latitude.row <= latitude.max_row - radius
 
 

@@ -9,7 +9,7 @@ import struct
 from typing import NamedTuple
 from urllib.parse import quote
 
-from .planet import BANDS, Pizza, pizza_spec
+from .planet import BANDS, Pizza, Polar, pizza_spec, polar_spec
 
 
 @dataclass(slots=True)
@@ -242,3 +242,43 @@ def encode_slice(spec: Pizza, placements: Iterable[_Stamp], title: str, icon: in
         root = len(areas) - 1
     cursor = (0, areas[root].height - 1 if spec.hemisphere == 'south' else 0)
     return _encode(areas, root, cursor, _slice_stamps(spec, placements), title, icon, description)
+
+
+def _polar_stamps(spec: Polar, placements: Iterable[_Stamp]) -> Iterable[_Stamp]:
+    north = spec.hemisphere == 'north'
+    for index, dx, dy, buildings in placements:
+        if type(index) is not int or not 0 <= index < len(spec.bands):
+            raise ValueError('invalid polar band index')
+        if type(dx) is not int or type(dy) is not int:
+            raise ValueError('polar offsets must be whole grid cells')
+        if not isinstance(buildings, Sequence) or isinstance(buildings, (str, bytes)):
+            raise ValueError('polar stamp must be a sequence of buildings')
+        if not buildings:
+            continue
+        band = spec.bands[index]
+        left, bottom, right, top = _extents(buildings)
+        if not (0 <= left + dx and right + dx <= band.cells - 1
+                and 0 <= bottom + dy and top + dy <= band.height - 1):
+            raise ValueError(f'building or endpoint outside polar band {band.index}')
+        wire_index = index if north else len(spec.bands) - 1 - index
+        yield wire_index, dx, dy, buildings
+
+
+def encode_polar(spec: Polar, placements: Iterable[_Stamp], title: str, icon: int,
+                 description: str = '') -> str:
+    """Encode concentric polar rings anchored on the root band's equatorward edge.
+
+    Each placement is (equatorward-first index into spec.bands, x, y, buildings).
+    All building coordinates must stay within [0, cells - 1] x [0, height - 1],
+    with no belt wrapping across the meridian seam.
+    """
+    if (not isinstance(spec, Polar) or not spec.bands
+            or spec != polar_spec(spec.hemisphere, spec.bands[0].index)):
+        raise ValueError('expected a standard polar ring specification')
+    areas = [_Area(b.segments, b.cells, b.height) for b in spec.bands]
+    root = 0
+    if spec.hemisphere == 'south':
+        areas.reverse()
+        root = len(areas) - 1
+    cursor = (0, areas[root].height - 1 if spec.hemisphere == 'south' else 0)
+    return _encode(areas, root, cursor, _polar_stamps(spec, placements), title, icon, description)

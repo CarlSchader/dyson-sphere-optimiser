@@ -115,6 +115,10 @@ def _research_lab(b) -> bool:
     return b.item in (2901, 2902) and not b.recipe and bool(b.params) and b.params[0] == 2
 
 
+def _photon_receiver(b) -> bool:
+    return b.item == 2208 and b.params == (1208,)
+
+
 def _hubs(index, module, product, upgrades, matrices=(), feeds=None):
     bs = module.row.buildings
     hubs = {i: b for i, b in enumerate(bs) if b.item in _HUBS}
@@ -128,6 +132,8 @@ def _hubs(index, module, product, upgrades, matrices=(), feeds=None):
     sources = defaultdict(list)
     pickups = defaultdict(set)
     split_in, split_out = defaultdict(list), defaultdict(list)
+    receiver_in, receiver_out = set(), set()
+    belt_sorters = []
     for i, b in enumerate(bs):
         if i in belts:
             if b.output in belts:
@@ -136,15 +142,22 @@ def _hubs(index, module, product, upgrades, matrices=(), feeds=None):
                 contacts[b.input].append((b.input_from_slot, i, True))
             elif b.input >= 0 and bs[b.input].item == _SPLITTER:
                 split_out[b.input].append(i)
+            elif b.input >= 0 and _photon_receiver(bs[b.input]):
+                receiver_out.add(i)
             if b.output in hubs:
                 contacts[b.output].append((b.output_to_slot, i, False))
             elif b.output >= 0 and bs[b.output].item == _SPLITTER:
                 split_in[b.output].append(i)
+            elif b.output >= 0 and _photon_receiver(bs[b.output]):
+                receiver_in.add(i)
+                pickups[i].add(b.output)
         elif b.item in MACHINES and MACHINES[b.item].kind == "sorter":
             if b.output in belts:
                 sources[b.output].append(b)
             if b.input in belts and (bs[b.output].recipe or _research_lab(bs[b.output])):
                 pickups[b.input].add(b.output)
+            elif b.input in belts and b.output in belts:
+                belt_sorters.append(b)
 
     def chain(start, outgoing):
         path = set()
@@ -155,6 +168,15 @@ def _hubs(index, module, product, upgrades, matrices=(), feeds=None):
                 path.add(i)
                 todo.extend([bs[i].output] if outgoing else previous.get(i, ()))
         return path
+
+    if receiver_in:
+        # Recognize lens trunks feeding Ray Receiver port-1 stubs via belt sorters.
+        stubs = set()
+        for entry in receiver_in:
+            stubs.update(chain(entry, False))
+        for b in belt_sorters:
+            if b.output in stubs:
+                pickups[b.input].add(b.output)
 
     loop = module.stage.feedback
     overflow = _overflows(bs, split_in, split_out, chain, sources, pickups)
@@ -204,6 +226,12 @@ def _hubs(index, module, product, upgrades, matrices=(), feeds=None):
                         and all(bs[s.input].recipe == module.stage.recipe.id for s in producers)):
                     role = "product"
                     capacity = 60 * stack * min(MACHINES[bs[j].item].speed for j in path)
+            elif any(j in receiver_out for j in path):
+                item = 1208
+                stack = 1  # Ray Receiver port 0 emits unstacked Critical Photons
+                if product == 1208 and (1208, "supply") in storage and params[192 + 4 * slot] == 2:
+                    role = "product"
+                    capacity = 60 * min(MACHINES[bs[j].item].speed for j in path)
             elif item == _WARPER and kind == "ils":
                 role = "warper"
                 warpers = "box" if any(bs[s.input].item == 2101 for s in arms) else "belt"

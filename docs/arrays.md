@@ -127,6 +127,10 @@ modeled.
   matrix belts into research-mode Matrix Labs (`recipe=0, params=(2, 0)`)
   with zero output belts, supporting up to 12 arms on one ILS for white
   science and up to 2 arms for all five colored matrices.
+- [Critical Photon arrays](photons.md) (`Critical Photon`) place facing
+  pairs or single rows of Ray Receivers (`2208`, `params=(1208,)`) T-merging
+  unstacked port-0 photon taps into shared return belts, with optional
+  shared lens trunks and concentric `--polar` rings across Bands 4–7.
 - Material permutations are compared for the actual local sorter reaches,
   directions, [stack levels](research.md) and adjusted quantities. A
   shared belt is charged once across the full arm. Duplicated outer belts

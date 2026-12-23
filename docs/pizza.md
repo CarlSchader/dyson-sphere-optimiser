@@ -28,7 +28,7 @@ python -m dsp 'Iron Ingot' --pizza --slices 40 --station pls --optimize throughp
 | **20** | **18°** | **50 / 40 / 30 / 25** | **64.8°** |
 | 40 | 9° | 25 / 20 / 15 | 55.8° |
 
-The first ring has 200 native longitude **segments**, or 1,000 small build cells around the whole parallel. The next rings have 160, 120 and 100 segments. Ring heights are 80, 50, 25 and 25 rows. Forty copies stop at the third ring: a 12.5-cell fourth-ring pitch cannot repeat on integer grid points. The poles are not included. The [grid model](latitude.md) and [native area record conventions](blueprint-format.md#latitude-and-multi-area-pizza-slices) give the exact geometry.
+The first ring has 200 native longitude **segments**, or 1,000 small build cells around the whole parallel. The next rings have 160, 120 and 100 segments. Ring heights are 80, 50, 25 and 25 rows. Forty copies stop at the third ring: a 12.5-cell fourth-ring pitch cannot repeat on integer grid points. The poles are not included; for concentric polar-ring Critical Photon farms across Bands 4–7, see [`--polar`](photons.md). The [grid model](latitude.md) and [native area record conventions](blueprint-format.md#latitude-and-multi-area-pizza-slices) give the exact geometry.
 
 ## Reading the result
 

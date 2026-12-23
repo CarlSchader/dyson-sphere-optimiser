@@ -191,7 +191,7 @@ def _obstacles(buildings, hub):
     """Conservative keepouts near the ILS, independent of the length of a row."""
     blocked, poles = set(), []
     for b in buildings:
-        if b.item == 2201:
+        if b.item in (2201, 2208):
             poles.append((b.x, b.y))
         # The longest approach needs seven cells and the largest host extends
         # five from its center. No distant production hardware can obstruct it.
@@ -207,8 +207,8 @@ def _obstacles(buildings, hub):
         if 2000 < b.item < 2010 or b.item == 2201:
             blocked.add((x, y))
             continue
-        kind = MACHINES[b.item].kind if b.item in MACHINES else 'auxiliary'
-        radius = {'ils': 3, 'pls': 3, 'chemical': 4, 'refinery': 4,
+        kind = 'receiver' if b.item == 2208 else (MACHINES[b.item].kind if b.item in MACHINES else 'auxiliary')
+        radius = {'ils': 3, 'pls': 3, 'chemical': 4, 'refinery': 4, 'receiver': 4,
                   'collider': 5, 'lab': 2, 'auxiliary': 2}.get(kind, 1)
         blocked.update(product(range(x - radius, x + radius + 1), range(y - radius, y + radius + 1)))
     return blocked, poles

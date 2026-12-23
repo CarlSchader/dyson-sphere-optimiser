@@ -67,11 +67,11 @@ _BOXES = {
     "assembler": _SMALL, "smelter": _SMALL, "box": _SMALL,
     # The flat splitter's cross reaches 1.19 m, less than one grid cell.
     "splitter": ((0, 0, 0, 0),),
-    "ils": _HUB, "pls": _HUB, "lab": ((-2, 2, -2, 2),),
+    "ils": _HUB, "pls": _HUB, "receiver": _HUB, "lab": ((-2, 2, -2, 2),),
     "coater": ((0, 0, -1, 1),), "refinery": ((-1, 1, -3, 2),),
     "chemical": ((-3, -1, -1, 1), (-2, 3, -1, 2)), "collider": ((-4, 3, -2, 2),),
 }
-_KINDS = {i: m.kind for i, m in (MACHINES | AUX_MACHINES).items()}
+_KINDS = {i: m.kind for i, m in (MACHINES | AUX_MACHINES).items()} | {2208: "receiver"}
 
 
 @lru_cache(maxsize=64)

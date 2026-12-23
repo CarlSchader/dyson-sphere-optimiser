@@ -84,6 +84,14 @@ start at local Y 1. The southern root starts on planet row −80 and its cursor
 is at local Y 80. A full 20-slice sector selects 51 × 181 positions, including
 these shared boundaries. The 40-slice variant stops after the third band.
 
+For [concentric polar rings](photons.md) (`--polar`), `encode_polar` uses the
+same south-to-north area-table convention over contiguous Bands 4–7 (segments
+`80, 60, 40, 32`, full circumferences `400, 300, 200, 160`, heights `15, 15,
+10, 10`). The equatorward-most included ring is the root area, with cursor at
+`(0, 0)` in the north or `(0, height − 1)` in the south, and every building
+stays strictly within `[0, cells − 1] × [0, height − 1]` with zero
+wrap-around belt edges.
+
 The area fields follow the [published binary format](https://github.com/dsp-workshop/blueprint/blob/main/docs/format.md).
 Header and anchor conventions were checked against the
 [1/20 boundary template](https://www.dysonsphereblueprints.com/blueprints/factory-pizza-pie-1-20th-boundary-template),

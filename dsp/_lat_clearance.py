@@ -11,12 +11,16 @@ from math import ceil, floor, hypot
 from .catalog import AUX_MACHINES, MACHINES
 from .planet import CELL_METRES, scale_range
 
-_KINDS = {i: m.kind for i, m in (MACHINES | AUX_MACHINES).items()}
+_KINDS = {i: m.kind for i, m in (MACHINES | AUX_MACHINES).items()} | {2208: "receiver"}
 _HUB = ((0, 0, 4, 2.75), (0, 0, 2.75, 4))
 # East/north centre offset and half dimensions. A station and splitter
 # occupy crosses, and the chemical plant leaves two rear pole notches.
+# The Ray Receiver's dish cross overhangs z=4.5..5.5 m above a narrower
+# ground core so belts can pass under the dish at dy=±3.
 _BOXES = {
     "ils": _HUB, "pls": _HUB,
+    "receiver": ((0, 0, 4.7, 2.7), (0, 0, 2.7, 4.7)),
+    "receiver_ground": ((0, 0, 2.925, 2.35),),
     "splitter": ((0, 0, .625, 1.19), (0, 0, 1.19, .625)),
     "smelter": ((0, 0, 1.45, 1.45),), "assembler": ((0, 0, 1.91, 1.91),),
     "lab": ((0, 0, 2.8, 2.8),), "refinery": ((.008, -.3, 1.754, 3.6),),
@@ -36,7 +40,7 @@ def _boxes(kind, turns):
                   (x + w) / CELL_METRES, (y + h) / CELL_METRES) for x, y, w, h in rects)
 
 
-def _body(b, scale, *, margin=False):
+def _body(b, scale, *, margin=False, ground=False):
     kind = _KINDS[b.item]
     if margin and kind in ("sorter", "belt"):
         # Include both wire endpoints, including fractional contacts just
@@ -53,7 +57,8 @@ def _body(b, scale, *, margin=False):
         r = 1.76 / CELL_METRES
         yield b.x - r / scale, b.y - r, b.x + r / scale, b.y + r
     elif kind != "distributor" and not (kind == "lab" and b.z > 0):
-        for l, s, r, n in _boxes(kind, round(b.yaw / 90) % 4):
+        box_kind = "receiver_ground" if ground and kind == "receiver" else kind
+        for l, s, r, n in _boxes(box_kind, round(b.yaw / 90) % 4):
             yield b.x + l / scale, b.y + s, b.x + r / scale, b.y + n
 
 
@@ -97,23 +102,35 @@ class _Map:
 
 def _collisions(bs, mouths, narrow):
     solids = _Map()
+    has_receiver = any(b.item == 2208 for b in bs)
+    ground = _Map() if has_receiver else solids
     for i, b in enumerate(bs):
-        if _KINDS[b.item] in ("belt", "sorter", "power"):
+        kind = _KINDS[b.item]
+        if kind in ("belt", "sorter", "power"):
             continue
         for rect in _body(b, narrow):
             if solids.blocked(rect, (i,)):
                 raise ValueError("facility footprints overlap at this latitude")
             solids.mark(rect, i)
+            if has_receiver and kind != "receiver":
+                ground.mark(rect, i)
+        if kind == "receiver":
+            for rect in _body(b, narrow, ground=True):
+                ground.mark(rect, i)
     # Belt add-ons and sorter arms intentionally bridge cargo belts. Block
     # those cells for power without rejecting those legal intersections.
     occupied = _Map()
     coats = tuple(i for i, b in enumerate(bs) if b.item == 2313)
     for i, b in enumerate(bs):
-        if _KINDS[b.item] not in ("belt", "sorter"):
+        kind = _KINDS[b.item]
+        if kind not in ("belt", "sorter"):
             continue
-        ignore = (b.input, b.output) if _KINDS[b.item] == "sorter" else (*coats, mouths.get(i))
+        if kind == "sorter":
+            ignore = (b.input, b.output, mouths.get(b.input), mouths.get(b.output))
+        else:
+            ignore = (*coats, mouths.get(i))
         for rect in _body(b, narrow):
-            if solids.blocked(rect, ignore):
+            if ground.blocked(rect, ignore):
                 raise ValueError("belt or arm meets a facility at this latitude")
             occupied.mark(rect, i)
     return solids, occupied
@@ -138,11 +155,12 @@ def _network(points, span, scale):
 
 def _power(bs, narrow, wide, maps, area):
     poles = [b for b in bs if b.item == 2201]
-    if not poles:
+    fixed = [(b.x, b.y) for b in bs if b.item == 2208]
+    if not poles and not fixed:
         raise ValueError("no power towers in layout")
     targets = []
     for b in bs:
-        if _KINDS[b.item] in ("belt", "power", "box", "splitter"):
+        if _KINDS[b.item] in ("belt", "power", "receiver", "box", "splitter"):
             continue
         if b.x2 is None:
             targets.append(((b.x, b.y),))
@@ -161,13 +179,13 @@ def _power(bs, narrow, wide, maps, area):
     original = [(b.x, b.y) for b in poles]
     sites = []
     for i, site in enumerate(original):
-        if not clear(site, sites):
+        if not clear(site, sites + fixed):
             # Compression can close a two-cell gap next to a machine. Keep
             # the same pole count and stay inside the original stamp.
             x, y = site
             moves = [(x + dx, y + dy) for dx in range(-4, 5) for dy in range(-4, 5)
                      if area[0] <= x + dx < area[2] and area[1] <= y + dy < area[3]]
-            options = [p for p in moves if clear(p, sites + original[i + 1:])]
+            options = [p for p in moves if clear(p, sites + original[i + 1:] + fixed)]
             if not options:
                 raise ValueError("no clear power site at this latitude")
             nearby = [t for t in targets if covers(site, t)]
@@ -176,8 +194,9 @@ def _power(bs, narrow, wide, maps, area):
         sites.append(site)
     # Long arrays can have hundreds of poles. Only nearby ones can power
     # the whole sorter transfer, not merely the building on one end.
+    nodes = sites + fixed
     nearby = {}
-    for x, y in sites:
+    for x, y in nodes:
         i, j = floor(x / 9), floor(y / 9)
         for a in range(i - 1, i + 2):
             for b in range(j - 1, j + 2):
@@ -188,8 +207,8 @@ def _power(bs, narrow, wide, maps, area):
         if not any(covers(site, ends) for site in candidates):
             raise ValueError("power coverage falls short at this latitude")
     if wide > 1 or sites != original:
-        before = _network(original, 17.89, 1)
-        after = _network(sites, 17.8, wide)
+        before = _network(original + fixed, 17.89, 1)
+        after = _network(nodes, 17.8, wide)
         if len(set(zip(before, after))) > len(set(before)):
             raise ValueError("power towers cannot link at this latitude")
     for pole, point in zip(poles, sites):

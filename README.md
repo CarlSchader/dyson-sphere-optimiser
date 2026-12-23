@@ -88,6 +88,18 @@ Example single-paste outputs with `--optimize throughput --station ils --researc
     --station ils --max-stations 1 --research all-no-fog-machines --proliferator 3 --warpers auto --dense
   ```
 
+- **Critical Photons & polar caps** ([photons guide](docs/photons.md)): request `Critical Photon` to place Ray Receivers in Photon Generation mode (optional `--lenses auto|graviton|none|dark-fog`, 0 kW grid draw). Add `--polar` (`--hemisphere north|south`) for concentric polar-ring blueprints across Bands 4–7.
+
+  ```sh
+  # 12,960 Critical Photons/min on one ILS (540 Ray Receivers, Graviton Lenses + Mk.III)
+  python -m dsp 'Critical Photon' --optimize throughput --station ils --max-stations 1 \
+    --research all-no-fog-machines --proliferator 3 --warpers auto --dense
+
+  # 4-ring North Pole cap (2,928 Critical Photons/min, 122 receivers across Bands 4-7)
+  python -m dsp 'Critical Photon' --polar --optimize throughput \
+    --research all-no-fog-machines --proliferator 3 --warpers auto
+  ```
+
 - **Refinery feedback loops** ([refinery guide](docs/refinery.md)): pin X-ray Cracking (`58`) or Reformed Refinement (`121`) to build self-recycling refinery loops that export net overflow after a one-time startup seed.
 
   ```sh
@@ -110,8 +122,9 @@ Run `python -m dsp --help` for all options, or `--list items|recipes|equipment|t
 | `--station MODE`, `--warpers MODE` | Station type (`auto`, `ils`, `pls`, `none`) and ILS Space Warper supply (`none`, `auto`, `ils`, `belt`, `box`). |
 | `--proliferator 0..3` | Spray belts with Proliferator Mk.I–III (`--spray-mode`, `--spray-target`, `--spray-delivery`, `--self-spray`). |
 | `--compact`, `--dense` | Fold parallel station arrays toward a square or less empty ground. |
-| `--latitude DEG`, `--pizza` | Build for a specific north/south latitude or as a repeatable planet wedge (`--slices`, `--hemisphere`). |
+| `--latitude DEG`, `--pizza`, `--polar` | Build for a specific latitude, a repeatable wedge (`--slices`), or concentric polar photon rings (`--hemisphere`). |
 | `--science`, `--matrix LIST` | Generate research-mode labs (`--research-speed`, `--hashes-per-matrix`). |
+| `--lenses MODE` | Ray Receiver lens mode for `Critical Photon` (`auto`, `graviton`, `none`, `dark-fog`). |
 | `--research PRESET`, `--research-file PATH` | Choose a tech preset or save/load your own JSON profile (`--export-research`, `--unlock-tech`, `--lock-tech`). |
 | `--combine`, `--format MODE` | Pack modules into one blueprint; print `both` (default), `blueprints`, or `report`. |
 
@@ -131,7 +144,7 @@ print(factory.combined_blueprint())
 ## Documentation
 
 - [Parallel station arrays](docs/arrays.md) · [Folding arrays (`--compact` / `--dense`)](docs/compact.md)
-- [Universe Matrix arrays](docs/universe.md) · [Research-mode labs (`--science`)](docs/science.md)
+- [Universe Matrix arrays](docs/universe.md) · [Research-mode labs (`--science`)](docs/science.md) · [Critical Photons (`--polar`)](docs/photons.md)
 - [Planet latitude bands](docs/latitude.md) · [Repeatable pizza slices](docs/pizza.md)
 - [Station-capped optimization](docs/station-allocation.md) · [Space Warper delivery](docs/warpers.md)
 - [Seeded refinery loops](docs/refinery.md) · [Routed layouts](docs/spatial.md) · [Direct-transfer modules](docs/shared.md)
