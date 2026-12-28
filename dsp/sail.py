@@ -2,7 +2,7 @@
 
 One cycle consumes a sail. Nominal capacity assumes a clear firing window;
 it is not a prediction of orbital visibility. No crafting recipe is set on
-an ejector. See docs/launch.md for the native settings and spacing rules.
+an ejector. See docs/sail.md for the native settings and spacing rules.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ _SOCKET = 2.25 / layout._GRID
 
 
 @dataclass(frozen=True)
-class Launch:
+class Sail:
     orbit: int | str
     ejectors: int
     rate_per_ejector: Fraction
@@ -216,7 +216,7 @@ class Strip:
                 _ejector(bs, site, y + 5 * side, indices[site], self.sorter, self.orbit)
         e = self.estimate
         if Counter(b.item for b in bs) != e.counts:
-            raise ValueError('launch bank differs from its priced hardware')
+            raise ValueError('ejector bank differs from its priced hardware')
         return layout.Row(e.width, e.height, e.capacity, e.counts, bs, ())
 
 

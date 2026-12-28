@@ -91,14 +91,14 @@ Example single-paste outputs with `--optimize throughput --station ils --researc
     --station ils --max-stations 1 --research all-no-fog-machines --proliferator 3 --warpers auto --dense
   ```
 
-- **Solar Sail launch** ([ejector guide](docs/launch.md)): `--launch` places operating EM-Rail Ejectors with station-fed sails. Choose an existing swarm orbit (`--orbit 1..20`, default 1) or `--orbit auto`. Rates assume a clear firing window; actual throughput depends on orbital visibility.
+- **Solar Sail ejectors** ([ejector guide](docs/sail.md)): `--sail` places operating EM-Rail Ejectors with station-fed sails. Choose an existing swarm orbit (`--orbit 1..20`, default 1) or `--orbit auto`. Rates assume a clear firing window; actual throughput depends on orbital visibility.
 
   ```sh
   # 15 ejectors targeting orbit 3, 600 nominal launches/min
-  python -m dsp --launch --rate 600 --orbit 3 --proliferator 3 --warpers auto
+  python -m dsp --sail --rate 600 --orbit 3 --proliferator 3 --warpers auto
 
   # North polar rings with Auto Orbit, one paste
-  python -m dsp --launch --polar --orbit auto --optimize throughput --proliferator 3
+  python -m dsp --sail --polar --orbit auto --optimize throughput --proliferator 3
   ```
 
 - **Critical Photons & polar caps** ([photons guide](docs/photons.md)): request `Critical Photon` to place Ray Receivers in Photon Generation mode (optional `--lenses auto|graviton|none|dark-fog`, 0 kW grid draw). Add `--polar` (`--hemisphere north|south`) for concentric polar-ring blueprints across Bands 4–7.
@@ -137,7 +137,7 @@ Run `python -m dsp --help` for all options, or `--list items|recipes|equipment|t
 | `--spray-mode MODE` | Use extra products wherever supported and speedup otherwise (`prefer-extra`, default). `auto` compares both; `extra` or `speed` forces one. |
 | `--compact`, `--dense` | Fold parallel station arrays toward a square or less empty ground. |
 | `--latitude DEG`, `--pizza`, `--polar` | Build for a specific latitude, a repeatable wedge (`--slices`), or polar receiver or ejector rings (`--hemisphere`). |
-| `--launch`, `--orbit ID` | Launch Solar Sails instead of manufacturing them. Target a swarm orbit (1–20) or use `auto`. |
+| `--sail`, `--orbit ID` | Launch Solar Sails instead of manufacturing them. Target a swarm orbit (1–20) or use `auto`. |
 | `--science`, `--matrix LIST` | Generate research-mode labs (`--research-speed`, `--hashes-per-matrix`). |
 | `--lenses MODE` | Ray Receiver lens mode for `Critical Photon` (`auto`, `graviton`, `none`, `dark-fog`). |
 | `--save PATH` | Read research from a [vanilla DSP save](docs/profiles.md#from-a-game-save). Use `python -m dsp --save mysave.dsv --export-research > research.json` to save just the research. |
@@ -155,13 +155,13 @@ print(factory.rate, factory.buildings, factory.power_kw)
 print(factory.combined_blueprint())
 ```
 
-`generate(...)` accepts the same options as the CLI (`optimize`, `max_stations`, `proliferator`, `warpers`, `compact`, `latitude`, `pizza`, etc.). For research-mode labs, use `dsp.generate_science(...)`; for launch sites, use `dsp.generate_launch(600, orbit=3)`. Invalid or impossible requests raise `ValueError`.
+`generate(...)` accepts the same options as the CLI (`optimize`, `max_stations`, `proliferator`, `warpers`, `compact`, `latitude`, `pizza`, etc.). For research-mode labs, use `dsp.generate_science(...)`; for EM-Rail Ejector sites, use `dsp.generate_sail(600, orbit=3)`. Invalid or impossible requests raise `ValueError`.
 
 ## Documentation
 
 - [Parallel station arrays](docs/arrays.md) · [Folding arrays (`--compact` / `--dense`)](docs/compact.md)
 - [Universe Matrix arrays](docs/universe.md) · [Research-mode labs (`--science`)](docs/science.md) · [Critical Photons (`--polar`)](docs/photons.md)
-- [Solar Sail launch arrays](docs/launch.md) · [Planet latitude bands](docs/latitude.md) · [Repeatable pizza slices](docs/pizza.md)
+- [Solar Sail ejector arrays](docs/sail.md) · [Planet latitude bands](docs/latitude.md) · [Repeatable pizza slices](docs/pizza.md)
 - [Station-capped optimization](docs/station-allocation.md) · [Space Warper delivery](docs/warpers.md)
 - [Seeded refinery loops](docs/refinery.md) · [Routed layouts](docs/spatial.md) · [Direct-transfer modules](docs/shared.md)
 - [Research presets & data](docs/research.md) · [Game saves & JSON research profiles](docs/profiles.md) · [Blueprint format & notices](docs/blueprint-format.md)

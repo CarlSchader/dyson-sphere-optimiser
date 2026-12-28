@@ -230,7 +230,7 @@ def check(bs, mouths, band, origin_y):
     maps = _collisions(bs, mouths, narrow)
     moved = _power(bs, narrow, wide, maps, area)
     if any(b.item == 2311 for b in bs):
-        from .launch import check_clearance
+        from .sail import check_clearance
 
         check_clearance([(bs, origin_y, band.cells)])
     result = _envelope(bs, narrow) if moved or narrow != 1 else area

@@ -8,13 +8,13 @@ from itertools import combinations
 from math import asin, atan2, cos, dist, sin, tau
 import unittest
 
-from dsp import RESEARCH, generate, generate_launch
+from dsp import RESEARCH, Sail, generate, generate_sail
 from dsp.catalog import MACHINES
 from dsp.cli import main, report
 from tests.test_slice_codec import read_slice
 
 
-class LaunchTests(unittest.TestCase):
+class SailTests(unittest.TestCase):
     def check_export(self, result, text):
         header, areas, records = read_slice(text)
         self.assertEqual(Counter(l[0] for _, l, _ in records), result.counts)
@@ -23,8 +23,9 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(result.plan.imports[1501], result.rate)
         self.assertFalse(result.plan.surplus)
         self.assertEqual(sum(m.stage.cycles for m in result.modules), result.rate)
-        self.assertEqual(sum(m.row.capacity * m.repeat for m in result.modules), result.launch.capacity)
-        self.assertGreaterEqual(result.launch.capacity, result.rate)
+        self.assertIsInstance(result.sail, Sail)
+        self.assertEqual(sum(m.row.capacity * m.repeat for m in result.modules), result.sail.capacity)
+        self.assertGreaterEqual(result.sail.capacity, result.rate)
         if result.polar:
             spec = result.polar
             north = spec.hemisphere == 'north'
@@ -61,8 +62,8 @@ class LaunchTests(unittest.TestCase):
             elif l[0] == 2311:
                 guns.append(world(p))
                 self.assertEqual((l[1], l[2], l[3], l[10], l[11]), (72, -1, -1, 0, 0))
-                self.assertEqual(params, (0, 0, 1) if result.launch.orbit == 'auto'
-                                 else (result.launch.orbit, 0, 0))
+                self.assertEqual(params, (0, 0, 1) if result.sail.orbit == 'auto'
+                                 else (result.sail.orbit, 0, 0))
             elif l[0] == 2201:
                 poles.append(world(p))
             elif l[0] == 2313:
@@ -99,7 +100,7 @@ class LaunchTests(unittest.TestCase):
                 self.assertAlmostEqual(p[6] - gun[3], 2.25 * side / 1.257894, places=4)
                 self.assertNotIn(l[3], pickups)
                 pickups[l[3]] = l[2]
-        self.assertEqual(len(guns), result.launch.ejectors)
+        self.assertEqual(len(guns), result.sail.ejectors)
         self.assertCountEqual(pickups.values(), [p[0] for p, l, _ in records if l[0] == 2311])
         self.assertEqual(len(hubs), result.stations)
         self.assertEqual(sum(i == 1501 for i in sources.values()), result.station_flow.feed_ports)
@@ -136,69 +137,69 @@ class LaunchTests(unittest.TestCase):
             if l[0] not in (2001, 2002, 2003, 2201):
                 self.assertTrue(any(max(dist(world(p), pole), dist(world(p, True), pole)) <= 10.5 for pole in poles))
 
-    def test_launches_are_not_crafting_and_fixed_orbit_is_encoded(self):
+    def test_sail_mode_is_not_crafting_and_fixed_orbit_is_encoded(self):
         for product, recipe in [('Solar Sail', 70), ('EM-Rail Ejector', 71)]:
             r = generate(product, 60)
-            self.assertIsNone(r.launch)
+            self.assertIsNone(r.sail)
             self.assertEqual(r.plan.recipe_ids, (recipe,))
             self.assertNotIn(2311, r.counts)
-        r = generate_launch(60)
-        self.assertEqual((r.launch.orbit, r.launch.ejectors, r.rate), (1, 3, 60))
+        r = generate_sail(60)
+        self.assertEqual((r.sail.orbit, r.sail.ejectors, r.rate), (1, 3, 60))
         self.assertEqual(r.plan.imports, {1501: 60})
         self.check_export(r, r.modules[0].blueprint)
-        self.assertEqual(r, generate('Solar Sail', 60, launch_orbit=1))
-        mid = generate_launch('121/2', research='mid', orbit=20)
-        self.assertEqual((mid.station, mid.launch.ejectors), ('pls', 4))
+        self.assertEqual(r, generate('Solar Sail', 60, sail_orbit=1))
+        mid = generate_sail('121/2', research='mid', orbit=20)
+        self.assertEqual((mid.station, mid.sail.ejectors), ('pls', 4))
         self.check_export(mid, mid.combined_blueprint())
 
     def test_proliferation_rates_and_power(self):
         for tier, rate, kw, uses in [(1, 25, 2340, 12), (2, 30, 3060, 24), (3, 40, 4500, 60)]:
-            r = generate_launch(rate * 4, orbit='auto', proliferator=tier)
-            self.assertEqual(r.launch.rate_per_ejector, rate)
-            self.assertEqual(r.launch.ejectors, 4)
+            r = generate_sail(rate * 4, orbit='auto', proliferator=tier)
+            self.assertEqual(r.sail.rate_per_ejector, rate)
+            self.assertEqual(r.sail.ejectors, 4)
             self.assertEqual(r.spray_rate, Fraction(rate * 4, uses))
             self.assertEqual(r.plan.imports, {1501: rate * 4, 1140 + tier: r.spray_rate})
             draw = sum(MACHINES[i].kw * n for i, n in r.counts.items() if i in MACHINES)
             self.assertEqual(r.power_kw, draw + kw * 4 + r.counts[2313] * 360)
             self.check_export(r, r.combined_blueprint())
-        self.assertEqual(generate_launch(100, proliferator=3, self_spray=True).spray_rate, Fraction(100, 74))
-        self.assertFalse(generate_launch(60, proliferator=3, spray_target='auto', optimize='power').spray_rate)
+        self.assertEqual(generate_sail(100, proliferator=3, self_spray=True).spray_rate, Fraction(100, 74))
+        self.assertFalse(generate_sail(60, proliferator=3, spray_target='auto', optimize='power').spray_rate)
 
     def test_throughput_station_supply_belt_and_building_limits(self):
         opts = dict(orbit=3, optimize='throughput', max_stations=1, proliferator=3, warpers='auto')
-        full = generate_launch(**opts)
-        self.assertEqual((full.rate, full.launch.ejectors, full.stations), (3680, 92, 1))
+        full = generate_sail(**opts)
+        self.assertEqual((full.rate, full.sail.ejectors, full.stations), (3680, 92, 1))
         self.check_export(full, full.combined_blueprint())
-        self.assertEqual(generate_launch(**opts, search='rows').rate, 1840)
-        self.assertEqual(generate_launch(**opts, budget=100).rate, 240)
-        self.assertEqual(generate_launch(**opts, supply={1143: '3/2'}).rate, 90)
-        self.assertEqual(generate_launch(**opts, supply={1501: 521}).rate, 521)
-        slow = generate_launch(**opts, use=[2001, 2011], station_stacking=0)
+        self.assertEqual(generate_sail(**opts, search='rows').rate, 1840)
+        self.assertEqual(generate_sail(**opts, budget=100).rate, 240)
+        self.assertEqual(generate_sail(**opts, supply={1143: '3/2'}).rate, 90)
+        self.assertEqual(generate_sail(**opts, supply={1501: 521}).rate, 521)
+        slow = generate_sail(**opts, use=[2001, 2011], station_stacking=0)
         self.assertEqual(slow.rate, 720)
         self.assertEqual(slow.station_flow.feed_capacity, 720)
-        repeated = generate_launch(**(opts | dict(max_stations=2)))
+        repeated = generate_sail(**(opts | dict(max_stations=2)))
         self.assertEqual(repeated.rate, 2 * full.rate)
         self.check_export(repeated, repeated.combined_blueprint())
 
     def test_latitude_and_polar_caps_in_both_hemispheres(self):
         for side, sign in [('north', 1), ('south', -1)]:
-            r = generate_launch(600, orbit=4, latitude=sign * 60, proliferator=3, self_spray=True)
+            r = generate_sail(600, orbit=4, latitude=sign * 60, proliferator=3, self_spray=True)
             self.assertEqual(r.latitude.row, sign * 167)
             self.check_export(r, r.combined_blueprint())
             opts = dict(orbit='auto', polar=True, hemisphere=side, proliferator=3, warpers='auto')
-            cap = generate_launch(**opts, optimize='throughput')
-            self.assertEqual((cap.rate, cap.launch.ejectors, cap.stations), (2640, 66, 4))
+            cap = generate_sail(**opts, optimize='throughput')
+            self.assertEqual((cap.rate, cap.sail.ejectors, cap.stations), (2640, 66, 4))
             self.assertEqual(cap.spray_rate, 44)
             self.assertEqual(cap.polar.cursor_row, sign * 181)
             self.check_export(cap, cap.combined_blueprint())
             with self.assertRaisesRegex(ValueError, 'full paste'):
                 _ = cap.modules[0].blueprint
-            small = generate_launch(**opts, rate='125/2', self_spray=True, station='pls')
+            small = generate_sail(**opts, rate='125/2', self_spray=True, station='pls')
             self.assertEqual((small.rate, small.stations), (Fraction(125, 2), 1))
             self.check_export(small, small.combined_blueprint())
-        one = generate_launch(polar=True, optimize='throughput', max_stations=1, proliferator=3)
+        one = generate_sail(polar=True, optimize='throughput', max_stations=1, proliferator=3)
         self.assertEqual((one.rate, one.stations), (1080, 1))
-        limited = generate_launch(polar=True, optimize='throughput', mass_construction=1, supply={1501: 81})
+        limited = generate_sail(polar=True, optimize='throughput', mass_construction=1, supply={1501: 81})
         self.assertLessEqual(limited.buildings, 150)
         self.assertEqual(limited.rate, 81)
         self.check_export(limited, limited.combined_blueprint())
@@ -206,16 +207,16 @@ class LaunchTests(unittest.TestCase):
     def test_cli_and_invalid_settings(self):
         out, err = StringIO(), StringIO()
         with redirect_stdout(out), redirect_stderr(err):
-            self.assertEqual(main(['--launch', '--rate', '600', '--orbit', '5', '--proliferator', '3']), 0)
-        r = generate_launch(600, orbit=5, proliferator=3)
+            self.assertEqual(main(['--sail', '--rate', '600', '--orbit', '5', '--proliferator', '3']), 0)
+        r = generate_sail(600, orbit=5, proliferator=3)
         self.assertEqual(out.getvalue().strip(), r.modules[0].blueprint)
         self.assertEqual(err.getvalue().strip(), report(r))
         for phrase in ('swarm orbit 5', 'nominal', 'visibility', 'Solar Sail delivered', 'speedup'):
             self.assertIn(phrase, err.getvalue())
         for phrase in ('extra hashes', 'returned to stations', 'Surplus to remove'):
             self.assertNotIn(phrase, err.getvalue())
-        for args in [('--launch', '--science'), ('--launch', '--orbit', '21'), ('--orbit', 'auto'),
-                     ('--launch', '--export-research'), ('--launch', 'EM-Rail Ejector')]:
+        for args in [('--sail', '--science'), ('--sail', '--orbit', '21'), ('--orbit', 'auto'),
+                     ('--sail', '--export-research'), ('--sail', 'EM-Rail Ejector')]:
             out = StringIO()
             with self.subTest(args=args), redirect_stdout(out), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                 main(args)
@@ -228,4 +229,4 @@ class LaunchTests(unittest.TestCase):
             dict(proliferator=2, spray_delivery='box'), dict(warpers='belt'), dict(pizza=True), dict(compact=True),
         ]:
             with self.subTest(options=options), self.assertRaises(ValueError):
-                generate_launch(**options)
+                generate_sail(**options)

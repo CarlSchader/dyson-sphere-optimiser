@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
-from . import launch, layout, planet
+from . import layout, planet, sail
 from .allocation import NO_FEEDS, Choice, Factory, Family, SprayFeeds, Tile
 from .catalog import (
     AUX_MACHINES, ITEMS, MACHINES, MASS_LIMITS, RESEARCH, STATION_SLOTS, Machine, Recipe, Research, item_id,
@@ -25,12 +25,12 @@ from .warpers import POLICIES as WARPERS
 
 if TYPE_CHECKING:
     from .compactness import Compaction
-    from .launch import Launch
-    from .launch_polar import Ring
     from .photons import Photons
     from .pizza import Placement
     from .planet import Polar
     from .polar import PolarRing
+    from .sail import Sail
+    from .sail_polar import Ring
     from .science import Science
     from .shared import Part
     from .station_flow import StationFlow
@@ -137,7 +137,7 @@ class Result:
     science: Science | None = None
     photons: Photons | None = None
     polar: Polar | None = None
-    launch: Launch | None = None
+    sail: Sail | None = None
 
     @property
     def hemisphere_rate(self) -> Fraction | None:
@@ -234,9 +234,9 @@ class Result:
             return row.buildings
 
         buildings = pack(self._original_modules(), self.research.limit)
-        if self.launch and self.latitude is None:
+        if self.sail and self.latitude is None:
             _, south, _, height = bounds(buildings)
-            launch.check_clearance([(buildings, -south - height // 2, planet.EQUATOR_CELLS)])
+            sail.check_clearance([(buildings, -south - height // 2, planet.EQUATOR_CELLS)])
         if self.latitude is not None:
             from .lat_layout import fit_centered
 
@@ -253,7 +253,7 @@ class Result:
     def combined_blueprint(self) -> str:
         """Pack one station factory, or export a multi-area pizza or polar blueprint."""
         label = (self.modules[0].stage.recipe.name
-                 if self.science or self.photons or self.launch else ITEMS[self.product])
+                 if self.science or self.photons or self.sail else ITEMS[self.product])
         if self.pizza is not None:
             from .codec import encode_slice
 
@@ -382,7 +382,7 @@ class _Layouts:
     latitude: planet.Latitude | None
     sector: planet.Pizza | None
     lenses: str | None = None
-    launch_orbit: int | str | None = None
+    sail_orbit: int | str | None = None
     pizza_cache: object | None = None
     cache: dict[tuple, Family] = field(default_factory=dict)
 
@@ -613,8 +613,8 @@ class _Layouts:
     def _single_tiles(self, stage: Stage, machine: Machine, sorter: Machine):
         multi = (self.max_stations is not None or self.sector is not None) and self.info.method == "joint"
         if stage.recipe.kind == "ejector":
-            for strip in launch.strips(self.station, self.belt, sorter, self.launch_orbit, self.upgrades,
-                                       stage.spray, paired=self.info.method == "joint"):
+            for strip in sail.strips(self.station, self.belt, sorter, self.sail_orbit, self.upgrades,
+                                     stage.spray, paired=self.info.method == "joint"):
                 yield sum(strip.lengths), None, (), strip.estimate, strip
             return
         if stage.feedback:
@@ -755,7 +755,7 @@ class _Layouts:
             for machine in machines:
                 for sorter in sorters:
                     for count, variant, layers, row, array in self._single_tiles(trial, machine, sorter):
-                        power = (launch.power(row.counts, spray, self.upgrades.station_stack)
+                        power = (sail.power(row.counts, spray, self.upgrades.station_stack)
                                  if recipe.kind == "ejector" else _base_power(row.counts))
                         if spray and recipe.kind != "ejector":
                             power += machine.kw * row.counts[machine.id] * (spray.power_factor - 1)
@@ -1127,7 +1127,7 @@ def generate(
     hemisphere: str | None = None,
     lenses: str = "auto",
     polar: bool = False,
-    launch_orbit: int | str | None = None,
+    sail_orbit: int | str | None = None,
 ) -> Result:
     """Generate blueprints for `rate` products/min (default 60).
 
@@ -1164,8 +1164,8 @@ def generate(
     `latitude` centers each stamp at the nearest planet row. Alternatively
     `pizza=True` plans one multi-area wedge (default 20 per northern hemisphere);
     rates and budgets are per wedge. Export it with `combined_blueprint()`.
-    For Solar Sail launchers instead of manufacturing, use `generate_launch`
-    or pass `launch_orbit` (1..20 or 'auto') with product='Solar Sail'.
+    For Solar Sail ejectors instead of manufacturing, use `generate_sail`
+    or pass `sail_orbit` (1..20 or 'auto') with product='Solar Sail'.
     """
     if type(pizza) is not bool:
         raise ValueError("pizza must be a boolean")
@@ -1227,20 +1227,20 @@ def generate(
         raise ValueError("box warper delivery requires Depot Mk.I and Logistics Distributor research")
     belt = max(equipment["belt"], key=lambda m: m.speed)
     product = item_id(product)
-    if launch_orbit is not None:
-        launch.orbit_settings(launch_orbit)
-        if product != launch.SAIL:
-            raise ValueError("launch mode consumes Solar Sails; select Solar Sail or use generate_launch()")
+    if sail_orbit is not None:
+        sail.orbit_settings(sail_orbit)
+        if product != sail.SAIL:
+            raise ValueError("sail mode consumes Solar Sails; select Solar Sail or use generate_sail()")
         if inputs != "direct" or _ids(imports) or recipes or spray_recipes or startup != "manual":
-            raise ValueError("launch mode imports Solar Sails directly; omit crafting and recipe options")
+            raise ValueError("sail mode imports Solar Sails directly; omit crafting and recipe options")
         if station == "none":
             raise ValueError("EM-Rail Ejectors require an unlocked ILS or PLS")
         if compact or pizza:
-            raise ValueError("launch arrays support --latitude or --polar, not folding or pizza slices")
+            raise ValueError("sail arrays support --latitude or --polar, not folding or pizza slices")
         if spray_delivery not in ("auto", station):
-            raise ValueError("launch arrays require proliferator from the sail station")
+            raise ValueError("sail arrays require proliferator from the sail station")
         if warpers not in ("none", "auto") and not (station == "ils" and warpers == "ils"):
-            raise ValueError("launch arrays support warpers in regular ILS storage only")
+            raise ValueError("sail arrays support warpers in regular ILS storage only")
     if product == 1208:
         return _generate_photons(
             rate, research=research, lenses=lenses, inputs=inputs, imports=imports,
@@ -1254,8 +1254,8 @@ def generate(
         )
     if lenses != "auto":
         raise ValueError("--lenses applies only to Critical Photon generation")
-    if polar and launch_orbit is None:
-        raise ValueError("--polar applies only to Critical Photon generation or --launch")
+    if polar and sail_orbit is None:
+        raise ValueError("--polar applies only to Critical Photon generation or --sail")
     supplies = {i: _rate(v) for i, v in _by_id(supply).items()}
     if optimize == "throughput":
         if rate is not None:
@@ -1269,12 +1269,12 @@ def generate(
     policy = SprayPolicy.resolve(proliferator, spray_mode, spray_delivery, spray_recipes,
                                  self_spray, station, spray_target)
     info = SearchInfo(search, search_budget)
-    if launch_orbit is not None:
-        equipment['ejector'] = [launch.EJECTOR]
+    if sail_orbit is not None:
+        equipment['ejector'] = [sail.EJECTOR]
         layouts = _Layouts(equipment, belt, station, research, optimize, info, max_lab_height,
                            max_stations, warpers, False, False, budget, startup, center, None,
-                           launch_orbit=launch_orbit)
-        return _launch_result(layouts, policy, requested, supplies, polar, hemisphere)
+                           sail_orbit=sail_orbit)
+        return _sail_result(layouts, policy, requested, supplies, polar, hemisphere)
     plans = unit_plans(product, research, inputs, frozenset(_ids(imports)), supplies,
                        _by_id(recipes), policy, info)
     joint = _rank_warpers(station, optimize, warpers, sector)
@@ -1332,22 +1332,22 @@ def generate(
     return result
 
 
-def generate_launch(rate: Rate | None = None, *, orbit: int | str = 1, **options) -> Result:
+def generate_sail(rate: Rate | None = None, *, orbit: int | str = 1, **options) -> Result:
     """Place operational EM-Rail Ejectors for nominal Solar Sail launches/min.
 
     Accepts generate()'s station, research, spray, resource and placement
     controls. A fixed orbit must already exist in the destination system.
     """
-    launch.orbit_settings(orbit)
-    return generate(launch.SAIL, rate, launch_orbit=orbit, **options)
+    sail.orbit_settings(orbit)
+    return generate(sail.SAIL, rate, sail_orbit=orbit, **options)
 
 
-def _launch_result(layouts: _Layouts, policy: SprayPolicy, requested, supplies, polar, hemisphere) -> Result:
-    info, research, orbit = layouts.info, layouts.research, layouts.launch_orbit
-    plans = launch.plans(policy, research, info)
+def _sail_result(layouts: _Layouts, policy: SprayPolicy, requested, supplies, polar, hemisphere) -> Result:
+    info, research, orbit = layouts.info, layouts.research, layouts.sail_orbit
+    plans = sail.plans(policy, research, info)
     spec = None
     if polar:
-        from .launch_polar import solve
+        from .sail_polar import solve
 
         sorter = min(layouts.equipment['sorter'], key=lambda m: m.kw)
         spec, actual, placements = solve(
@@ -1360,22 +1360,22 @@ def _launch_result(layouts: _Layouts, policy: SprayPolicy, requested, supplies, 
         capacity = sum(p.row.capacity for p in placements)
         modules = tuple(Module(
             (replace(actual.stages[0], cycles=rate * p.row.capacity / capacity),),
-            launch.EJECTOR, layouts.belt, sorter, p.row.counts[2311], 1, p.row, launch.SAIL,
+            sail.EJECTOR, layouts.belt, sorter, p.row.counts[2311], 1, p.row, sail.SAIL,
             p.power_kw, 'polar', array_lines=p.arms, segments=None,
         ) for p in placements)
     else:
         rate, choice, unit, placements = _select(plans, requested, supplies, layouts.building_budget, layouts)
-        actual, modules = _build(launch.SAIL, rate, choice, unit, layouts, placements)
+        actual, modules = _build(sail.SAIL, rate, choice, unit, layouts, placements)
         capacity = sum(m.row.capacity * m.repeat for m in modules)
         if layouts.latitude is None:
-            launch.check_clearance((m.row.buildings, -(m.row.height // 2), planet.EQUATOR_CELLS)
-                                   for m in modules)
+            sail.check_clearance((m.row.buildings, -(m.row.height // 2), planet.EQUATOR_CELLS)
+                                 for m in modules)
     spray = actual.stages[0].spray
     info.selected_modes = {0: spray} if spray else {}
-    meta = launch.Launch(orbit, sum(m.count * m.repeat for m in modules), launch.rate_per_ejector(spray), capacity)
-    result = Result(launch.SAIL, rate, research, layouts.station, layouts.objective, actual, modules,
+    meta = sail.Sail(orbit, sum(m.count * m.repeat for m in modules), sail.rate_per_ejector(spray), capacity)
+    result = Result(sail.SAIL, rate, research, layouts.station, layouts.objective, actual, modules,
                     policy, info, layouts.max_lab_height, layouts.max_stations, layouts.warpers,
-                    latitude=layouts.latitude, polar=spec, placements=placements, launch=meta)
+                    latitude=layouts.latitude, polar=spec, placements=placements, sail=meta)
     flow = result.station_flow
     if flow.product_ports or flow.delivered != rate or flow.stations != result.stations:
         raise ValueError('station feeds cannot sustain the selected Solar Sail launch rate')

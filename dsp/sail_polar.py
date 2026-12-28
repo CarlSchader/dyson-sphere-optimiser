@@ -1,4 +1,4 @@
-"""Single-paste launch rings. Each band has independent east/west sail feeds."""
+"""Single-paste ejector rings. Each band has independent east/west sail feeds."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from fractions import Fraction
 from math import ceil
 
-from . import lat_layout, launch, layout, polar, warpers
+from . import lat_layout, layout, polar, sail, warpers
 from .array_spray import append_supply
 from .catalog import ITEMS
 from .chain import Plan
@@ -51,29 +51,29 @@ def _ring(band, hub, sites, first, station, belt, sorter, stack, orbit, spray, w
     x, y = hub
     arms = [(direction, line, port, source) for direction, line, port, source in
             ((1, sites[0], 9, 10), (-1, sites[1], 5, 4)) if line]
-    bs = [launch._station(station, x, y, [a[2] for a in arms], spray, [a[3] for a in arms], stack)]
+    bs = [sail._station(station, x, y, [a[2] for a in arms], spray, [a[3] for a in arms], stack)]
     if station == 'ils' and warp != 'none':
         warpers.stock(bs[0])
     capacity = Fraction(0)
     for d, line, port, source in arms:
         end = line[-1]
-        indices = launch._line(bs, hub, port, d, -3, end + d, belt)
-        launch._tower(bs, x + d * 5, y + 2)
+        indices = sail._line(bs, hub, port, d, -3, end + d, belt)
+        sail._tower(bs, x + d * 5, y + 2)
         if spray:
-            path, loop = launch._coating_path(x, y, source, d, 0, -4, spray.self_spray)
+            path, loop = sail._coating_path(x, y, source, d, 0, -4, spray.self_spray)
             append_supply(bs, belt, sorter, spray.item, path, loop, station=0, port=source, box=None)
             bs.append(coater(x + d * (18 if loop else 8), y - 3, 90 if d > 0 else 270))
             if loop:
-                launch._tower(bs, x + d * 13, y - 1)
+                sail._tower(bs, x + d * 13, y - 1)
         # Keep bridge poles even at sites skipped for a neighboring station.
         for offset in range(first, abs(end - x) + 1, 14):
-            launch._tower(bs, x + d * (offset - 7), y - 2)
+            sail._tower(bs, x + d * (offset - 7), y - 2)
         for u in line:
-            launch._ejector(bs, u, y, indices[u], sorter, orbit)
-        capacity += min(feed, len(line) * launch.rate_per_ejector(spray))
+            sail._ejector(bs, u, y, indices[u], sorter, orbit)
+        capacity += min(feed, len(line) * sail.rate_per_ejector(spray))
     counts = dict(Counter(b.item for b in bs))
     row = layout.Row(band.cells, band.height, capacity, counts, bs, ())
-    return Ring(band.index, row, len(arms), launch.power(counts, spray, stack))
+    return Ring(band.index, row, len(arms), sail.power(counts, spray, stack))
 
 
 def _project(ring: Ring, band: PolarBand) -> Ring:
@@ -95,7 +95,7 @@ def _project(ring: Ring, band: PolarBand) -> Ring:
     maps = _collisions(bs, mouths, narrow)
     if (not all(_pole_valid(b.x, b.y, narrow, maps) for b in bs if b.item == 2201)
             or not all(polar._check_power(bs, band))):
-        raise ValueError(f'polar launch band {band.index} has no clear connected power network')
+        raise ValueError(f'polar ejector band {band.index} has no clear connected power network')
     return replace(ring, row=replace(ring.row, buildings=bs))
 
 
@@ -103,8 +103,8 @@ def _choices(bands, hemisphere, station, belt, sorter, upgrades, orbit, spray, w
     hubs = [_hub(b, hemisphere) for b in bands]
     stations = [polar._world(x, y + band.min_row, band.cells)
                 for band, (x, y) in zip(bands, hubs)]
-    feed = launch._feed_limit(belt, sorter, station, upgrades, spray)
-    maximum = ceil(feed / launch.rate_per_ejector(spray))
+    feed = sail._feed_limit(belt, sorter, station, upgrades, spray)
+    maximum = ceil(feed / sail.rate_per_ejector(spray))
     first = 26 if spray and spray.self_spray else 16
     for band, hub in zip(bands, hubs):
         east, west = _sites(band, hub, first, maximum, stations)
@@ -144,7 +144,7 @@ def _packs(menus, max_stations, budget, cap, objective):
 
 def solve(plans, info, station, belt, sorter, upgrades, orbit, warp, hemisphere, *,
           requested, supplies, max_stations, budget, objective):
-    """Select launch rings under simultaneous supply, station and per-paste caps."""
+    """Select ejector rings under simultaneous supply, station and per-paste caps."""
     bands = polar_spec(hemisphere).bands
     best = None
     seen = set()
@@ -168,20 +168,20 @@ def solve(plans, info, station, belt, sorter, upgrades, orbit, warp, hemisphere,
         info.feasible += int(feasible)
     unused = supplies.keys() - seen
     if unused and not info.truncated:
-        raise ValueError(f'{ITEMS[min(unused)]} is not a launch input')
+        raise ValueError(f'{ITEMS[min(unused)]} is not a sail mode input')
     info.unobserved_caps = tuple(sorted(unused))
     if best is None:
-        raise ValueError('no polar launch layout fits the rate, supply, station and building limits')
+        raise ValueError('no polar ejector layout fits the rate, supply, station and building limits')
     _, unit, rate, rings = best
     spec = polar_spec(hemisphere, rings[0].band)
     by_index = {b.index: b for b in spec.bands}
     placed = tuple(replace(_project(r, by_index[r.band]), band=r.band - rings[0].band) for r in rings)
-    launch.check_clearance((r.row.buildings, spec.bands[r.band].min_row, spec.bands[r.band].cells)
-                           for r in placed)
+    sail.check_clearance((r.row.buildings, spec.bands[r.band].min_row, spec.bands[r.band].cells)
+                         for r in placed)
     hubs = [(hub.item, hub.x, hub.y + spec.bands[r.band].min_row, spec.bands[r.band].segments)
             for r in placed for hub in r.row.buildings[:1]]
     if any(not lat_layout.hubs_clear(hub, prev) for i, hub in enumerate(hubs) for prev in hubs[:i]):
-        raise ValueError('polar launch stations overlap')
+        raise ValueError('polar sail stations overlap')
     stage = replace(unit.stages[0], cycles=rate)
     actual = Plan((stage,), {i: n * rate for i, n in unit.imports.items()}, {}, (0,))
     return spec, actual, placed

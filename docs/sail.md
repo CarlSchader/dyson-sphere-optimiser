@@ -1,19 +1,19 @@
 # EM-Rail Ejectors: launching Solar Sails
 
-Use `--launch` **without a product** to build an operating launch site. This
+Use `--sail` **without a product** to build an operating launch site. This
 is different from `python -m dsp 'Solar Sail'` or `python -m dsp 'EM-Rail Ejector'`,
 which still build factories that manufacture those items.
 
 ```sh
 # 15 ejectors, 600 nominal launches/min to existing swarm orbit 3
-python -m dsp --launch --rate 600 --orbit 3 --proliferator 3 --warpers auto
+python -m dsp --sail --rate 600 --orbit 3 --proliferator 3 --warpers auto
 
 # Maximize launches at 60° south, using one station and automatic targeting
-python -m dsp --launch --latitude -60 --orbit auto --optimize throughput \
+python -m dsp --sail --latitude -60 --orbit auto --optimize throughput \
   --max-stations 1 --proliferator 3 --warpers auto
 
 # One north polar paste, bounded by the four available rings
-python -m dsp --launch --polar --hemisphere north --orbit auto \
+python -m dsp --sail --polar --hemisphere north --orbit auto \
   --optimize throughput --proliferator 3 --warpers auto > north.txt
 ```
 
@@ -82,10 +82,10 @@ coaters at their actual input stack height, and station standby, not charging.
   wedges, belt-only rows and separate delivery stations are not supported.
 
 ```python
-from dsp import generate_launch
+from dsp import generate_sail
 
-site = generate_launch(600, orbit=3, proliferator=3, warpers='auto')
-print(site.launch.ejectors, site.launch.capacity, site.station_flow.delivered)
+site = generate_sail(600, orbit=3, proliferator=3, warpers='auto')
+print(site.sail.ejectors, site.sail.capacity, site.station_flow.delivered)
 print(site.combined_blueprint())
 ```
 
