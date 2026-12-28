@@ -124,6 +124,13 @@ class CommandTests(unittest.TestCase):
         self.assertIn("Surplus to remove: Hydrogen 30/min", out)
         self.assertIn("recipe 32", out)
 
+    def test_proliferation_defaults_to_extra_even_when_speed_saves_buildings(self):
+        args = ("Circuit Board", "--rate", "600", "--search", "rows", "--proliferator", "3")
+        default = self.run_report(*args)
+        self.assertIn("50:extra", default)
+        self.assertIn("Iron Ingot 480/min", default)
+        self.assertIn("50:speed", self.run_report(*args, "--spray-mode", "auto"))
+
     def test_proliferation_report_includes_external_supply_and_hooks(self):
         args = ("Circuit Board", "--rate", "500", "--inputs", "raw", "--proliferator", "3",
                 "--spray-mode", "extra", "--spray-recipe", "50")

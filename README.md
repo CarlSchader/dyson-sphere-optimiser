@@ -48,9 +48,9 @@ Give `--optimize throughput` a station or building limit (`--max-stations` or `-
 python -m dsp Processor --optimize throughput --station ils --max-stations 1 \
   --research all-no-fog-machines --proliferator 3 --warpers auto --compact
 
-# 21,600 Universe Matrices/min across two stations
+# 21,600 Universe Matrices/min across two stations with speedup
 python -m dsp 'Universe Matrix' --optimize throughput --station ils --max-stations 2 \
-  --research all-no-fog-machines --proliferator 3 --warpers auto --dense
+  --research all-no-fog-machines --proliferator 3 --spray-mode speed --warpers auto --dense
 ```
 
 Example single-paste outputs with `--optimize throughput --station ils --research all-no-fog-machines --proliferator 3 --warpers auto`:
@@ -60,8 +60,8 @@ Example single-paste outputs with `--optimize throughput --station ils --researc
 | Processor | `--max-stations 1 --compact` | 14,850/min | 127 × 77 | 4,755 |
 | Casimir Crystal | `--max-stations 1 --compact` | 2,250/min | 63 × 63 | 2,432 |
 | Antimatter | `--max-stations 1 --compact` | 10,560/min (+ Hydrogen) | 93 × 104 | 3,649 |
-| Electromagnetic Matrix | `--max-stations 1 --dense` | 28,800/min | 76 × 37 | 1,914 |
-| Universe Matrix | `--max-stations 2 --dense` | 21,600/min | 432 × 44 | 14,705 |
+| Electromagnetic Matrix | `--max-stations 1 --dense --spray-mode speed` | 28,800/min | 76 × 37 | 1,914 |
+| Universe Matrix | `--max-stations 2 --dense --spray-mode speed` | 21,600/min | 432 × 44 | 14,705 |
 
 ## Other modes
 
@@ -120,7 +120,8 @@ Run `python -m dsp --help` for all options, or `--list items|recipes|equipment|t
 | `--recipe ITEM=ID` | Force a specific recipe ID (rare recipes, alternate routes, or refinery loops). |
 | `--max-stations N`, `--budget N` | Limit total logistics stations or total buildings across the whole factory. |
 | `--station MODE`, `--warpers MODE` | Station type (`auto`, `ils`, `pls`, `none`) and ILS Space Warper supply (`none`, `auto`, `ils`, `belt`, `box`). |
-| `--proliferator 0..3` | Spray belts with Proliferator Mk.I–III (`--spray-mode`, `--spray-target`, `--spray-delivery`, `--self-spray`). |
+| `--proliferator 0..3` | Spray belts with Proliferator Mk.I–III (`--spray-target`, `--spray-delivery`, `--self-spray`). |
+| `--spray-mode MODE` | Use extra products wherever supported and speedup otherwise (`prefer-extra`, default). `auto` compares both; `extra` or `speed` forces one. |
 | `--compact`, `--dense` | Fold parallel station arrays toward a square or less empty ground. |
 | `--latitude DEG`, `--pizza`, `--polar` | Build for a specific latitude, a repeatable wedge (`--slices`), or concentric polar photon rings (`--hemisphere`). |
 | `--science`, `--matrix LIST` | Generate research-mode labs (`--research-speed`, `--hashes-per-matrix`). |

@@ -14,7 +14,8 @@ from .proliferation import SPRAY_TARGETS, Spray, validate_spray
 
 SEARCH_METHODS = ("joint", "rows")
 DEFAULT_SEARCH = SEARCH_METHODS[0]
-SPRAY_MODES = ("auto", "extra", "speed")
+DEFAULT_SPRAY_MODE = "prefer-extra"
+SPRAY_MODES = (DEFAULT_SPRAY_MODE, "auto", "extra", "speed")
 TARGETS = (*SPRAY_TARGETS, "auto")
 DELIVERIES = ("auto", "ils", "pls", "box", "belt")
 DEFAULT_SEARCH_BUDGET = 64
@@ -83,8 +84,8 @@ class SprayPolicy:
             if type(rid) is not int or rid not in RECIPES:
                 raise ValueError(f"unknown spray recipe ID: {rid!r}")
             scope.add(rid)
-        if not tier and (scope or self_spray or mode != "auto" or delivery != "auto"
-                         or target not in ("both", "none")):
+        if not tier and (scope or self_spray or mode not in (DEFAULT_SPRAY_MODE, "auto")
+                         or delivery != "auto" or target not in ("both", "none")):
             raise ValueError("spray options require a proliferator tier")
         if delivery == "auto":
             delivery = station if station != "none" else "belt"
@@ -116,10 +117,12 @@ class SprayPolicy:
                 # comparing ineffective modes. Pooled co-products are resolved
                 # separately in plan(), where the exact source amounts are known.
                 domains.append(("off",))
-            elif self.mode != "auto":
+            elif self.mode in ("extra", "speed"):
                 domains.append((self.mode,))
             else:
                 eligible = ("extra", "speed") if recipe.productive else ("speed",)
+                if self.mode == "prefer-extra":
+                    eligible = eligible[:1]
                 domains.append((None, *eligible) if self.target == "auto" else eligible)
 
         # Seed large searches with extremes and mixed policies. Only an

@@ -15,7 +15,7 @@ from tests.test_spatial import decode
 class ChemicalCompactionTests(unittest.TestCase):
     options = dict(product=1123, recipes={1123: 32}, optimize="throughput", station="ils",
                    max_stations=1, research="all-no-fog-machines", warpers="auto",
-                   proliferator=3, spray_delivery="auto")
+                   proliferator=3, spray_mode="auto", spray_delivery="auto")
 
     @classmethod
     def setUpClass(cls):
@@ -122,7 +122,7 @@ class ChemicalCompactionTests(unittest.TestCase):
     def test_cli_combination_and_budget_fallbacks(self):
         args = ("Graphene --optimize throughput --station ils --max-stations 1 "
                 "--research all-no-fog-machines --compact --warpers auto --proliferator 3 "
-                "--spray-delivery auto --recipe Graphene=32 --combine")
+                "--spray-mode auto --spray-delivery auto --recipe Graphene=32 --combine")
         out, err = StringIO(), StringIO()
         with redirect_stdout(out), redirect_stderr(err):
             self.assertEqual(main(args.split()), 0)

@@ -52,7 +52,7 @@ clear belt approach, depot, requesting distributor, sorter and power. If the
 research, space or budget doesn't allow it at the best rate, a labeled manual
 inlet is still valid. An explicit `--warpers belt` stays manual.
 
-For a single-ILS Matrix Lab factory (`--optimize throughput --station ils --max-stations 1 --research all-no-fog-machines --proliferator 3 --warpers auto`),
+For a single-ILS Matrix Lab factory (`--optimize throughput --station ils --max-stations 1 --research all-no-fog-machines --proliferator 3 --spray-mode auto --warpers auto`),
 the ILS stores Iron Ingots, Glass, Circuit Boards, Magnetic Coils and the
 Matrix Lab product. One distributor requests Proliferator Mk.III for the
 coaters. A **second** distributor requests Space Warpers: a filtered depot

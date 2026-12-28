@@ -10,9 +10,12 @@ from dsp.cli import report
 
 class TargetSearchTests(unittest.TestCase):
     def test_default_both_credits_intermediates_and_paints_bonus_products(self):
-        args = dict(inputs="raw", proliferator=3, spray_mode="extra")
+        args = dict(inputs="raw", proliferator=3)
         default = generate("Circuit Board", 500, **args)
-        self.assertEqual(default, generate("Circuit Board", 500, **args, spray_target="both"))
+        explicit = generate("Circuit Board", 500, **args, spray_target="both", spray_mode="prefer-extra")
+        self.assertEqual(default, explicit)
+        self.assertEqual(default.search.evaluated, 1)
+        self.assertTrue(all(s.spray.mode == "extra" for s in default.plan.stages))
         self.assertEqual(default.plan.imports, {1001: 320, 1002: 160, 1143: Fraction(79, 3)})
         self.assertEqual(default.counts[2313], 5)  # two ores, two ingots and final boards
         self.assertEqual(sum(m.row.output_coaters for m in default.modules), 3)
@@ -26,7 +29,7 @@ class TargetSearchTests(unittest.TestCase):
 
     def test_outputs_only_does_not_boost_producer_but_can_boost_consumer(self):
         args = dict(proliferator=3, spray_target="outputs")
-        direct = generate("Circuit Board", 500, **args)
+        direct = generate("Circuit Board", 500, **args, spray_mode="auto")
         self.assertEqual(direct.search.evaluated, 1)  # no ineffective speed vs extra choice
         self.assertEqual(direct.plan.imports, {1101: 500, 1104: 250, 1143: Fraction(25, 3)})
         self.assertEqual(direct.modules[0].stage.spray.mode, "off")
@@ -66,12 +69,15 @@ class TargetSearchTests(unittest.TestCase):
         self.assertEqual(result.modules[0].row.output_coaters, 1)
 
     def test_required_vs_optional_and_disabled_targets(self):
-        required = generate("Gear", 60, proliferator=3, spray_target="inputs", optimize="power")
-        self.assertGreater(required.spray_rate, 0)
-        self.assertEqual(required.search.evaluated, 2)
-        optional = generate("Gear", 60, proliferator=3, spray_target="auto", optimize="power")
-        self.assertEqual(optional.spray_rate, 0)
-        self.assertEqual(optional.search.evaluated, 3)
+        for mode, count in (("prefer-extra", 1), ("auto", 2)):
+            with self.subTest(mode=mode):
+                args = dict(proliferator=3, spray_mode=mode, optimize="power")
+                required = generate("Gear", 60, spray_target="inputs", **args)
+                self.assertGreater(required.spray_rate, 0)
+                self.assertEqual(required.search.evaluated, count)
+                optional = generate("Gear", 60, spray_target="auto", **args)
+                self.assertEqual(optional.spray_rate, 0)
+                self.assertEqual(optional.search.evaluated, count + 1)
         self.assertEqual(generate("Gear", 60), generate("Gear", 60, proliferator=3, spray_target="none"))
         with self.assertRaisesRegex(ValueError, "target"):
             generate("Gear", 60, proliferator=3, spray_target="sometimes")

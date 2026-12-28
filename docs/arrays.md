@@ -88,10 +88,10 @@ ordinary single-row alternative: 40 colliders at 4,800/min, no array to fold.
 The input belt can be the limiting factor **before** line length. With the
 same options, Deuterium uses six two-belt lines with 15 colliders apiece:
 7,200 Hydrogen/min per line already fills a four-high Mk.III feed. Total
-output is **21,600 Deuterium/min**. Strange Matter uses three four-belt lines
-with 22 colliders each, returning **990/min**. These examples use the
-respective direct collider recipes; stochastic hydrogen fractionation is not
-modeled.
+output is **21,600 Deuterium/min**. With `--spray-mode speed`, Strange Matter
+uses three four-belt lines with 22 colliders each, returning **990/min**.
+These examples use the respective direct collider recipes; stochastic
+hydrogen fractionation is not modeled.
 
 ## Placement and capacity model
 

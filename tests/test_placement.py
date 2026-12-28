@@ -121,7 +121,7 @@ class LatitudeTests(unittest.TestCase):
 class PizzaAPITests(unittest.TestCase):
     def test_throughput_splits_production_and_spray_once_across_designs(self):
         result = generate("Graphene", recipes={"Graphene": 32}, research="all-no-fog-machines",
-                          pizza=True, optimize="throughput", proliferator=3, warpers="auto")
+                          pizza=True, optimize="throughput", proliferator=3, spray_mode="auto", warpers="auto")
         self.assertEqual((result.pizza.slices, result.pizza.hemisphere), (20, "north"))
         self.assertEqual(result.hemisphere_rate, 20 * result.rate)
         self.assertEqual(result.planet_rate, 40 * result.rate)

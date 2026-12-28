@@ -27,7 +27,7 @@ nor simulates transport delays or logistics vehicles.
 
 ```sh
 python -m dsp 'Refined Oil' --recipe 'Refined Oil=16' --optimize throughput \
-  --station ils --max-stations 1 --compact --warpers auto --proliferator 3
+  --station ils --max-stations 1 --compact --warpers auto --proliferator 3 --spray-mode speed
 ```
 
 Recipe 16 takes crude oil and discharges two products. There is **no**

@@ -17,7 +17,9 @@ from .catalog import (
 from .chain import Plan, Stage
 from .codec import encode
 from .proliferation import Spray, validate_spray
-from .search import DEFAULT_SEARCH, DEFAULT_SEARCH_BUDGET, SearchInfo, SprayPolicy, unit_plans
+from .search import (
+    DEFAULT_SEARCH, DEFAULT_SEARCH_BUDGET, DEFAULT_SPRAY_MODE, SearchInfo, SprayPolicy, unit_plans,
+)
 from .upgrades import Upgrades
 from .warpers import POLICIES as WARPERS
 
@@ -1094,7 +1096,7 @@ def generate(
     max_lab_height: int | None = None,
     proliferator: int = 0,
     spray_target: str = "both",
-    spray_mode: str = "auto",
+    spray_mode: str = DEFAULT_SPRAY_MODE,
     spray_delivery: str = "auto",
     spray_recipes: Iterable[int] | int = (),
     self_spray: bool = False,
@@ -1127,7 +1129,9 @@ def generate(
 
     `proliferator` 1–3 coats selected recipes' inputs and outputs by default.
     `spray_target` also accepts inputs, outputs, none and auto (optional inputs).
-    `spray_mode` selects extra products, speedup or automatic effect selection.
+    `spray_mode='prefer-extra'` uses extra products wherever supported, speedup
+    otherwise. Use 'auto' to compare modes, 'extra' to require extra products,
+    or 'speed' to require speedup.
     Painting outputs helps eligible consumers, not the machine producing them.
     Proliferator is supplied externally via `spray_delivery` even in raw plans.
     With a station cap, equal throughput favors automatic sources in this order:
@@ -1334,7 +1338,7 @@ def generate_science(
     max_lab_height: int | None = None,
     proliferator: int = 0,
     spray_target: str = "both",
-    spray_mode: str = "auto",
+    spray_mode: str = DEFAULT_SPRAY_MODE,
     spray_delivery: str = "auto",
     self_spray: bool = False,
     search: str = DEFAULT_SEARCH,

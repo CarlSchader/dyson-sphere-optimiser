@@ -15,7 +15,7 @@ class LatitudeWarperTests(unittest.TestCase):
     def alloy_cli(self, warpers):
         args = ['Titanium Alloy', '--optimize', 'throughput', '--station', 'ils', '--max-stations', '1',
                 '--research', 'all-no-fog-machines', '--dense', '--warpers', warpers,
-                '--proliferator', '3', '--spray-delivery', 'auto', '--latitude', '-60']
+                '--proliferator', '3', '--spray-mode', 'auto', '--spray-delivery', 'auto', '--latitude', '-60']
         out, err = StringIO(), StringIO()
         with redirect_stdout(out), redirect_stderr(err):
             self.assertEqual(main(args), 0)
@@ -119,7 +119,7 @@ class LatitudeWarperTests(unittest.TestCase):
         # box and warpers in regular storage still fit at full output.
         result = generate('Titanium Alloy', optimize='throughput', station='ils', max_stations=1,
                           research='all-no-fog-machines', latitude=-60, compact='dense', proliferator=3,
-                          warpers='auto', spray_delivery='auto', budget=891)
+                          warpers='auto', spray_mode='auto', spray_delivery='auto', budget=891)
         module, = result.modules
         self.assertEqual((result.rate, result.spray_rate, result.stations), (3600, 300, 1))
         self.assertLessEqual(result.buildings, 891)

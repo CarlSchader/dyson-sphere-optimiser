@@ -103,6 +103,7 @@ class FeedbackOptimizerTests(unittest.TestCase):
                 self.assertTrue(all(h.warpers == "ils" for h in r.station_flow.hubs))
                 self.assertEqual({h.module for h in r.station_flow.hubs
                                   if any(p.role == "product" for p in h.ports)}, {1, 2})
+                self.assertEqual(r.search.selected_modes[16].mode, "extra")
                 loop = r.modules[-1]
                 self.assertEqual(loop.stage.spray.mode, "speed")
                 self.assertEqual(loop.row.counts[2313], 3 * loop.array_lines)

@@ -55,7 +55,7 @@ class AutomaticSprayTests(unittest.TestCase):
             (dict(research=profile.without_technologies(1608)), "belt"),
         ]:
             with self.subTest(source=source, budget=overrides.get("budget")):
-                result = generate("Energetic Graphite", **(self.graphite | overrides))
+                result = generate("Energetic Graphite", **(self.graphite | overrides), spray_mode="auto")
                 self.assertEqual(result.rate, 28800)
                 self.assertEqual(result.policy.delivery, source)
                 self.assertEqual(bool(result.modules[0].row.ports), source == "belt")

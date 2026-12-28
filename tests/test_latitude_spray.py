@@ -10,7 +10,7 @@ from tests.test_slice_codec import read_slice
 class LatitudeSprayTests(unittest.TestCase):
     def check_export(self, product, minimum, requested='auto', *, expected=None, **overrides):
         options = dict(optimize='throughput', research='all-no-fog-machines', station='ils',
-                       max_stations=1, proliferator=3, warpers='auto', latitude=-40,
+                       max_stations=1, proliferator=3, spray_mode='auto', warpers='auto', latitude=-40,
                        spray_delivery=requested, recipes={1123: 32} if product == 1123 else None)
         result = generate(product, **(options | overrides))
         self.assertGreaterEqual(result.rate, minimum)

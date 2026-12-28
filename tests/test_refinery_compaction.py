@@ -11,7 +11,7 @@ from tests.test_collider_arrays import OPTIONS, check_routes
 class PlasmaCompactionTests(unittest.TestCase):
     def test_plain_and_sprayed_folded_refineries_keep_both_returns(self):
         for tier in (0, 3):
-            args = OPTIONS | dict(proliferator=tier, recipes={1114: 16})
+            args = OPTIONS | dict(proliferator=tier, spray_mode='auto', recipes={1114: 16})
             base = generate('Refined Oil', **args)
             oil = 6000 if tier else 3000
             self.assertEqual(base.rate, oil)
@@ -44,7 +44,7 @@ class PlasmaCompactionTests(unittest.TestCase):
                         self.assertEqual((delta.after.width, delta.after.height), (112, 48))
 
     def test_hydrogen_target_counts_only_its_own_four_discharge_belts(self):
-        r = generate('Hydrogen', **OPTIONS, recipes={1120: 16}, compact=True)
+        r = generate('Hydrogen', **OPTIONS, spray_mode='auto', recipes={1120: 16}, compact=True)
         self.assertEqual((r.rate, r.spray_rate), (3000, 250))
         self.assertEqual(r.plan.surplus, {1114: 6000})
         self.assertEqual(r.station_flow.returned, 3000)

@@ -60,13 +60,14 @@ class SpraySearchTests(unittest.TestCase):
                             for row in estimates)
             totals.append(cost)
         result = generate("Gear", 2000, inputs="raw", search="rows", research="late",
-                          proliferator=3, spray_target="auto", use=[2315, 2305, 2003, 2014])
+                          proliferator=3, spray_mode="auto", spray_target="auto", use=[2315, 2305, 2003, 2014])
         self.assertEqual(result.buildings, min(totals))
         self.assertEqual(result.search.evaluated, 9)
         self.assertFalse(result.search.truncated)
 
     def test_mixed_seed_before_large_product_and_budget_status(self):
-        args = dict(inputs="raw", proliferator=3, spray_target="auto", search="rows", research="late")
+        args = dict(inputs="raw", proliferator=3, spray_mode="auto", spray_target="auto",
+                    search="rows", research="late")
         extremes = generate("Processor", 500, **args, search_budget=3)
         mixed = generate("Processor", 500, **args, search_budget=4)
         self.assertTrue(mixed.search.truncated)

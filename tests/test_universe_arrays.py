@@ -17,7 +17,7 @@ from tests.test_slice_codec import read_slice
 
 
 OPTIONS = dict(optimize='throughput', station='ils', max_stations=2, research='all-no-fog-machines',
-               warpers='auto', proliferator=3, spray_delivery='auto')
+               warpers='auto', proliferator=3, spray_mode='auto', spray_delivery='auto')
 INPUTS = {6001, 6002, 6003, 6004, 6005, 1122}
 
 
@@ -29,7 +29,7 @@ class UniverseArrayTests(unittest.TestCase):
     def test_exact_cli_and_saturated_collector(self):
         args = ['Universe Matrix', '--optimize', 'throughput', '--station', 'ils', '--max-stations', '2',
                 '--research', 'all-no-fog-machines', '--dense', '--warpers', 'auto',
-                '--proliferator', '3', '--spray-delivery', 'auto']
+                '--proliferator', '3', '--spray-mode', 'auto', '--spray-delivery', 'auto']
         out, err = StringIO(), StringIO()
         with redirect_stdout(out), redirect_stderr(err):
             self.assertEqual(main(args), 0)
@@ -252,9 +252,10 @@ class UniverseArrayTests(unittest.TestCase):
         self.assertEqual(sum(module.lab_layers), 900)
         self.check_export(result, module.blueprint)
         # No amount of station stacking can pile an ordinary sorter's output.
-        slow = generate(6006, **OPTIONS, use=[2001, 2011], spray_mode='speed')
+        speed = OPTIONS | dict(spray_mode='speed')
+        slow = generate(6006, **speed, use=[2001, 2011])
         self.assertEqual((slow.rate, slow.station_flow.capacity), (3 * 360, 3 * 360))
-        limited = generate(6006, **OPTIONS, mass_construction=3, supply={6001: 481}, spray_mode='speed')
+        limited = generate(6006, **speed, mass_construction=3, supply={6001: 481})
         self.assertEqual(limited.rate, 481)
         self.assertLessEqual(limited.buildings, 900)
 

@@ -40,7 +40,7 @@ transport delays are not simulated.
 ```sh
 python -m dsp Graphene --optimize throughput --station ils --max-stations 1 \
   --research all-no-fog-machines --compact --warpers auto --proliferator 3 \
-  --spray-delivery auto --recipe Graphene=32 --format report
+  --spray-mode speed --spray-delivery auto --recipe Graphene=32 --format report
 ```
 
 The fire-ice recipe has **two outputs**. Each of four lines takes 6,000
@@ -70,7 +70,7 @@ square. All these choices keep the same production and service requirements.
 ```sh
 python -m dsp 'Electromagnetic Matrix' --optimize throughput --station ils \
   --max-stations 1 --research all-no-fog-machines --dense --warpers auto \
-  --proliferator 3 --spray-delivery auto
+  --proliferator 3 --spray-mode speed --spray-delivery auto
 ```
 
 One ILS serves four independent lines. Each line has **12 ground bases**, each

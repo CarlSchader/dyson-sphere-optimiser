@@ -12,7 +12,7 @@ from tests.test_slice_codec import read_slice
 
 
 OPTIONS = dict(optimize='throughput', station='ils', max_stations=1, research='all-no-fog-machines',
-               warpers='auto', proliferator=3, spray_delivery='auto')
+               warpers='auto', proliferator=3, spray_mode='auto', spray_delivery='auto')
 
 
 class LabCompactionTests(unittest.TestCase):
@@ -167,7 +167,7 @@ class LabCompactionTests(unittest.TestCase):
     def test_exact_dense_cli_and_balanced_alternative(self):
         args = ['Electromagnetic Matrix', '--optimize', 'throughput', '--station', 'ils', '--max-stations', '1',
                 '--research', 'all-no-fog-machines', '--dense', '--warpers', 'auto', '--proliferator', '3',
-                '--spray-delivery', 'auto']
+                '--spray-mode', 'auto', '--spray-delivery', 'auto']
         out, err = StringIO(), StringIO()
         with redirect_stdout(out), redirect_stderr(err):
             self.assertEqual(main(args), 0)

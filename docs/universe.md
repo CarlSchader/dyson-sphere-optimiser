@@ -8,7 +8,7 @@ an unproliferated line cannot fit those seven types in a single five-slot ILS.
 ```sh
 python -m dsp 'Universe Matrix' --optimize throughput --station ils \
   --max-stations 2 --research all-no-fog-machines --dense \
-  --warpers auto --proliferator 3 --spray-delivery auto
+  --warpers auto --proliferator 3 --spray-mode speed --spray-delivery auto
 ```
 
 The example makes **21,600 Universe Matrices/min** with 180 towers, each 15

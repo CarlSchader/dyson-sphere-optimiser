@@ -17,7 +17,9 @@ from .optimizer import (
 from .photons import LENS_MODES
 from .planet import BANDS, DEGREES_PER_ROW, SUPPORTED_SLICES
 from .profiles import dumps_research, loads_research
-from .search import DEFAULT_SEARCH, DEFAULT_SEARCH_BUDGET, DELIVERIES, SEARCH_METHODS, SPRAY_MODES, TARGETS
+from .search import (
+    DEFAULT_SEARCH, DEFAULT_SEARCH_BUDGET, DEFAULT_SPRAY_MODE, DELIVERIES, SEARCH_METHODS, SPRAY_MODES, TARGETS,
+)
 from .stations import MAX_CHARGE_MW
 
 
@@ -94,8 +96,9 @@ def _parser() -> argparse.ArgumentParser:
                        help="externally supplied tier; 0 disables spraying (default)")
     spray.add_argument("--spray-target", choices=TARGETS, default="both",
                        help="coat inputs and/or outputs (default both with a tier); auto permits skipping inputs")
-    spray.add_argument("--spray-mode", choices=SPRAY_MODES, default="auto",
-                       help="effect for machines receiving fully coated ingredients (default: compare eligible modes)")
+    spray.add_argument("--spray-mode", choices=SPRAY_MODES, default=DEFAULT_SPRAY_MODE,
+                       help="default: %(default)s (extra products where supported, speedup otherwise); "
+                            "auto compares eligible modes; extra or speed forces one effect")
     spray.add_argument("--spray-recipe", dest="spray_recipes", action="append", type=int, default=[],
                        metavar="ID", help="limit spraying to these recipe IDs (repeatable; default all)")
     spray.add_argument("--spray-delivery", choices=DELIVERIES, default="auto",
