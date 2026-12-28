@@ -34,7 +34,7 @@ def _parser() -> argparse.ArgumentParser:
                '  dsp-opt "Circuit Board" --rate 120 | tee circuit.txt',
     )
     p.add_argument("product", nargs="?", help="output item name or ID")
-    p.add_argument("--rate", help="target items/min, decimal or fraction (default 60; omit for throughput)")
+    p.add_argument("--rate", help="target items or launches/min, decimal or fraction (default 60; omit for throughput)")
     p.add_argument("--optimize", choices=OBJECTIVES, default="buildings", help="default: buildings")
     p.add_argument("--budget", type=int, help="max total buildings, including belts and repeat stamps")
     p.add_argument("--max-stations", type=int, metavar="N",
@@ -56,6 +56,12 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--lenses", choices=LENS_MODES, default="auto",
                    help="Ray Receiver lens mode for Critical Photon generation (default: auto = graviton if unlocked)")
 
+    launch = p.add_argument_group("Solar Sail launch")
+    launch.add_argument("--launch", action="store_true",
+                        help="place operational EM-Rail Ejectors supplied by an ILS or PLS (omit product)")
+    launch.add_argument("--orbit", metavar="1..20|auto", choices=('auto', *(str(n) for n in range(1, 21))),
+                        help="target an existing swarm orbit (default 1) or enable Auto Orbit")
+
     sci = p.add_argument_group("research mode (science consumption)")
     sci.add_argument("--science", action="store_true",
                      help="generate research-mode Matrix Lab blueprints consuming science matrices (omit product)")
@@ -74,7 +80,7 @@ def _parser() -> argparse.ArgumentParser:
                           help="plan one station wedge; one paste, rates and limits per slice, "
                                "no exposed belts or compact pass")
     location.add_argument("--polar", action="store_true",
-                          help="concentric polar-ring Critical Photon blueprint (Bands 4-7; one paste, no exposed belts)")
+                          help="concentric rings for Critical Photon or --launch (Bands 4-7; one paste)")
     site.add_argument("--slices", type=int, choices=SUPPORTED_SLICES,
                       help="pizza slices in one hemisphere (default: 20)")
     site.add_argument("--hemisphere", choices=("north", "south"),
@@ -203,10 +209,12 @@ def _search_summary(result: Result) -> list[str]:
     coverage = "search budget reached; plans remain untested" if info.truncated else "graph/mode choices exhausted"
     modes = {s.recipe.id: s.spray.mode if s.spray else "off" for s in result.plan.stages}
     graph = ", ".join(f"{i}:{modes.get(i, 'idle')}" for i in result.plan.recipe_ids)
-    arrays = f", {info.arrays} arrays" if result.max_stations is not None or result.pizza or result.polar else ""
+    arrays = f", {info.arrays} arrays" if result.max_stations is not None or result.pizza or result.launch else ""
     if info.refineries:
         arrays += f", {info.refineries} feedback layouts"
-    if result.science is not None:
+    if result.launch is not None:
+        summary_line = f"Solar Sail coating: {'speedup' if modes.get(0) == 'speed' else 'off'}"
+    elif result.science is not None:
         summary_line = f"Research mode effect: {'extra hashes' if modes.get(0) == 'extra' else 'off'}"
     elif result.photons is not None:
         effect = "speedup" if modes.get(0) == "speed" else "off"
@@ -252,7 +260,8 @@ def _flows(stage, show_source: bool) -> str:
     if stage.recipe.id == 0 and not stage.outputs:
         line = f"Consume: {_rates(stage.inputs, stage.cycles)}"
         if stage.spray and stage.spray_rate:
-            line += f"; extra hashes, {stage.spray_rate} proliferator/min"
+            effect = 'speedup' if stage.recipe.kind == 'ejector' else 'extra hashes'
+            line += f"; {effect}, {stage.spray_rate} proliferator/min"
             if show_source:
                 line += f" via {stage.spray.delivery}"
             coated = [ITEMS[i] for i in stage.inputs if stage.spray.coats(stage.recipe, i, demand=True)]
@@ -326,7 +335,7 @@ def _placement(result: Result, combined: bool) -> list[str]:
         side = cap.hemisphere
         opposite, corner = ("south", "southwest") if side == "north" else ("north", "northwest")
         lines = [
-            f"Polar cap: {side}, {len(cap.bands)} concentric ring{'s' if len(cap.bands) != 1 else ''} "
+            f"Polar cap: {side}, {len(result.placements)} concentric ring{'s' if len(result.placements) != 1 else ''} "
             f"({float(cap.min_latitude):g}°..{float(cap.max_latitude):g}°).",
             f"Place the {corner} cursor corner on row {cap.cursor_row:+d} ({float(cap.cursor_latitude):+g}°) "
             "at a major meridian. Keep the exported orientation; do not cross a tropic.",
@@ -336,7 +345,8 @@ def _placement(result: Result, combined: bool) -> list[str]:
             ring = by_band.get(i)
             usage = "empty"
             if ring is not None:
-                usage = f"{ring.receivers} receivers, {len(ring.row.buildings)} buildings"
+                units = f"{ring.row.counts[2311]} ejectors" if result.launch else f"{ring.receivers} receivers"
+                usage = f"{units}, {len(ring.row.buildings)} buildings"
             lines.append(f"  Band {band.index} ({band.segments} segments, rows {band.min_row}..{band.max_row}, "
                          f"{band.cells} x {band.height} cells): {usage}")
         lines.append(f"Generate --hemisphere {opposite} separately for the opposite pole.")
@@ -395,8 +405,17 @@ def report(result: Result, combined: bool = False) -> str:
     u = result.research.upgrades
     sci = result.science
     ph = result.photons
+    launch = result.launch
+    special = sci is not None or ph is not None or launch is not None
     area = "nominal repeat-pitch cells" if result.pizza else "grid cells"
-    if sci is not None:
+    if launch is not None:
+        orbit = 'Auto Orbit' if launch.orbit == 'auto' else f'swarm orbit {launch.orbit}'
+        header = [
+            f"Solar Sail launch: {result.rate}/min nominal | {result.optimize} | {mode} | {orbit}",
+            f"{launch.ejectors} x EM-Rail Ejector ({launch.rate_per_ejector}/min each); "
+            f"installed capacity {launch.capacity}/min with clear line of sight.",
+        ]
+    elif sci is not None:
         names = ", ".join(ITEMS[i] for i in sci.matrices)
         each = " each" if len(sci.matrices) > 1 else ""
         header = [
@@ -420,7 +439,7 @@ def report(result: Result, combined: bool = False) -> str:
         f"Upgrades: Pile Sorter L{u.pile_sorter}, station stacking L{u.station_stacking}, "
         f"Vertical Construction L{u.vertical_construction} (lab height cap {result.max_lab_height})",
         f"External inputs: {_rates(result.plan.imports)}",
-        *([] if sci is not None or ph is not None else [f"Surplus to remove: {_rates(result.plan.surplus)}"]),
+        *([] if special else [f"Surplus to remove: {_rates(result.plan.surplus)}"]),
         f"Total: {result.buildings} buildings, {result.footprint} {area}, "
         f"{result.power_kw} kW (active equipment + station/distributor standby)",
         f"Build list: {_items(result.counts)}",
@@ -431,7 +450,7 @@ def report(result: Result, combined: bool = False) -> str:
     if seeds:
         lines.append(f"One-time startup stock for all placements (not a steady import): {_items(seeds)}")
     capped = result.max_stations is not None or result.pizza is not None or result.polar is not None
-    if capped or result.warpers != "none" or seeds or ((sci is not None or ph is not None) and result.station != "none"):
+    if capped or result.warpers != "none" or seeds or (special and result.station != "none"):
         from . import station_flow
 
         lines.extend(station_flow.lines(result))
@@ -497,8 +516,8 @@ def report(result: Result, combined: bool = False) -> str:
                     f"   {_flows(m.stage, capped)}",
                 ])
             else:
-                tag = "research mode" if sci is not None else f"recipe {recipe.id}"
-                unit_label = "/min" if sci is not None else " cycles/min"
+                tag = "launch mode" if launch else "research mode" if sci is not None else f"recipe {recipe.id}"
+                unit_label = "/min" if sci or launch else " cycles/min"
                 lines.extend([
                     f"{i}. {recipe.name} ({tag}): {m.repeat} {m.design} stamp(s), each with "
                     f"{m.count} x {ITEMS[m.machine.id]}, {pitch}",
@@ -525,8 +544,11 @@ def report(result: Result, combined: bool = False) -> str:
             lines.append(f"   {m.array_lines} Universe Matrix banks sharing two production stations; "
                          "six input belts and one return per bank")
         elif m.array_lines:
-            kind_label = "research" if sci is not None else "photon return" if ph is not None else "production"
-            lines.append(f"   {m.array_lines} parallel {kind_label} lines per hub")
+            kind_label = "sail feed" if launch else "research" if sci else "photon return" if ph else "production"
+            if m.array_lines == 1 and launch:
+                lines.append("   1 sail feed line per hub")
+            else:
+                lines.append(f"   {m.array_lines} parallel {kind_label} lines per hub")
         if m.lab_layers:
             if dual_lab or sci is not None:
                 heights = ", ".join(f"{m.lab_layers.count(h)} at height {h}" for h in sorted(set(m.lab_layers)))
@@ -535,7 +557,7 @@ def report(result: Result, combined: bool = False) -> str:
             else:
                 lines.append(f"   Lab heights: {', '.join(map(str, m.lab_layers))}; sorters on ground labs only")
         incoming = u.lane_stack(m.sorter, result.station, True)
-        if sci is not None:
+        if sci or launch:
             lines.append(f"   Belt limits: input stacks {incoming} items (no outputs)")
         elif ph is not None:
             if ph.lens_item is not None:
@@ -557,18 +579,21 @@ def report(result: Result, combined: bool = False) -> str:
         lines.extend(packed_ports(result.modules, result.research.limit, buildings=result._packed_buildings()))
     if (result.latitude is None and result.pizza is None and result.polar is None
             and not any(m.fold_center for m in result.modules)):
-        if sci is not None or ph is not None:
+        if special:
             lines.append("Center near the equator, rows east-west. Offline geometry checks only; "
                          "check the paste preview on clear terrain and connect each module to power.")
         else:
             lines.append("Center near the equator, rows east-west. Connect each module to power and remove surplus.")
     else:
-        tail = ("Connect each module to power." if sci is not None or ph is not None
+        tail = ("Connect each module to power." if special
                 else "Connect each module to power and remove surplus.")
         lines.append(f"Offline geometry checks only. Check the paste preview on clear terrain. {tail}")
     if sci is not None:
         lines.append("Research-mode labs run at 1x speed for both Matrix Lab and Self-evolution Lab; "
                      "proliferation adds extra hashes, not speed.")
+    if launch:
+        lines.append("Supply Solar Sails and set up the target swarm orbit(s) in the Dyson Sphere editor. "
+                     "Actual launches depend on orbital visibility and 5°–60° firing pitch; uptime is not simulated.")
     if ph is not None:
         lines.append("Ray Receivers draw 0 kW from the power grid and require a Dyson Sphere or swarm "
                      "with continuous line of sight.")
@@ -605,6 +630,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     try:
+        if args.orbit is not None and not args.launch:
+            parser.error("--orbit requires --launch")
+        if args.launch and (args.science or args.product or args.list or args.export_research or args.startup):
+            parser.error("--launch takes no product and cannot be combined with --science, --list, "
+                         "--export-research or --startup")
         if not args.science and (args.matrices or args.research_speed is not None or args.hashes_per_matrix is not None):
             parser.error("--matrix, --research-speed and --hashes-per-matrix require --science")
         if args.science and (args.list or args.export_research):
@@ -663,11 +693,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 slices=args.slices, hemisphere=args.hemisphere,
             )
         else:
-            if not args.product:
-                parser.error("provide an output product or use --list")
+            if not args.product and not args.launch:
+                parser.error("provide an output product or use --list, --launch or --science")
             depth = int(args.inputs) if args.inputs.isdecimal() else args.inputs
+            orbit = 'auto' if args.orbit == 'auto' else int(args.orbit or 1)
             result = generate(
-                args.product, args.rate, research=research, inputs=depth, station=args.station,
+                'Solar Sail' if args.launch else args.product, args.rate,
+                launch_orbit=orbit if args.launch else None, research=research, inputs=depth, station=args.station,
                 startup=args.startup or "manual",
                 optimize=args.optimize, budget=args.budget, max_stations=args.max_stations,
                 warpers=args.warpers, imports=args.imports,

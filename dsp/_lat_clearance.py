@@ -11,7 +11,7 @@ from math import ceil, floor, hypot
 from .catalog import AUX_MACHINES, MACHINES
 from .planet import CELL_METRES, scale_range
 
-_KINDS = {i: m.kind for i, m in (MACHINES | AUX_MACHINES).items()} | {2208: "receiver"}
+_KINDS = {i: m.kind for i, m in (MACHINES | AUX_MACHINES).items()} | {2208: "receiver", 2311: "ejector"}
 _HUB = ((0, 0, 4, 2.75), (0, 0, 2.75, 4))
 # East/north centre offset and half dimensions. A station and splitter
 # occupy crosses, and the chemical plant leaves two rear pole notches.
@@ -21,6 +21,7 @@ _BOXES = {
     "ils": _HUB, "pls": _HUB,
     "receiver": ((0, 0, 4.7, 2.7), (0, 0, 2.7, 4.7)),
     "receiver_ground": ((0, 0, 2.925, 2.35),),
+    "ejector": ((0, 0, 2.725, 2.725),),
     "splitter": ((0, 0, .625, 1.19), (0, 0, 1.19, .625)),
     "smelter": ((0, 0, 1.45, 1.45),), "assembler": ((0, 0, 1.91, 1.91),),
     "lab": ((0, 0, 2.8, 2.8),), "refinery": ((.008, -.3, 1.754, 3.6),),
@@ -228,6 +229,10 @@ def check(bs, mouths, band, origin_y):
     narrow, wide = min(1., lo), max(1., hi)
     maps = _collisions(bs, mouths, narrow)
     moved = _power(bs, narrow, wide, maps, area)
+    if any(b.item == 2311 for b in bs):
+        from .launch import check_clearance
+
+        check_clearance([(bs, origin_y, band.cells)])
     result = _envelope(bs, narrow) if moved or narrow != 1 else area
     if origin_y + result[1] < band.min_row or origin_y + result[3] - 1 > band.max_row:
         raise ValueError("power sites cross a latitude band boundary")
