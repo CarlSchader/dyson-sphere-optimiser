@@ -327,6 +327,8 @@ def resolve_research(research: str | Research, *, mass_construction: int | None 
 
 
 def _equipment(research: Research, use, caps) -> dict[str, list[Machine]]:
+    if research.limit == 0:
+        raise ValueError("Blueprints are locked: research Mass Construction I or override with --mass-construction")
     allowed = set(research.machines)
     restricted = set()
     for forced, items in ((True, use), (False, caps)):

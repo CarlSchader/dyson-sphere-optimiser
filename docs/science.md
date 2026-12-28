@@ -28,14 +28,15 @@ python -m dsp --science --matrix blue,red,yellow,purple,green --optimize through
   Hash/s (`3,600 × (1 + research_speed)` Hash/min) per lab. Self-evolution
   Labs do **not** research at 3× speed; forcing `--use 'Self-evolution Lab'`
   uses the same number of labs at 4× the power.
-- **Research Speed and hashes per matrix.** `--research-speed N` defaults to
-  `3` once Information Matrix is unlocked (`late`, `all`, `all-no-fog-machines`)
-  and `0` otherwise. `--hashes-per-matrix N` defaults to `900` (matching
+- **Research Speed and hashes per matrix.** By default `--save` and its exported
+  [JSON research profile](profiles.md) use your actual Research Speed level.
+  Presets and version 1 profiles estimate `3` once Information Matrix is unlocked
+  (`late`, `all`, `all-no-fog-machines`) and `0` otherwise. `--research-speed N`
+  overrides either source. `--hashes-per-matrix N` defaults to `900` (matching
   infinite white-science upgrades such as Veins Utilization Lv.5+ and Mission
   Completed!). At level 3 and 900 hashes/matrix, one lab consumes **16
   matrices/min** (**240/min** for a 15-high tower); at level 0, 4/min (60/min
-  per 15-high tower). Research Speed is a CLI/API parameter, not part of the
-  version-1 [JSON research profile](profiles.md).
+  per 15-high tower).
 - **Extra hashes only.** In research mode, proliferated matrices award extra
   hashes (`+12.5%` / `+20%` / `+25%`) and multiply active lab power (`1.3×` /
   `1.7×` / `2.5×`) without changing matrix consumption per lab. Every lab

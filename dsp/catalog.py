@@ -162,6 +162,7 @@ class Research:
     Crafting tech changes affect just their explicit unlocks, not the entire
     prerequisite tree. Stacking upgrades are cumulative within each family.
     Machines can be restricted independently of their crafting recipes.
+    A limit of zero means blueprint pasting is still locked; None is unlimited.
     """
 
     machines: frozenset[int]
@@ -172,8 +173,8 @@ class Research:
     def __post_init__(self) -> None:
         if not isinstance(self.upgrades, Upgrades):
             raise ValueError('Research.upgrades must be an Upgrades profile')
-        if self.limit is not None and (type(self.limit) is not int or self.limit < 1):
-            raise ValueError("Blueprint facility limit must be a positive integer or None")
+        if self.limit is not None and (type(self.limit) is not int or self.limit < 0):
+            raise ValueError("Blueprint facility limit must be a non-negative integer or None")
         # Validate before normalizing. In Python {True} and {1.0} compare equal
         # to {1}; a subset check alone silently authorizes those as recipe 1.
         for field, known in (('machines', MACHINES), ('recipes', RECIPES)):

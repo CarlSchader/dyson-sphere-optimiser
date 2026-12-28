@@ -120,7 +120,7 @@ class CatalogTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             RESEARCH["early"].with_technologies("Not a tech")
         with self.assertRaises(ValueError):
-            replace(RESEARCH["mid"], limit=0)
+            replace(RESEARCH["mid"], limit=-1)
         with self.assertRaises(ValueError):
             Research(frozenset({99999}), frozenset(), None)
         with self.assertRaises(ValueError):

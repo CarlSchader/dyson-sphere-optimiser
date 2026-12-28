@@ -4,7 +4,7 @@ The catalog targets **Dyson Sphere Program 0.10.35.29659**. It contains 175 item
 
 ## Choose research to match your save
 
-A preset describes **what you can build and what you can manufacture**, not just which assemblers you have. The four progression snapshots (`early` through `all`) and the endgame equipment variant below are conveniences, not a save reader or claims about a mandatory research path.
+Use [`--save mysave.dsv`](profiles.md#from-a-game-save) to read your actual research. A preset describes **what you can build and what you can manufacture**, not just which assemblers you have. The four progression snapshots (`early` through `all`) and the endgame equipment variant below are conveniences, not a save reader or claims about a mandatory research path.
 
 | Preset | Representative unlocks | Mass Construction / facilities per paste |
 | --- | --- | --- |

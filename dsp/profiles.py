@@ -6,20 +6,23 @@ import json
 from .catalog import MASS_LIMITS, RESEARCH, Research
 from .upgrades import Upgrades
 
-_VERSION = 1
 _LEVELS = ('pile_sorter', 'station_stacking', 'vertical_construction')
+_SNAPSHOT_LEVELS = {1: _LEVELS, 2: (*_LEVELS, 'research_speed')}
 
 
 def dumps_research(research: Research) -> str:
     """Serialize resolved unlocks, not a reference to a mutable preset definition."""
     if not isinstance(research, Research):
         raise ValueError('expected a Research profile')
+    # Keep existing preset/profile exports byte-for-byte compatible. A save
+    # can also specify Research Speed and a locked (zero) blueprint limit.
+    version = 2 if research.upgrades.research_speed is not None or research.limit == 0 else 1
     return json.dumps({
-        'version': _VERSION,
+        'version': version,
         'machines': sorted(research.machines),
         'recipes': sorted(research.recipes),
         'limit': research.limit,
-        'upgrades': {key: getattr(research.upgrades, key) for key in _LEVELS},
+        'upgrades': {key: getattr(research.upgrades, key) for key in _SNAPSHOT_LEVELS[version]},
     }, indent=2, allow_nan=False)
 
 
@@ -97,11 +100,13 @@ def loads_research(text: str) -> Research:
     if not isinstance(data, dict):
         raise ValueError('research profile must be a JSON object')
     version = data.get('version')
-    if type(version) is not int or version != _VERSION:
-        raise ValueError(f'research version must be the integer {_VERSION}')
-    if 'base' in data:
+    if type(version) is not int or version not in _SNAPSHOT_LEVELS:
+        raise ValueError('research version must be the integer 1 or 2')
+    if version == 1 and 'base' in data:
         return _from_base(data)
     _fields(data, 'research', ('version', 'machines', 'recipes', 'limit', 'upgrades'))
-    _fields(data['upgrades'], 'upgrades', _LEVELS)
+    if version == 1 and data['limit'] == 0:
+        raise ValueError('a locked blueprint limit requires a version 2 profile')
+    _fields(data['upgrades'], 'upgrades', _SNAPSHOT_LEVELS[version])
     return Research(_ids(data, 'machines'), _ids(data, 'recipes'), data['limit'],
                     Upgrades(**data['upgrades']))

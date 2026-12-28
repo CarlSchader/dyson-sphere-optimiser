@@ -40,6 +40,12 @@ UPGRADE_IDS = {
 }
 
 
+def validate_research_speed(level: int) -> int:
+    if type(level) is not int or level < 0 or level.bit_length() > 256:
+        raise ValueError("research_speed must be a non-negative integer within 256 bits")
+    return level
+
+
 def _check_arm(sorter: Machine, reach: int) -> None:
     if sorter.kind != 'sorter' or type(reach) is not int or not 1 <= reach <= 3:
         raise ValueError('Sorter reach must be 1, 2 or 3 and equipment must be a sorter')
@@ -50,8 +56,11 @@ class Upgrades:
     pile_sorter: int = 0
     station_stacking: int = 0
     vertical_construction: int = 0
+    research_speed: int | None = None  # None retains the preset's matrix-based estimate.
 
     def __post_init__(self) -> None:
+        if self.research_speed is not None:
+            validate_research_speed(self.research_speed)
         for name, last in (('pile_sorter', 6), ('station_stacking', 3), ('vertical_construction', 6)):
             level = getattr(self, name)
             if type(level) is not int or not 0 <= level <= last:

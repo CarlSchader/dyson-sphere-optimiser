@@ -17,6 +17,7 @@ from .optimizer import (
 from .photons import LENS_MODES
 from .planet import BANDS, DEGREES_PER_ROW, SUPPORTED_SLICES
 from .profiles import dumps_research, loads_research
+from .save import load_save_research
 from .search import (
     DEFAULT_SEARCH, DEFAULT_SEARCH_BUDGET, DEFAULT_SPRAY_MODE, DELIVERIES, SEARCH_METHODS, SPRAY_MODES, TARGETS,
 )
@@ -61,7 +62,7 @@ def _parser() -> argparse.ArgumentParser:
     sci.add_argument("--matrix", dest="matrices", metavar="MATRIX", action="append", default=[],
                      help="matrix color, name or ID (repeatable or comma-separated; default white with --science)")
     sci.add_argument("--research-speed", type=int, metavar="N",
-                     help="Research Speed upgrade level (default 3 once Information Matrix is unlocked, else 0)")
+                     help="Research Speed level (default: saved level, else 3 with Information Matrix or 0)")
     sci.add_argument("--hashes-per-matrix", metavar="N",
                      help="hashes required per matrix (default 900)")
 
@@ -113,6 +114,8 @@ def _parser() -> argparse.ArgumentParser:
                       help="default: %(default)s (includes Dark Fog equipment and all upgrades); "
                            "all-no-fog-machines excludes only the special assembler, smelter and lab")
     base.add_argument("--research-file", type=Path, metavar="PATH", help="load a JSON research profile")
+    base.add_argument("--save", type=Path, metavar="PATH",
+                      help="read research from a vanilla DSP .dsv save without modifying it")
     for verb in ("unlock", "lock"):
         tech.add_argument(f"--{verb}-tech", metavar="TECH", action="append", default=[],
                           help=f"{verb} individual technology by name or ID (repeatable)")
@@ -612,8 +615,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                                                    or args.slices is not None or args.hemisphere
                                                    or args.lenses != "auto"):
             parser.error("placement and lens options apply only when generating a factory")
-        research = (loads_research(args.research_file.read_text(encoding="utf-8"))
-                    if args.research_file else RESEARCH[args.research])
+        if args.save:
+            research = load_save_research(args.save)
+        elif args.research_file:
+            research = loads_research(args.research_file.read_text(encoding="utf-8"))
+        else:
+            research = RESEARCH[args.research]
         research = research.with_technologies(*args.unlock_tech).without_technologies(*args.lock_tech)
         research = resolve_research(research, mass_construction=args.mass_construction,
                                     pile_sorter_level=args.pile_sorter_level, station_stacking=args.station_stacking,

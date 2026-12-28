@@ -20,7 +20,7 @@ from .catalog import ITEMS, MACHINES, STATION_SLOTS, Machine, Recipe, Research, 
 from .codec import Building
 from .delivery import Delivery, delivery
 from .proliferation import Spray
-from .upgrades import Upgrades
+from .upgrades import Upgrades, validate_research_speed
 from .wiring import coater
 
 COLORED_MATRICES = (6001, 6002, 6003, 6004, 6005)
@@ -106,17 +106,12 @@ def parse_matrices(matrices: Iterable[str | int] | str | int | None = None) -> t
 
 
 def default_research_speed(research: Research) -> int:
-    """Default Research Speed level: 3 once Information Matrix is unlocked, else 0."""
+    """Use a saved level when present, otherwise estimate from Information Matrix."""
     if not isinstance(research, Research):
         raise ValueError("expected a Research profile")
+    if research.upgrades.research_speed is not None:
+        return research.upgrades.research_speed
     return 3 if 55 in research.recipes else 0
-
-
-def validate_research_speed(level: int) -> int:
-    """Validate a non-negative integer Research Speed upgrade level."""
-    if type(level) is not int or level < 0 or level.bit_length() > 256:
-        raise ValueError("research_speed must be a non-negative integer within 256 bits")
-    return level
 
 
 def parse_hashes_per_matrix(value: str | int | float | Fraction) -> Fraction:

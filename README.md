@@ -24,7 +24,10 @@ python -m dsp 'Circuit Board' --rate 120 > circuit.txt 2> report.txt
 # Build from raw ores instead of importing ingots (25 buildings)
 python -m dsp 'Circuit Board' --rate 120 --inputs raw
 
-# Match your save's tech progress (early, mid, late, all-no-fog-machines, or all)
+# Use your game's research directly (read-only, no mod required)
+python -m dsp Processor --save mysave.dsv --rate 600
+
+# Or approximate your progress with a preset
 python -m dsp 'Circuit Board' --rate 120 --research early
 python -m dsp Processor --rate 60 --research mid
 
@@ -126,7 +129,8 @@ Run `python -m dsp --help` for all options, or `--list items|recipes|equipment|t
 | `--latitude DEG`, `--pizza`, `--polar` | Build for a specific latitude, a repeatable wedge (`--slices`), or concentric polar photon rings (`--hemisphere`). |
 | `--science`, `--matrix LIST` | Generate research-mode labs (`--research-speed`, `--hashes-per-matrix`). |
 | `--lenses MODE` | Ray Receiver lens mode for `Critical Photon` (`auto`, `graviton`, `none`, `dark-fog`). |
-| `--research PRESET`, `--research-file PATH` | Choose a tech preset or save/load your own JSON profile (`--export-research`, `--unlock-tech`, `--lock-tech`). |
+| `--save PATH` | Read research from a [vanilla DSP save](docs/profiles.md#from-a-game-save). Use `python -m dsp --save mysave.dsv --export-research > research.json` to save just the research. |
+| `--research PRESET`, `--research-file PATH` | Start from a preset or a JSON profile and optionally adjust unlocks with `--unlock-tech` and `--lock-tech`. |
 | `--combine`, `--format MODE` | Pack modules into one blueprint; print `both` (default), `blueprints`, or `report`. |
 
 ## Python API
@@ -149,7 +153,7 @@ print(factory.combined_blueprint())
 - [Planet latitude bands](docs/latitude.md) · [Repeatable pizza slices](docs/pizza.md)
 - [Station-capped optimization](docs/station-allocation.md) · [Space Warper delivery](docs/warpers.md)
 - [Seeded refinery loops](docs/refinery.md) · [Routed layouts](docs/spatial.md) · [Direct-transfer modules](docs/shared.md)
-- [Research presets & data](docs/research.md) · [JSON research profiles](docs/profiles.md) · [Blueprint format & notices](docs/blueprint-format.md)
+- [Research presets & data](docs/research.md) · [Game saves & JSON research profiles](docs/profiles.md) · [Blueprint format & notices](docs/blueprint-format.md)
 
 ## Good to know
 
