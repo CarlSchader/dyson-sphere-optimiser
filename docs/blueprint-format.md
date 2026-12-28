@@ -27,7 +27,7 @@ Mk.I and Mk.II use the maximum whether supplied as ingredients or spray stock,
 in dedicated or reused stations. All product slots request maximum storage.
 Actual storage is limited by capacity research in the destination save.
 Drone range is planet-wide; vessels have unlimited range and require warpers
-beyond 12 AU.
+beyond 12 AU. Minimum loads default to 10% for drones and 20% for ILS vessels.
 
 All production and auxiliary stations enable drone auto-replenishment (word
 330). ILS also enables vessel auto-replenishment (word 331 is 1 for ILS and

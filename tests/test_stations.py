@@ -30,7 +30,7 @@ class StationTests(unittest.TestCase):
         self.assertEqual(params[192:200], (1, 2, 0, 0, 1, 1, 0, 0))
         self.assertEqual(params[236:240], (2, 0, 0, 0))
         self.assertEqual(params[320:332], (5_000_000, -100000000, 240000000, 1, 480000,
-                                           1, 10, 100, 0, 0, 1, 1))
+                                           1, 10, 20, 0, 0, 1, 1))
         self.assertFalse(any(params[18:192] + params[200:236] + params[240:320] + params[332:]))
 
         station = Building(2104, 50, 0, 0, params=params)
@@ -118,6 +118,7 @@ class StationTests(unittest.TestCase):
                 for item, _, params in records:
                     self.assertIn(1301 if item == primary else 1143, params[:30:6])
                     self.assertEqual(params[320], 5_000_000 if item == 2104 else 1_000_000)
+                    self.assertEqual(params[326:328], (10, 20 if item == 2104 else 100))
                     self.assertEqual(params[328:332], (4, 0, 1, 1 if item == 2104 else 0))
 
     def test_encoded_spray_and_warper_boxes_replenish_bots(self):

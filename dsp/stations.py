@@ -70,9 +70,11 @@ def station_params(
             params[offset:offset + 2] = 1, storage[item]
 
     # Global drones, unlimited vessel range, orbital collectors, warpers
-    # required past 12 AU, 10%/100% minimum loads.
+    # required past 12 AU.
     charge = max_charge_per_tick(2104 if kind == "ils" else 2103)
-    params[320:328] = charge, -100_000_000, 240_000_000, 1, 480_000, 1, 10, 100
+    params[320:326] = charge, -100_000_000, 240_000_000, 1, 480_000, 1
+    params[326] = 10  # Minimum drone load (%).
+    params[327] = 20 if kind == "ils" else 100  # Minimum vessel load (%), unused by PLS.
     params[328] = output_stack
     params[330] = 1  # Auto-replenish drones on both station types.
     params[331] = int(kind == "ils")  # Only interstellar stations use vessels.
