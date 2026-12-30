@@ -13,7 +13,7 @@ from math import hypot
 
 from .catalog import MACHINES, Machine
 from .codec import Building
-from .delivery import _emit_waypoints, _length, depot_distributor, spray_port, transfer
+from .delivery import _emit_waypoints, _length, box_approach, depot_distributor, spray_port, transfer
 from .proliferation import Spray
 from .shared_routes import Cell, mouth
 from .stations import STATION_PITCH, station_params
@@ -139,7 +139,8 @@ def _compact_power(site, hosts, clear_y):
 def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
              reuse_port: int | None, buses: tuple[tuple[int, int, int], ...],
              towers: tuple[Cell, ...], upgrades: Upgrades = Upgrades(),
-             compact: bool = False, clear_y: int | None = None) -> Delivery:
+             compact: bool = False, clear_y: int | None = None,
+             occupied: frozenset[Cell] = frozenset()) -> Delivery:
     """Return additive hardware and half-open bounds relative to the host.
 
     Each bus is (x, lowest cargo y, highest cargo y). Reuse requires the host
@@ -147,6 +148,8 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
     Host poles cover all production equipment including ingredient coaters.
     Compact arms all face east. clear_y includes the northernmost cargo and
     service obstacles in the approach strip; the folded banks lie east of it.
+    For ordinary boxes, occupied includes cargo (even uncoated), poles and
+    reserved warper bays on both sides of the station.
     """
     if compact:
         # A box, manual inlet or reused hub can also feed a short chemical
@@ -160,8 +163,31 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
     elif (not 1 <= len(buses) <= 2 or len({x for x, _, _ in buses}) != len(buses)
           or any(abs(x) != 11 or not -15 <= lo <= hi <= 15 for x, lo, hi in buses)):
         raise ValueError("expected one array spray bus per occupied bank")
+    buses = tuple(sorted(buses, reverse=True))
+    if not compact and spray.delivery == "box" and reuse_port is None:
+        # A dual feed turns below the entire fan. Try starting on either
+        # bank: a tall northern arm need not push the opposite box away.
+        turn_y = min(-5, *(lo - 2 for _, lo, _ in buses), *(y - 2 for _, y in occupied))
+        choices = []
+        orders = (buses, buses[::-1]) if len(buses) == 2 else (buses,)
+        for order in orders:
+            x, _, high = order[0]
+            # The direct ramp needs just its own strip; the horizontal
+            # self-coater and its return must clear the whole station head.
+            if spray.self_spray:
+                top = max(3, *(hi for _, _, hi in buses), *(y for _, y in occupied))
+            else:
+                top = max(0, high, *(y for u, y in occupied if abs(u - x) <= 3))
+            try:
+                choices.append(route(spray, belt, sorter, station=station, reuse_port=None,
+                                     buses=order, towers=towers, upgrades=upgrades,
+                                     clear_y=top, turn_y=turn_y))
+            except ValueError:
+                continue  # No clear linked pole; try the other side or the original approach.
+        if choices:
+            return min(choices, key=lambda s: (s.top - s.bottom, sum(s.counts.values())))
     return route(spray, belt, sorter, station=station, reuse_port=reuse_port,
-                 buses=tuple(sorted(buses, reverse=True)), towers=towers, upgrades=upgrades,
+                 buses=buses, towers=towers, upgrades=upgrades,
                  clear_y=clear_y if compact else None, turn_y=-19)
 
 
@@ -192,6 +218,7 @@ def route(spray: Spray, belt: Machine, sorter: Machine, *, station: str, reuse_p
     rate = belt.speed * stack
     counts = {}
     source = box = None
+    powered = False
     port = reuse_port
     loop = ()
     if dedicated:
@@ -208,7 +235,10 @@ def route(spray: Spray, belt: Machine, sorter: Machine, *, station: str, reuse_p
         path.append((path[-1][0], y, 0))
     else:
         if kind == "box":
-            box = (x - 12 * d, y) if spray.self_spray else (x, y + 3)
+            if clear_y is None:
+                box = (x - 12 * d, y) if spray.self_spray else (x, y + 3)
+            else:
+                y, box, powered = box_approach(x, d, clear_y, towers, spray.self_spray)
             counts.update({2101: 1, 2107: 1, sorter.id: 1})
             rate = min(rate, upgrades.sorter_rate(sorter, 1, "none", False))
         if spray.self_spray:
@@ -235,9 +265,9 @@ def route(spray: Spray, belt: Machine, sorter: Machine, *, station: str, reuse_p
     path = tuple(path)
     counts[belt.id] = _length(path) + (_length(loop) if loop else 0)
     poles = ()
-    if source or box or loop:
+    if (source or box or loop) and not powered:
         if clear_y is not None:
-            site = (x - 3, y + 1) if box and not loop else (x - 7, y - 2)
+            site = (x - 3 * d, y + 1) if box and not loop else (x - 7 * d, y - 2)
             poles = _compact_power(site, towers, clear_y)
         else:
             poles = _power(8 * d if box and not loop else 4 * d, dedicated, towers)

@@ -47,11 +47,13 @@ class AutomaticSprayTests(unittest.TestCase):
                 self.assertIn("spray", [p.role for p in hub.ports])
                 self.assertNotIn(2107, result.counts)
 
-    def test_tight_budget_or_locked_distributor_falls_back_without_rate_loss(self):
+    def test_short_box_beats_the_manual_inlet_under_a_tight_budget(self):
         profile = RESEARCH["all-no-fog-machines"]
+        # The old 2,249-building box was dearer than an exposed inlet.
+        # The shorter route now fits within both caps at 2,235 buildings.
         for overrides, source in [
-            (dict(budget=2248), "belt"), (dict(budget=2249), "box"),
-            (dict(research=replace(profile, limit=2248)), "belt"),
+            (dict(budget=2235), "box"), (dict(budget=2248), "box"),
+            (dict(research=replace(profile, limit=2235)), "box"),
             (dict(research=profile.without_technologies(1608)), "belt"),
         ]:
             with self.subTest(source=source, budget=overrides.get("budget")):
@@ -59,6 +61,9 @@ class AutomaticSprayTests(unittest.TestCase):
                 self.assertEqual(result.rate, 28800)
                 self.assertEqual(result.policy.delivery, source)
                 self.assertEqual(bool(result.modules[0].row.ports), source == "belt")
+        smaller = generate("Energetic Graphite", **self.graphite, spray_mode="auto", budget=2234)
+        self.assertLess(smaller.rate, 28800)
+        self.assertLessEqual(smaller.buildings, 2234)
 
     def test_dedicated_hub_is_not_reuse_and_loses_to_box(self):
         # A Proliferator Mk.III supply slot cannot also demand Mk.III spray.
@@ -100,7 +105,7 @@ class AutomaticSprayTests(unittest.TestCase):
         self.assertEqual(result.station_flow.hubs[0].warpers, "box")
         self.assertEqual([b.filter_id for b in module.row.buildings if b.item == 2107], [1210])
 
-    def test_optional_unsprayed_and_fixed_target_choices_are_unchanged(self):
+    def test_optional_unsprayed_and_fixed_target_choices_follow_the_objective(self):
         plain = generate("Deuterium", optimize="throughput", max_stations=1, supply={1120: 60},
                          proliferator=3, spray_target="auto")
         self.assertEqual((plain.rate, plain.spray_rate), (30, 0))
@@ -109,7 +114,9 @@ class AutomaticSprayTests(unittest.TestCase):
             with self.subTest(objective=objective):
                 r = generate("Energetic Graphite", 60, optimize=objective, max_stations=1,
                              search="rows", proliferator=3)
-                self.assertEqual(r.policy.delivery, "belt")
+                # The shorter requester saves space and a building, but
+                # the exposed feed avoids the extra powered extractor.
+                self.assertEqual(r.policy.delivery, "belt" if objective == "power" else "box")
                 self.assertIsNone(r.auto_feeds)
 
     def test_repeated_feeds_and_cached_choices_respect_dual_caps(self):

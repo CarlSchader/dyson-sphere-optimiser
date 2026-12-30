@@ -185,7 +185,12 @@ even when the production plan starts from raw materials:
   from other distributors, not the player. Provide logistics bots and an
   in-range supplying distributor. One ground sorter unloads the depot; only a
   researched Pile Sorter can create piles here. Its rate and the receiving
-  belt limit the feed; bot travel and charging are not modeled.
+  belt limit the feed; bot travel and charging are not modeled. Ordinary rows
+  place the depot just north of the cargo crossing. A direct feed normally
+  leaves six cells from the highest belt to the depot center for the extractor
+  and ramp, moving farther out to avoid poles. Self-spray instead reserves
+  space for a horizontal feed and a return loop. Existing power is reused
+  when it covers the distributor and both ends of the sorters.
 - **Belt:** connect from the north to each labeled ground inlet. On separate
   modules the report uses the reserved tile's southwest origin. With
   `--combine`, inlet coordinates instead refer to the combined blueprint's

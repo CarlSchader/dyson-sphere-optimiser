@@ -244,11 +244,13 @@ def shapes(n: int, links: tuple[tuple[int, int], ...], docks: tuple[int, ...],
             x, y, right, top = shape.bounds
             area = (right - x) * (top - y)
             belts = sum(len(route.cells) for route in shape.routes)
+            crest = 0
             if coated:
-                # The spray bus comes from the north and extends to one cell
-                # below the southernmost coater. All other feed costs are fixed.
+                # The southernmost coater sets the tail. Keep lower approaches
+                # too: even an uncoated lane can push the box ramp north.
                 belts -= min(shape.routes[i].cells[0][1] for i in coated)
-            if not any(b <= belts and a <= area for b, a in best):
-                best = {(b, a): v for (b, a), v in best.items() if b < belts or a < area}
-                best[belts, area] = shape
+                crest = max(route.cells[0][1] for route in shape.routes)
+            if not any(b <= belts and a <= area and c <= crest for b, a, c in best):
+                best = {(b, a, c): v for (b, a, c), v in best.items() if b < belts or a < area or c < crest}
+                best[belts, area, crest] = shape
     return tuple(best.values())

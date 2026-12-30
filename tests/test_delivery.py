@@ -40,6 +40,25 @@ class DeliveryTests(unittest.TestCase):
             self.assertEqual((arm.input_from_slot, arm.output_to_slot, arm.params), (slot, -1, (1,)))
             self.assertEqual(bs[arm.output].params, (1142, 0))
 
+    def test_box_ramp_follows_the_highest_cargo_even_if_not_coated(self):
+        for rid, machine, high in [(1, 2302, 2), (10, 2303, 4), (75, 2901, 5)]:
+            with self.subTest(recipe=rid):
+                tile = row(RECIPES[rid], MACHINES[machine], MACHINES[2003], MACHINES[2014],
+                           'ils', 1, spray=Spray(3, 'extra', 'box', target='inputs'))
+                bs = tile.buildings
+                hub = bs[0]
+                depot, = [b for b in bs if b.item == 2101]
+                self.assertEqual(depot.y - hub.y, high + 6)
+                self.assertEqual(tile.height, 27)  # no more than the ILS repeat pitch
+                start, = [i for i, b in enumerate(bs) if b.params == (1143, 0)]
+                path = list(belts(bs, start).values())
+                self.assertEqual([(depot.y - b.y, b.z) for b in path[:4]],
+                                 [(2, 0), (3, 0), (4, .5), (5, 1)])
+                self.assertTrue(all(b.z == 1 for b in path if b.y <= hub.y + high))
+                if rid == 10:
+                    # The unpainted Matrix Lab return is north of all four inputs.
+                    self.assertLess(max(b.y for b in bs if b.item == 2313), hub.y + high)
+
     def test_self_feed_returns_sprayed_cans_and_supplies_both_banks(self):
         for kind in ('belt', 'box', 'pls', 'ils'):
             spray = Spray(3, 'speed', kind, True)

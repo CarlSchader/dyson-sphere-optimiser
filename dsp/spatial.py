@@ -154,7 +154,7 @@ def _supply(shape, items, recipe, belt, sorter, station, spray, upgrades):
              and len(set(items) | {spray.item}) <= STATION_SLOTS[station])
     source = delivery(spray, belt, sorter, station=station, stations=(5,) if station in _HUB else (),
                       reuse=reuse, buses=((bus, min(ys), max(ys)),), towers=shape.towers,
-                      width=shape.width, upgrades=upgrades)
+                      width=shape.width, upgrades=upgrades, cargo_top=max(p[0][1] for p in shape.sketch.paths))
     return source, reuse
 
 

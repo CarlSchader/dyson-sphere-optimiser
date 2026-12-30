@@ -87,7 +87,7 @@ class StationSearchTests(unittest.TestCase):
         text, = out.getvalue().splitlines()
         _, _, records = read_slice(text)
         counts = Counter(l[0] for _, l, _ in records)
-        self.assertEqual((len(records), counts[2104], counts[2103]), (906, 1, 0))
+        self.assertEqual((len(records), counts[2104], counts[2103]), (903, 1, 0))
         self.assertEqual((counts[2107], counts[2101], counts[2313]), (2, 2, 5))
         hub, = [p[0] for p, l, _ in records if l[0] == 2104]
         settings = records[hub][2]
@@ -140,9 +140,10 @@ class StationSearchTests(unittest.TestCase):
         args = dict(optimize="throughput", station="ils", max_stations=1, research=profile,
                     compact="dense", warpers="auto", proliferator=3, spray_delivery="auto")
         for override, spray, tank, cost in (
-            (dict(budget=906), "box", "box", 906),
-            (dict(budget=902), "box", "belt", 902),
-            (dict(warpers="belt"), "box", "belt", 902),
+            (dict(budget=903), "box", "box", 903),
+            (dict(budget=899), "box", "belt", 899),
+            (dict(budget=898), "belt", "belt", 898),
+            (dict(warpers="belt"), "box", "belt", 899),
             (dict(spray_delivery="belt"), "belt", "box", 902),
             (dict(research=profile.without_technologies(1608)), "belt", "belt", 898),
         ):
@@ -157,7 +158,7 @@ class StationSearchTests(unittest.TestCase):
                 expected = {i for i, kind in ((1143, spray), (1210, tank)) if kind == "box"}
                 self.assertEqual(filters, expected)
         two = generate("Matrix Lab", **(args | dict(max_stations=2)))
-        self.assertEqual((two.rate, two.buildings, two.counts[2107]), (2250, 1812, 4))
+        self.assertEqual((two.rate, two.buildings, two.counts[2107]), (2250, 1806, 4))
         self.assertEqual((two.auto_feeds.total, two.auto_feeds.boxes), (2, 2))
         self.assertTrue(all(h.warpers == "box" for h in two.station_flow.hubs))
         dedicated = generate("Matrix Lab", **(args | dict(search="rows", max_stations=2, spray_delivery="ils")))

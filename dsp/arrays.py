@@ -66,6 +66,10 @@ def _supply(fan, station, items, inputs, coated, spray, belt, sorter, upgrades, 
               for item, lane in zip(items, a.lanes) if item in coated]
         if ys:
             buses.append((d * 11, min(ys), max(ys)))
+    if spray.delivery == 'box':
+        # There is no spray station to service. Reserve the actual warper
+        # hardware first so the box can use the remaining free space.
+        return None, None, tuple(buses)
     source = array_spray.delivery(spray, belt, sorter, station=station, reuse_port=reuse,
                                   buses=tuple(buses), towers=tuple(a.tower for a in fan.arms),
                                   upgrades=upgrades)
@@ -157,6 +161,12 @@ def _heads(ys, items, inputs, coated, station, spray, belt, sorter, upgrades, po
                                               upgrades=upgrades, compact=True, clear_y=clear_y)
             except ValueError:
                 continue  # No connected power site for this shorter approach.
+        elif spray and spray.delivery == "box":
+            bays = frozenset((x, y) for f in feeds for x in range(f.left, f.right) for y in range(f.bottom, f.top))
+            towers = tuple(a.tower for a in arms) + tuple(f.tower for f in feeds if f.tower)
+            supply = array_spray.delivery(spray, belt, sorter, station=station, reuse_port=None,
+                                          buses=buses, towers=towers, upgrades=upgrades,
+                                          occupied=fan.occupied | bays)
         pitch = STATION_PITCH[station]
         left, right = -5, pitch - 5
         # One-sided collider banks need more room behind their machines

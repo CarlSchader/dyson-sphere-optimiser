@@ -54,16 +54,17 @@ class LatitudeTests(unittest.TestCase):
         options = dict(optimize="throughput", station="ils", max_stations=1,
                        research="all-no-fog-machines", proliferator=3, warpers="auto")
         factory = generate("Processor", latitude=60, **options)
-        self.assertEqual(factory.rate, Fraction(7425, 2))
+        self.assertEqual(factory.rate, 3975)
         self.assertEqual(factory.stations, 1)
         self.assertEqual(factory.station_flow.returned, factory.rate)
         hub, = factory.station_flow.hubs
         self.assertEqual(hub.warpers, "ils")
-        self.assertEqual([p.item for p in hub.ports if p.role == "spray"], [1143])
-        self.assertEqual(factory.plan.imports[1143], Fraction(2079, 8))
+        self.assertFalse(any(p.role == "spray" for p in hub.ports))
+        self.assertEqual(factory.plan.imports[1143], Fraction(1113, 4))
         module, = factory.modules
         self.assertFalse(module.row.ports)
-        self.assertEqual((module.count, module.array_lines), (99, 1))
+        self.assertEqual(module.stage.spray.delivery, 'box')
+        self.assertEqual((module.count, module.array_lines), (106, 2))
         self.assertEqual(read_slice(module.blueprint)[1][0][3], 100)
 
     def test_fitted_prices_against_all_straight_rows_with_simultaneous_caps(self):

@@ -196,8 +196,8 @@ class ColliderArrayTests(unittest.TestCase):
             self.assertEqual((comparison.after.width, comparison.after.height), bounds(r.modules[0].row.buildings)[2:])
         balanced, dense = self.square.compaction[0].after, self.dense.compaction[0].after
         self.assertEqual((balanced.width, balanced.height, balanced.empty, self.square.buildings),
-                         (93, 104, 2925, 3649))
-        self.assertEqual((dense.width, dense.height, dense.empty, self.dense.buildings), (211, 37, 1651, 3070))
+                         (93, 104, 2926, 3648))
+        self.assertEqual((dense.width, dense.height, dense.empty, self.dense.buildings), (211, 37, 1652, 3069))
         self.assertLess(dense.empty, balanced.empty)
         self.assertGreater(self.square.modules[0].row.height, MAX_HEIGHT)
         self.assertLessEqual(self.dense.modules[0].row.height, MAX_HEIGHT)
@@ -318,6 +318,6 @@ class ColliderArrayTests(unittest.TestCase):
                 self.assertEqual(folded.rate, self.square.rate)
                 self.assertLessEqual(folded.modules[0].row.height, MAX_HEIGHT)
                 self.assertIsNone(folded.modules[0].fold_center)
-                self.assertEqual((folded.buildings, bounds(folded.modules[0].row.buildings)[2:]), (3301, (120, 73)))
+                self.assertEqual((folded.buildings, bounds(folded.modules[0].row.buildings)[2:]), (3300, (120, 73)))
         with self.assertRaisesRegex(ValueError, 'speedup only'):
             generate('Antimatter', **OPTIONS, spray_mode='extra')

@@ -202,7 +202,7 @@ def _supply(shape, recipe, items, station, belt, sorter, spray, upgrades):
     source = delivery(
         spray, belt, sorter, station=station, stations=shape.stations,
         reuse=reuse, buses=tuple(buses), towers=shape.towers, width=shape.width,
-        upgrades=upgrades,
+        upgrades=upgrades, cargo_top=max(lane.y for lane in shape.lanes if not lane.station),
     )
     return source, reuse
 

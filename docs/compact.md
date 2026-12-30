@@ -53,16 +53,16 @@ not Hydrogen or the unused capacity of the four return belts.
 
 | Choice | Tight selection | Empty ground cells | Buildings |
 | --- | --- | ---: | ---: |
-| Original | 427 × 43 | 12,971 | 3,193 |
-| `--compact` | 84 × 84 | 1,533 | 3,278 |
-| `--dense` | 190 × 31 | 846 | 2,792 |
+| Original | 427 × 30 | 7,418 | 3,179 |
+| `--compact` | 84 × 84 | 1,534 | 3,277 |
+| `--dense` | 190 × 31 | 847 | 2,791 |
 
-The 84-cell square contains all 100 Quantum Chemical Plants and 45 Tesla
+The 84-cell square contains all 100 Quantum Chemical Plants and 44 Tesla
 Towers. Each 25-plant line makes three passes of nine, eight and eight
 plants. Alternating their orientation pairs the backs of adjacent plants,
 leaving the sorter sockets facing the belts. `--dense` instead places four
 straight, closely spaced lines on the same side of the hub. With
-`--compact --budget 3193`, two passes fit in 112 × 56 cells instead of the
+`--compact --budget 3179`, two passes fit in 112 × 56 cells instead of the
 square. All these choices keep the same production and service requirements.
 
 ## Stacked matrix labs
@@ -94,9 +94,9 @@ ports cannot serve another three-belt line.
 
 | Choice | Tight selection | Repeat pitch | Empty ground cells | Buildings |
 | --- | --- | --- | ---: | ---: |
-| Original | 173 × 43 | 176 × 46 | 5,109 | 2,085 |
-| `--dense` | 76 × 37 | 77 × 39 | 604 | 1,914 |
-| `--compact` | 56 × 64 | 56 × 68 | 1,140 | 2,211 |
+| Original | 173 × 30 | 176 × 38 | 2,858 | 2,071 |
+| `--dense` | 76 × 37 | 77 × 39 | 605 | 1,913 |
+| `--compact` | 56 × 64 | 56 × 68 | 1,141 | 2,210 |
 
 `--dense` puts all four straight lines on the same side of the station, with
 five cells between adjacent tower centres and power poles behind the labs.
@@ -146,9 +146,9 @@ provider of **528 Proliferator Mk.III/min**.
 
 | Choice | Tight selection | Empty ground cells | Buildings |
 | --- | --- | ---: | ---: |
-| Original | 421 × 43 | 11,949 | 3,117 |
-| `--compact` | 93 × 104 | 2,925 | 3,649 |
-| `--dense` | 211 × 37 | 1,651 | 3,070 |
+| Original | 421 × 30 | 6,474 | 3,103 |
+| `--compact` | 93 × 104 | 2,926 | 3,648 |
+| `--dense` | 211 × 37 | 1,652 | 3,069 |
 
 The balanced option turns each 22-machine line into three passes of 8, 7
 and 7 machines. The collider's side sockets are offset toward one end; on a
@@ -157,7 +157,7 @@ out from the station, while the independently filtered Hydrogen and Antimatter
 belts run back through each bend. The dense option instead arranges four
 straight lines on one side of the station. `--mass-construction 4` limits
 the stamp to 3,600 buildings, so the squarest option is too expensive; two
-passes per line fit in 120 × 73 cells with 3,301 buildings at the same rate.
+passes per line fit in 120 × 73 cells with 3,300 buildings at the same rate.
 
 **Place the tall 93 × 104 selection's cursor exactly on the equator (row 0).**
 Its repeat pitch is 93 × 105. Keep the east–west orientation; do not rotate
@@ -179,9 +179,9 @@ Compaction does **not** combine the two product belts or recirculate hydrogen.
 
 | Choice | Tight selection | Empty ground cells | Buildings |
 | --- | --- | ---: | ---: |
-| Original | 427 × 43 | 13,851 | 3,193 |
-| `--compact` | 84 × 71 | 1,437 | 3,221 |
-| `--dense` | 112 × 48 | 969 | 3,035 |
+| Original | 427 × 30 | 8,298 | 3,179 |
+| `--compact` | 84 × 71 | 1,438 | 3,220 |
+| `--dense` | 112 × 48 | 970 | 3,034 |
 
 Here the balanced choice makes three passes (9, 8 and 8 refineries) per
 line. The dense choice uses two passes (13 and 12), fewer belts and a

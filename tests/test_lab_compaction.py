@@ -178,7 +178,7 @@ class LabCompactionTests(unittest.TestCase):
         self.assertIn('Proliferator Mk.III 1440/min via box', err.getvalue())
         for r in (self.dense, self.square):
             change, = r.compaction
-            self.assertEqual((change.before.width, change.before.height, change.before.empty), (173, 43, 5109))
+            self.assertEqual((change.before.width, change.before.height, change.before.empty), (173, 30, 2858))
             self.assertTrue(change.changed)
             self.assertGreater(change.tested, 0)
             self.assertLess(change.after.empty, change.before.empty)
@@ -189,8 +189,8 @@ class LabCompactionTests(unittest.TestCase):
             self.assertEqual((r.station_flow.product_ports, r.station_flow.returned), (4, 28800))
             self.check_blue_export(r, (15,) * 12)
         dense, square = self.dense.compaction[0].after, self.square.compaction[0].after
-        self.assertEqual((dense.width, dense.height, dense.empty, self.dense.buildings), (76, 37, 604, 1914))
-        self.assertEqual((square.width, square.height, square.empty, self.square.buildings), (56, 64, 1140, 2211))
+        self.assertEqual((dense.width, dense.height, dense.empty, self.dense.buildings), (76, 37, 605, 1913))
+        self.assertEqual((square.width, square.height, square.empty, self.square.buildings), (56, 64, 1141, 2210))
         self.assertLess(dense.empty, square.empty)
         self.assertLess(square.imbalance, dense.imbalance)
         self.assertEqual(read_slice(self.square.combined_blueprint()), read_slice(self.square.modules[0].blueprint))

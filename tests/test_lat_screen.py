@@ -22,17 +22,25 @@ class LatitudeScreenTests(unittest.TestCase):
         self.assertTrue(may_fit_array(None, location))
         self.assertTrue(may_fit_array(object(), location))
         tested = 0
+        short = None
         with patch.object(arrays.Candidate, 'row', side_effect=AssertionError('materialized a row')):
             for source in ('ils', 'belt', 'box'):
                 for mode in ('extra', 'speed'):
                     paint = Spray(3, mode, source, target='both')
                     for candidate in proposals(51, 2305, paint):
                         if candidate.estimate.counts[2104] == 1:
-                            # Row 167 has just eleven cells to spare south of the
-                            # cursor. Even the shortest serviced processor fan fails.
-                            self.assertFalse(may_fit_array(candidate, location))
-                            tested += 1
+                            # Short box feeds can now clear the southern boundary
+                            # at row 167, but the old tall service runs cannot.
+                            if may_fit_array(candidate, location):
+                                self.assertEqual(source, 'box')
+                                self.assertLessEqual(candidate.arms, 2)
+                                if candidate.arms == 2:
+                                    short = candidate
+                            else:
+                                tested += 1
         self.assertGreater(tested, 1000)
+        self.assertIsNotNone(short)
+        lat_layout.fit_centered(short.row(), location)
 
     def test_true_width_not_station_pitch_and_reserved_margins(self):
         # A repeat pitch is not the occupied selection. A one-arm station

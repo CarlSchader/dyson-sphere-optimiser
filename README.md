@@ -60,10 +60,10 @@ Example single-paste outputs with `--optimize throughput --station ils --researc
 
 | Item | Layout flags | Output | Size (cells) | Buildings |
 | --- | --- | --- | --- | ---: |
-| Processor | `--max-stations 1 --compact` | 14,850/min | 127 × 77 | 4,755 |
+| Processor | `--max-stations 1 --compact` | 14,850/min | 127 × 77 | 4,754 |
 | Casimir Crystal | `--max-stations 1 --compact` | 2,250/min | 63 × 63 | 2,432 |
-| Antimatter | `--max-stations 1 --compact` | 10,560/min (+ Hydrogen) | 93 × 104 | 3,649 |
-| Electromagnetic Matrix | `--max-stations 1 --dense --spray-mode speed` | 28,800/min | 76 × 37 | 1,914 |
+| Antimatter | `--max-stations 1 --compact` | 10,560/min (+ Hydrogen) | 93 × 104 | 3,648 |
+| Electromagnetic Matrix | `--max-stations 1 --dense --spray-mode speed` | 28,800/min | 76 × 37 | 1,913 |
 | Universe Matrix | `--max-stations 2 --dense --spray-mode speed` | 21,600/min | 432 × 44 | 14,705 |
 
 ## Other modes
@@ -71,7 +71,7 @@ Example single-paste outputs with `--optimize throughput --station ils --researc
 - **Planet placement** ([latitude guide](docs/latitude.md), [pizza guide](docs/pizza.md)): use `--latitude` to build away from the equator where the planet's grid narrows, or `--pizza` to build a wedge-shaped blueprint you can tile around a hemisphere (20 slices per hemisphere by default).
 
   ```sh
-  # Fit a factory at 60° N (3,712.5 Processors/min)
+  # Fit a factory at 60° N (3,975 Processors/min)
   python -m dsp Processor --optimize throughput --max-stations 1 \
     --research all-no-fog-machines --proliferator 3 --warpers auto --latitude 60
 

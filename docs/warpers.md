@@ -58,11 +58,13 @@ Matrix Lab product. One distributor requests Proliferator Mk.III for the
 coaters. A **second** distributor requests Space Warpers: a filtered depot
 and sorter send these along a short belt into the ILS tank. There is no
 sixth regular slot. Both boxes require bots and separate in-range suppliers.
-The 906-building layout returns 1,125 labs/min. With `--budget 902` it can
+The 903-building layout returns 1,125 labs/min. With `--budget 899` it can
 keep that rate by leaving the warper belt for you to supply. If distributor
 research is locked, both services require manual supply at this rate.
 
 For Titanium Alloy at `--latitude -60` with the same flags and `--dense`,
+the shorter spray requester fits two lines at 5,760/min, leaving an ILS slot
+for warpers. Add `--supply 'Titanium Ingot=3600'` and one line suffices:
 three ingredients, the product and Mk.III spray occupy all five slots. At
 3,600/min the distributor requests **Space Warpers**, not proliferator. Supply
 bots and an in-range warper provider. The report identifies the warper method

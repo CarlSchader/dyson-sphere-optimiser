@@ -13,7 +13,10 @@ from tests.test_slice_codec import read_slice
 
 class LatitudeWarperTests(unittest.TestCase):
     def alloy_cli(self, warpers):
-        args = ['Titanium Alloy', '--optimize', 'throughput', '--station', 'ils', '--max-stations', '1',
+        # Limit the supply so a single line can still saturate it. Otherwise
+        # the shorter spray box fits two lines and wins on throughput.
+        args = ['Titanium Alloy', '--supply', 'Titanium Ingot=3600',
+                '--optimize', 'throughput', '--station', 'ils', '--max-stations', '1',
                 '--research', 'all-no-fog-machines', '--dense', '--warpers', warpers,
                 '--proliferator', '3', '--spray-mode', 'auto', '--spray-delivery', 'auto', '--latitude', '-60']
         out, err = StringIO(), StringIO()
@@ -113,6 +116,15 @@ class LatitudeWarperTests(unittest.TestCase):
         self.assertIn('warpers via external belt', report)
         self.assertIn('warper belt input', report)
         self.assertNotIn('Automatic warper feeds', report)
+
+    def test_short_box_fits_two_lines_without_a_supply_cap(self):
+        result = generate('Titanium Alloy', optimize='throughput', station='ils', max_stations=1,
+                          research='all-no-fog-machines', latitude=-60, proliferator=3,
+                          warpers='auto', spray_mode='auto')
+        module, = result.modules
+        self.assertEqual((result.rate, result.spray_rate, module.array_lines), (5760, 480, 2))
+        self.assertEqual((module.stage.spray.delivery, result.station_flow.hubs[0].warpers), ('box', 'ils'))
+        self.assertFalse(module.row.ports)
 
     def test_tight_budget_can_swap_automatic_services_instead_of_exposing_a_belt(self):
         # The dense all-automatic arrangement above is too expensive. A spray

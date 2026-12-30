@@ -306,6 +306,7 @@ def _plan(recipe, belt, sorter, station, count, lenses, spray, upgrades, pitch) 
         source = delivery(
             spray, belt, sorter, station=station, stations=stations, reuse=reuse,
             buses=((bus_x, min(ys), max(ys)),), towers=power_nodes, width=width, upgrades=upgrades,
+            cargo_top=3,  # photon return, even when only the lenses are painted
         )
         shared = min(shared, source.max_rate / spray.per_cycle(recipe))
         counts[2313] = int(coat_photon) + int(coat_lens)

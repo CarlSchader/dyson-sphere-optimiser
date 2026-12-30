@@ -26,13 +26,13 @@ class ChemicalCompactionTests(unittest.TestCase):
     def test_equal_production_square_and_dense_alternatives(self):
         self.assertEqual(self.original.compaction, ())
         original, = self.original.modules
-        self.assertEqual((original.row.width, original.row.height), (432, 46))
-        self.assertEqual((self.original.buildings, self.original.counts[2201]), (3193, 85))
+        self.assertEqual((original.row.width, original.row.height), (432, 36))
+        self.assertEqual((self.original.buildings, self.original.counts[2201]), (3179, 84))
         for result in (self.square, self.dense):
             m, = result.modules
             comparison, = result.compaction
             self.assertTrue(comparison.changed)
-            self.assertEqual((comparison.before.width, comparison.before.height), (427, 43))
+            self.assertEqual((comparison.before.width, comparison.before.height), (427, 30))
             self.assertLess(comparison.after.empty, comparison.before.empty)
             self.assertLess(comparison.after.imbalance, comparison.before.imbalance)
             self.assertEqual(bounds(m.row.buildings)[2:],
@@ -51,10 +51,10 @@ class ChemicalCompactionTests(unittest.TestCase):
             self.assertEqual((flow.ports_used, flow.product_ports, flow.returned), (12, 4, 24000))
             self.assertEqual(flow.hubs[0].warpers, "ils")
         self.assertEqual((self.square.modules[0].row.width, self.square.modules[0].row.height), (84, 84))
-        self.assertEqual((self.square.buildings, self.square.counts[2201]), (3278, 45))
+        self.assertEqual((self.square.buildings, self.square.counts[2201]), (3277, 44))
         self.assertEqual(self.square.compaction[0].after.imbalance, 0)
-        self.assertEqual(self.square.compaction[0].after.empty, 1533)
-        self.assertEqual(self.dense.compaction[0].after.empty, 846)
+        self.assertEqual(self.square.compaction[0].after.empty, 1534)
+        self.assertEqual(self.dense.compaction[0].after.empty, 847)
 
     def test_decode_passes_and_station_connections(self):
         bs = decode(self.square.modules[0].row)
@@ -132,9 +132,9 @@ class ChemicalCompactionTests(unittest.TestCase):
 
         # The three-pass alternative costs more than this cap. A cheaper
         # fold is possible at the original throughput; don't silently exceed it.
-        limited = generate(**self.options, budget=3193, compact=True)
+        limited = generate(**self.options, budget=self.original.buildings, compact=True)
         self.assertEqual(limited.rate, self.original.rate)
-        self.assertLessEqual(limited.buildings, 3193)
+        self.assertLessEqual(limited.buildings, self.original.buildings)
         self.assertNotEqual(limited.compaction[0].after, self.square.compaction[0].after)
         capped = generate(**self.options, mass_construction=3, compact=True)
         control = generate(**self.options, mass_construction=3)

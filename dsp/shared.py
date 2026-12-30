@@ -341,7 +341,8 @@ def _feeds(net, shape, station, belt, sorters, upgrades, objective):
         feed = delivery(spray, belt, sorter, station=station, reuse=net.reuse,
                         stations=(shape.hub[0],) if shape.hub else (),
                         buses=((shape.bus, min(ys), max(ys)),), upgrades=upgrades,
-                        towers=shape.towers, width=shape.bounds[2])
+                        towers=shape.towers, width=shape.bounds[2],
+                        cargo_top=max(r.cells[0][1] for r in shape.routes))
         options.append(_Feed(feed, sorter, feed.max_rate / demand))
     if objective == "power":
         return options

@@ -168,11 +168,13 @@ spray and distributor delivery free the cargo station's ports. Follow the
 With `--latitude`, that service can change which arrays fit. Even two extra
 rows at the spray inlet can shift the cursor relative to the whole factory,
 putting a distant bank across a tropic or out of reach of its power towers.
-For a single eastern spray bus without self-spray, the search also tries a
-shorter approach from a free production-station port or a requester box. It
-places the ramp beyond the actual cargo and warper fittings, prices the new
-belts and poles, and rechecks the entire stamp. This does not require
-`--compact`; the original approaches remain available. In throughput runs,
+Straight arrays place requester boxes beyond the actual cargo and warper
+fittings. With two spray crossings the planner tries feeding from either
+side, and turns the elevated belt just south of the occupied approaches.
+It uses the original longer route if neither side has a clear powered site.
+This does not require `--compact`. For a single eastern spray bus without
+self-spray the latitude search also tries an alternative approach from a
+free station port or a box. In throughput runs,
 automatic delivery maximizes production first, so an exposed inlet can win
 if the search finds no equally productive automated layout within the limits.
 Fixed-rate runs still minimize their requested cost (buildings, footprint
@@ -183,10 +185,10 @@ python -m dsp Processor --optimize throughput --research all-no-fog-machines \
   --station ils --max-stations 1 --proliferator 3 --warpers auto --latitude -40
 ```
 
-Here two lines of 99 Mk.III assemblers return **7,425 Processors/min**. The
-same ILS requests both ingredients, warpers and **519.75 Mk.III cans/min**.
-Its seventh used port feeds all six coaters, leaving no manual spray inlet.
-At `--latitude 60`, one line fits and returns **3,712.5/min** instead.
+Here three lines of 90 Mk.III assemblers return **10,125 Processors/min**.
+The ILS requests both ingredients and warpers. A requester box supplies
+**708.75 Mk.III cans/min** to all nine coaters, leaving no manual spray inlet.
+At `--latitude 60`, two shorter lines return **3,975/min** instead.
 
 [Warper service](warpers.md) is checked separately for every ILS, even a
 spray-only ILS. A manual feed or distributor uses an incoming port and may

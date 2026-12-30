@@ -7,6 +7,7 @@ z=1. Waypoints keep estimates cheap even for long two-station rows.
 
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import lru_cache
 from itertools import pairwise
 from math import atan2, ceil, degrees, hypot
 
@@ -19,7 +20,7 @@ from .wiring import Point, coater, emit_belt
 
 _HUB = {"ils": 2104, "pls": 2103}
 _Path = tuple[Point, ...]
-_Y = 10  # straight ground feed north of the production strip
+_Y = 10  # standard station and exposed-belt feed height
 
 
 def spray_port(x: int, y: int, item: int) -> str:
@@ -80,6 +81,37 @@ def transfer(buildings: list[Building], sorter: Machine, src: int, dst: int,
                               input_to_slot=1, filter_id=item, params=(1,)))
 
 
+@lru_cache(maxsize=1024)
+def box_approach(x: int, direction: int, cargo_top: int, towers: tuple[tuple[int, int], ...],
+                 self_spray: bool, *, minimum: int = 0) -> tuple[int, tuple[int, int], bool]:
+    """Nearest clear north approach in the host's reserved spray corridor.
+
+    Start the ramp above *all* cargo, not just painted lanes. Two ramp steps
+    leave one full-height node before the first crossing. A self-feed instead
+    runs horizontally and needs room for its own return loop.
+    """
+    y = max(cargo_top + 3, minimum)
+    bx = x - 12 * direction if self_spray else x
+    while True:
+        by = y if self_spray else y + 3
+        # The host reserves the upper bus, but a pole can still occupy the
+        # depot footprint, extractor belt or self-coating loop beside it.
+        if not any((abs(u - bx) <= 2 and abs(v - by) <= 2)
+                   or (self_spray and 0 <= (x - u) * direction <= 10 and y <= v <= y + 2)
+                   or (not self_spray and u == x and y - 2 <= v <= y + 1)
+                   for u, v in towers):
+            break
+        y += 1
+    # Reuse power only if it covers the distributor and both ends of each
+    # sorter, including the self-feed return when present.
+    targets = [(bx, by), (x, y + 1)]
+    if self_spray:
+        targets = [(bx, by), (x - 10 * direction, y), (x - 7 * direction, y),
+                   (x - 4 * direction, y), (x - 4 * direction, y + 1)]
+    powered = any(all((u - a) ** 2 + (v - b) ** 2 <= 64 for a, b in targets) for u, v in towers)
+    return y, (bx, by), powered
+
+
 @dataclass(frozen=True)
 class Delivery:
     """Half-open final tile bounds, incremental bill and external units/min limit."""
@@ -127,17 +159,18 @@ class Delivery:
             # Divert downstream, sprayed canisters onto a return ramp to the
             # coater's upper input. Once this short buffer fills, the remaining
             # canisters continue to the cargo coaters.
-            pickup_x = self._loop[0][0]
+            pickup_x, branch_y, _ = self._loop[0]
             pickup = next(i for i in range(first, len(buildings))
-                          if buildings[i].x == pickup_x and buildings[i].y == _Y)
-            buildings.append(coater(pickup_x - 3, _Y, 90))
+                          if buildings[i].x == pickup_x and buildings[i].y == branch_y - 1)
+            buildings.append(coater(pickup_x - 3, branch_y - 1, 90))
             branch = _emit_waypoints(buildings, self._belt, self._loop)
             transfer(buildings, self._sorter, pickup, branch, spray.item)
 
 
 def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
              stations: tuple[int, ...], reuse: bool, buses: tuple[tuple[int, int, int], ...],
-             towers: tuple[tuple[int, int], ...], width: int, upgrades: Upgrades = Upgrades()) -> Delivery:
+             towers: tuple[tuple[int, int], ...], width: int, upgrades: Upgrades = Upgrades(),
+             cargo_top: int = 0) -> Delivery:
     """Route the feed to one or two (bus x, southern cargo y, northern cargo y) strips.
 
     When reusing, the first host station is building 0 with port 2 assigned
@@ -145,8 +178,9 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
     """
     if len(buses) not in (1, 2) or any(not -6 <= lo <= hi <= 6 for _, lo, hi in buses):
         raise ValueError("spray needs one or two unobstructed transverse buses")
-    x, low, _ = buses[0]
+    x, low, high = buses[0]
     kind = spray.delivery
+    y, powered = _Y, False
     pitch = max(STATION_PITCH.get(station, 0), STATION_PITCH.get(kind, 0))
     counts = {}
     # A spray line has its own source. The host production station's stack
@@ -175,22 +209,23 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
             extra_towers.extend((h + 4 + span * i // n, 8) for i in range(n))
     else:
         if kind == "box":
-            source = (x - 12, _Y) if spray.self_spray else (x, 13)
+            y, source, powered = box_approach(x, 1, max(high, cargo_top), towers, spray.self_spray,
+                                              minimum=6 if stations and spray.self_spray else 3)
             counts.update({2101: 1, 2107: 1, sorter.id: 1})
             capacity = min(capacity, upgrades.sorter_rate(sorter, 1, 'none', False))
         if spray.self_spray:
-            path = [(x - 10, _Y, 0)]
+            path = [(x - 10, y, 0)]
             if kind == "belt":
-                path.insert(0, (x - 10, _Y + 3, 0))
+                path.insert(0, (x - 10, y + 3, 0))
         else:
-            path = [(x, 11, 0), (x, 10, 0), (x, 9, .5), (x, 8, 1)]
+            path = [(x, y + 1, 0), (x, y, 0), (x, y - 1, .5), (x, y - 2, 1)]
 
     if kind in _HUB or spray.self_spray:
-        path.extend([(x - 3, _Y, 0), (x - 2, _Y, .5), (x - 1, _Y, 1), (x, _Y, 1)])
+        path.extend([(x - 3, y, 0), (x - 2, y, .5), (x - 1, y, 1), (x, y, 1)])
     if spray.self_spray:
-        loop = ((x - 4, _Y + 1, 0), (x - 4, _Y + 2, 0), (x - 5, _Y + 2, 0),
-                (x - 6, _Y + 2, .5), (x - 7, _Y + 2, 1), (x - 8, _Y + 2, 1),
-                (x - 8, _Y, 1))
+        loop = ((x - 4, y + 1, 0), (x - 4, y + 2, 0), (x - 5, y + 2, 0),
+                (x - 6, y + 2, .5), (x - 7, y + 2, 1), (x - 8, y + 2, 1),
+                (x - 8, y, 1))
         counts[2313] = 1
         counts[sorter.id] = counts.get(sorter.id, 0) + 1
         # One returned canister supplies gross_uses traversals of this coater.
@@ -205,14 +240,14 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
     main = tuple(path)
     counts[belt.id] = _length(main) + (_length(loop) if loop else 0)
 
-    if source or loop:
-        # Put the pole clear of the dedicated hub's base as well as its ramp.
-        pole_x = x - 6
-        if kind == "box" and not loop:
-            pole_x = x + 3
+    if (source or loop) and not powered:
+        # The self-feed pole must move with the loop, outside its return ramp.
+        if kind == "box":
+            end = (x - 6, y + 3) if loop else (x + 3, 8)
         elif kind in _HUB and not stations and not loop:
-            pole_x = x - 4
-        end = pole_x, 8
+            end = x - 4, 8
+        else:
+            end = x - 6, 8
         extra_towers.append(end)
         if not any(hypot(tx - end[0], ty - end[1]) <= 17 for tx, ty in towers):
             extra_towers.append((x + 2, 8))
@@ -227,8 +262,10 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
                *(sx - 5 for sx, _ in hubs))
     right = max(width, x + 5, *(sx + pitch - 5 for sx, _ in hubs))
     bottom = min([-8] + [sy - pitch // 2 for _, sy in hubs])
-    top = max([16 if kind == "box" and not loop else 15] +
-              [sy + pitch - pitch // 2 for _, sy in hubs])
+    top = 15
+    if kind == "box":
+        top = max(8, source[1] + 3, *(ty + 2 for _, ty in extra_towers))
+    top = max([top] + [sy + pitch - pitch // 2 for _, sy in hubs])
     ports = ()
     if kind == "belt":
         px, py, _ = main[0]

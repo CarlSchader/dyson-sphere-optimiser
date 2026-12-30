@@ -67,6 +67,36 @@ class ArraySprayTests(unittest.TestCase):
                     arm, = [b for b in bs if b.item == 2014 and bs[b.input].item == 2003]
                     self.assertEqual(arm.x, coater.x + 3 * sign)
 
+    def test_box_reuses_power_and_steps_past_blocked_cells(self):
+        def feed(towers, occupied=frozenset(), self_spray=False):
+            return delivery(Spray(3, 'extra', 'box', self_spray), MACHINES[2003], MACHINES[2014],
+                            station='ils', reuse_port=None, buses=((11, -1, 1),),
+                            towers=towers, occupied=occupied)
+
+        short = feed(((7, 2),))
+        self.assertEqual(short._box, (11, 7))
+        self.assertFalse(short.towers)  # host pole covers distributor and extractor
+        self.assertEqual(short.counts[2003], 7)
+        moved = feed(((7, 2), (12, 7)))  # host tower at the closest depot site
+        self.assertEqual(moved._box, (11, 10))
+        high = feed(((7, 2),), frozenset({(11, 5)}))  # unpainted cargo above the bus
+        self.assertEqual(high._box, (11, 11))
+        self.assertTrue(high.towers)
+        self.assertEqual(high.max_rate, short.max_rate)
+        # Self-spray crosses the station. Reserve a north-facing warper bay.
+        loop = feed(((7, 2),), frozenset({(0, 8)}), self_spray=True)
+        self.assertEqual(loop._box, (-1, 11))
+        self.assertTrue(all(y > 8 for _, y, z in loop._path + loop._loop if z < 1))
+
+    def test_two_banks_start_on_the_short_side_and_clear_the_lower_turn(self):
+        supply = delivery(Spray(3, 'extra', 'box'), MACHINES[2003], MACHINES[2014],
+                          station='ils', reuse_port=None, buses=((11, -13, 13), (-11, -1, 1)),
+                          towers=((7, 2), (7, 14), (7, -10), (-7, -2)))
+        self.assertEqual(supply._box, (-11, 7))
+        self.assertEqual(min(y for _, y, _ in supply._path), -15)
+        self.assertEqual(supply._path[-1], (11, 13, 1))
+        self.assertLess(supply.top - supply.bottom, 46)
+
     def test_off_axis_reuse_leaves_clearance_for_a_warper_depot(self):
         supply = delivery(Spray(3, "extra", "ils", True), MACHINES[2003], MACHINES[2014],
                           station="ils", reuse_port=2, buses=((11, -1, 1),), towers=((7, 2),))
