@@ -155,7 +155,7 @@ class BoxTests(unittest.TestCase):
 
     def test_splitters_lift_the_endpoint_cap_but_not_the_machine_arm_limit(self):
         opts = dict(station='box', use='sorter1')
-        result = generate('Titanium Ingot', 90, **opts)
+        result = generate('Titanium Ingot', 90, search='rows', **opts)
         self.assertEqual((result.modules[0].count, result.modules[0].repeat), (2, 1))
         self.assertEqual(result.modules[0].row.capacity, 90)
         self.check_boxes(result.combined_blueprint(), [1004], [1106], split=True)
@@ -171,7 +171,8 @@ class BoxTests(unittest.TestCase):
 
     def test_both_depot_arms_limit_the_whole_line(self):
         # Without Splitter research no direct belt connection is available.
-        opts = dict(station='box', use='sorter1', research=RESEARCH['all'].without_technologies(1602))
+        opts = dict(station='box', use='sorter1', search='rows',
+                    research=RESEARCH['all'].without_technologies(1602))
         # One 90/min extractor, two ore per craft, even with max station stacking.
         titanium = generate('Titanium Ingot', 90, **opts)
         self.assertEqual((titanium.modules[0].row.capacity, titanium.modules[0].repeat), (45, 2))
@@ -188,6 +189,107 @@ class BoxTests(unittest.TestCase):
         self.assertEqual(bounded.rate, 45)
         with self.assertRaisesRegex(ValueError, 'budget'):
             generate('Titanium Ingot', 46, budget=single.buildings, **opts)
+
+    def test_steel_shares_a_single_output_and_splits_only_the_input_feeds(self):
+        options = dict(station='box', optimize='footprint', proliferator=3, spray_mode='extra',
+                       caps=['belt2', 'sorter2', 'Arc Smelter'])
+        rows = generate('Steel', 720, search='rows', **options)
+        straight = generate('Steel', 720, **options)
+        dense = generate('Steel', 720, compact='dense', **options)
+        self.assertEqual(dense.plan, straight.plan)
+        self.assertEqual(dense.plan.imports, {1101: 1728, 1143: Fraction(204, 5)})
+        self.assertLess(dense.footprint, straight.footprint)
+        self.assertLess(dense.footprint, rows.footprint // 2)
+        self.assertLess(dense.buildings, rows.buildings)
+        self.assertEqual(dense.power_kw, straight.power_kw)
+        for result in (straight, dense):
+            module, = result.modules
+            self.assertEqual((module.design, module.array_lines, module.count, module.repeat), ('array', 2, 29, 1))
+            self.assertEqual(module.row.capacity, 576)
+            records = self.check_boxes(module.blueprint, [1101] * 4 + [1143], [1103], split=True)
+            self.assertEqual(Counter(l[0] for _, l, _ in records), result.counts)
+            self.assertEqual(sorted(Counter(p[3] for p, l, _ in records if l[0] == 2302).values()), [14, 15])
+            feed_arms = {l[3]: l[2] for _, l, _ in records if l[0] == 2012 and records[l[2]][1][0] == 2302}
+            outputs = {l[2]: l[3] for _, l, _ in records if l[0] == 2012 and records[l[3]][1][0] == 2302}
+            self.assertEqual(len(outputs), 29)  # no two arms unload at the same belt node
+            self.assertCountEqual(outputs.values(), feed_arms.values())
+            for node, smelter in feed_arms.items():
+                self.assertEqual(abs(records[node][0][3] - records[smelter][0][3]), 2)
+            previous = {l[2]: p[0] for p, l, _ in records if l[0] == 2002 and l[2] >= 0}
+            coats = {(p[2], p[3]) for p, l, _ in records if l[0] == 2313}
+            upper = {p[2:4] for p, l, _ in records if l[0] == 2002 and p[4] == 1}
+            for p, l, _ in records:
+                if l[0] == 2313:
+                    self.assertIn((p[2] - (1 if p[8] == 90 else -1), p[3]), upper)
+            served = []
+            for p, l, params in records:
+                if l[0] != 2002 or not params or params[0] not in (1101, 1103):
+                    continue
+                incoming = params[0] == 1101
+                node, taps, crossings = p[0], [], 0
+                while node >= 0:
+                    pose, wire, _ = records[node]
+                    crossings += pose[2:4] in coats
+                    if node in (feed_arms if incoming else outputs):
+                        self.assertEqual(crossings, 1)  # before pickup / after final deposit
+                        taps.append(node)
+                    node = wire[2] if incoming else previous.get(node, -1)
+                if incoming:
+                    served.append(len(taps))
+                    self.assertLessEqual(len(taps) * 60, 720)
+                else:
+                    self.assertCountEqual(taps, outputs.keys())
+                    self.assertEqual(len({records[j][0][3] for j in taps}), 1)
+            self.assertEqual(sorted(served), [7, 7, 7, 8])
+
+    def test_single_feed_per_bank_at_the_belt_limit_and_without_splitters(self):
+        r = generate('Steel', 600, station='box', optimize='footprint', proliferator=3,
+                     caps=['belt2', 'sorter2', 'Arc Smelter'])
+        module, = r.modules
+        self.assertEqual((module.count, module.repeat, module.array_lines), (24, 1, 2))
+        self.check_boxes(module.blueprint, [1101, 1101, 1143], [1103], split=True)
+        # Two independent 90/min ore extraction arms now support one shared
+        # 90/min product arm, even without Splitter research.
+        locked = RESEARCH['all'].without_technologies(1602)
+        r = generate('Titanium Ingot', 90, station='box', use='sorter1', research=locked)
+        self.assertEqual((r.modules[0].repeat, r.modules[0].row.capacity), (1, 90))
+        self.check_boxes(r.combined_blueprint(), [1004, 1004], [1106])
+
+    def test_paired_capacity_follows_independent_limits_and_paste_budgets(self):
+        opts = dict(station='box', proliferator=3, caps=['belt2', 'sorter2', 'Arc Smelter'])
+        bounded = generate('Steel', optimize='throughput', budget=300, **opts)
+        self.assertEqual(bounded.rate, 600)
+        self.assertLessEqual(bounded.buildings, 300)
+        self.assertGreater(bounded.rate, generate('Steel', optimize='throughput', budget=300,
+                                                  search='rows', **opts).rate)
+        # With one additional feed the longer row can serve a thirteenth smelter.
+        uneven = generate('Steel', 620, optimize='footprint', compact='dense', **opts)
+        self.assertEqual((uneven.counts[2302], uneven.modules[0].row.capacity), (25, 500))
+        self.check_boxes(uneven.combined_blueprint(), [1101] * 3 + [1143], [1103], split=True)
+        # One shared output must not be credited twice.
+        extra = generate('Steel', 721, optimize='footprint', **opts)
+        self.assertGreater(extra.modules[0].repeat, 1)
+        limited = generate('Steel', 720, optimize='footprint', mass_construction=2, compact='dense', **opts)
+        self.assertGreater(limited.modules[0].repeat, 1)
+        self.assertLessEqual(len(limited.modules[0].row.buildings), 300)
+        with self.assertRaisesRegex(ValueError, 'Mass Construction'):
+            limited.combined_blueprint()
+
+    def test_paired_box_routes_with_pile_sorters_and_latitude(self):
+        opts = dict(station='box', proliferator=3, optimize='footprint', compact='dense',
+                    use=['belt2', 'Pile Sorter', 'Arc Smelter'])
+        piled = generate('Steel', 720, **opts)
+        self.assertEqual((piled.modules[0].array_lines, piled.modules[0].repeat), (2, 1))
+        self.assertEqual(piled.modules[0].row.capacity, 580)
+        self.check_boxes(piled.combined_blueprint(), [1101, 1101, 1143], [1103])
+        for angle in (-60, 60):
+            target = generate('Steel', 720, latitude=angle, pile_sorter_level=0, **opts)
+            self.assertEqual((target.modules[0].count, target.modules[0].repeat), (29, 1))
+            self.assertEqual(target.modules[0].row.capacity, 576)
+            _, areas, records = read_slice(target.combined_blueprint())
+            self.assertEqual(areas[0][3], target.latitude.segments)
+            self.assertEqual(Counter(l[0] for _, l, _ in records), target.counts)
+            self.assertEqual((target.counts[2107], target.counts[2020]), (6, 0))
 
     def test_matrix_banks_and_science(self):
         white = generate(6006, 48, station='box', max_lab_height=2)

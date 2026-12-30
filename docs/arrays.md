@@ -15,6 +15,42 @@ python -m dsp 'Iron Ingot' --optimize throughput --max-stations 1 --format repor
 python -m dsp 'Titanium Ingot' --optimize throughput --max-stations 1 --format report
 ```
 
+## Paired box-fed smelters
+
+`--station box` uses a separate, station-free array search for smelting
+recipes with one ingredient and one product. No station cap is needed.
+The default `--search joint` compares these designs with ordinary rows.
+Use `--search rows` to keep the single-row layout.
+
+```sh
+python -m dsp Steel --rate 720 --optimize footprint --station box --dense \
+  --proliferator 3 --spray-mode extra --spray-delivery box \
+  --cap belt2 --cap sorter2 --cap 'Arc Smelter'
+```
+
+This makes **one 57 × 15 selection** (61 × 18 repeat pitch) with 29 Arc
+Smelters and 364 buildings. Fifteen smelters face fourteen across a single
+Steel return belt. Their output sorters are staggered so every arm unloads
+onto a different belt cell. The machines could make 725 Steel/min with
+Mk.III extra products, but the unstacked Mk.II output belt caps the design
+at **720/min**. Empty the Steel supply box fast enough to keep it moving.
+
+Each row takes Iron Ingots from its own outside belt. At 600 Steel/min,
+two feeds suffice for twelve smelters each. At 720/min the array needs
+1,728 ingots/min, more than two unstacked belts can carry. Each outside
+lane is then split into two separate runs supplied from opposite ends.
+The four requesters serve groups of 8, 7, 7 and 7 smelters; the runs stop
+at their final pickup, without crossing or merging. Only the centre return
+serves both rows. One additional box supplies 40.8 Mk.III proliferator/min
+to the four input coaters and the output coater.
+
+The search tries up to 40 machines per bank, costs each [depot connection](blueprint-format.md#box-transfers)
+and checks the individual feed limits before applying the common output and
+spray limits. `--dense` and `--compact` can shorten the coater approaches
+and turn the spray ramp along the row. Restricted research, a tighter budget
+or a different latitude may require repeats. Multi-ingredient smelter recipes
+such as Titanium Alloy retain the ordinary row layout.
+
 ## How to read the result
 
 With full research and direct inputs, the first example uses one ILS and

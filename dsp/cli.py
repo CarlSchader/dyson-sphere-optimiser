@@ -2,9 +2,11 @@
 
 import argparse
 import sys
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
+from . import capacity_report
 from .catalog import (
     AUX_MACHINES, ITEMS, MACHINES, MASS_LIMITS, RECIPES, RESEARCH, TECH_IDS, TECHNOLOGIES,
     UPGRADE_TITLES, item_id,
@@ -211,7 +213,8 @@ def _search_summary(result: Result) -> list[str]:
     coverage = "search budget reached; plans remain untested" if info.truncated else "graph/mode choices exhausted"
     modes = {s.recipe.id: s.spray.mode if s.spray else "off" for s in result.plan.stages}
     graph = ", ".join(f"{i}:{modes.get(i, 'idle')}" for i in result.plan.recipe_ids)
-    arrays = f", {info.arrays} arrays" if result.max_stations is not None or result.pizza or result.sail else ""
+    show_arrays = info.arrays or result.max_stations is not None or result.pizza or result.sail
+    arrays = f", {info.arrays} arrays" if show_arrays else ""
     if info.refineries:
         arrays += f", {info.refineries} feedback layouts"
     if result.sail is not None:
@@ -401,6 +404,36 @@ def _placement(result: Result, combined: bool) -> list[str]:
     return lines
 
 
+def _repeat_instructions(result: Result, combined: bool) -> list[str]:
+    """Distinguish one exported design from the copies required by the plan."""
+    if result.pizza or result.polar or not any(m.repeat > 1 for m in result.modules):
+        return []
+    copies = sum(m.repeat for m in result.modules)
+    if combined:
+        return [f"Combined blueprint: paste once. All {copies} module copies are included."]
+    lines = []
+    for i, module in enumerate(result.modules, 1):
+        if module.repeat == 1:
+            continue
+        stage = module.stage
+        if result.science:
+            label, units = 'matrix consumption per type', 1
+        elif result.sail:
+            label, units = 'nominal Solar Sail launches', 1
+        else:
+            label, units = ITEMS[module.icon], stage.outputs[module.icon]
+        # Shared stamp capacities are already measured in terminal products.
+        capacity = module.row.capacity * (1 if module.parts else units)
+        planned = stage.cycles * units / module.repeat
+        design = 'this blueprint' if len(result.modules) == 1 else f'blueprint {i}'
+        lines.append(f"Paste {design} {module.repeat} times. Per paste: {label} {planned}/min planned, "
+                     f"{capacity}/min capacity.")
+    note = "Output and build totals include all copies."
+    if result.station != 'none' and (result.research.limit is None or result.buildings <= result.research.limit):
+        note += " Add --combine to try a single paste."
+    return [*lines, note]
+
+
 def report(result: Result, combined: bool = False) -> str:
     """Quantities and flows are totals across all stamp repetitions."""
     mode = result.station.upper() if result.station != "none" else "belt-only"
@@ -438,6 +471,7 @@ def report(result: Result, combined: bool = False) -> str:
         header = [f"Output: {ITEMS[result.product]} {result.rate}/min | {result.optimize} | {mode}"]
     lines = [
         *header,
+        *_repeat_instructions(result, combined),
         f"Upgrades: Pile Sorter L{u.pile_sorter}, station stacking L{u.station_stacking}, "
         f"Vertical Construction L{u.vertical_construction} (lab height cap {result.max_lab_height})",
         f"External inputs: {_rates(result.plan.imports)}",
@@ -505,6 +539,8 @@ def report(result: Result, combined: bool = False) -> str:
                 lines.append(f"   {stage.recipe.name} (recipe {stage.recipe.id}): "
                              f"{part.count} x {ITEMS[part.machine.id]}, {ITEMS[part.sorter.id]}")
                 lines.append(f"   {_flows(stage, capped)}")
+                if summary := capacity_report.benefit(stage):
+                    lines.append(f"   {summary}")
         else:
             recipe, cycles = m.stage.recipe, m.stage.cycles
             if ph is not None:
@@ -527,6 +563,7 @@ def report(result: Result, combined: bool = False) -> str:
                     f"{cycles}{unit_label} required, {m.row.capacity * m.repeat} capacity",
                     f"   {_flows(m.stage, capped)}",
                 ])
+                lines.extend(f"   {line}" for line in capacity_report.lines(m, result))
         if result.compaction:
             c = result.compaction[i - 1]
             old, new = c.before, c.after
@@ -545,6 +582,11 @@ def report(result: Result, combined: bool = False) -> str:
         elif dual_lab:
             lines.append(f"   {m.array_lines} Universe Matrix banks sharing two production stations; "
                          "six input belts and one return per bank")
+        elif m.array_lines and result.station == 'box':
+            item, = m.stage.inputs
+            feeds = sum(b.item == 2107 and b.filter_id == item and b.params[1] == 2 for b in m.row.buildings)
+            lines.append(f"   Two opposing smelter rows share one {ITEMS[m.icon]} output belt; "
+                         f"{feeds} independent {ITEMS[item]} feeds per stamp.")
         elif m.array_lines:
             kind_label = "sail feed" if sail else "research" if sci else "photon return" if ph else "production"
             if m.array_lines == 1 and sail:
@@ -561,11 +603,11 @@ def report(result: Result, combined: bool = False) -> str:
         if result.station == "box":
             connection = 'Splitters under depots' if m.row.counts.get(2020) else ITEMS[m.sorter.id]
             lines.append(f"   Box transfers: {connection}")
-            demand = [ITEMS[b.filter_id] for b in m.row.buildings if b.item == 2107 and b.params[1] == 2]
-            supply = [ITEMS[b.filter_id] for b in m.row.buildings if b.item == 2107 and b.params[1] == 1]
-            lines.append(f"   Request boxes: {', '.join(demand)}")
-            if supply:
-                lines.append(f"   Supply boxes: {', '.join(supply)}")
+            for role, label in ((2, 'Request'), (1, 'Supply')):
+                boxes = Counter(b.filter_id for b in m.row.buildings if b.item == 2107 and b.params[1] == role)
+                if boxes:
+                    names = (f'{n} × {ITEMS[i]}' if n > 1 else ITEMS[i] for i, n in boxes.items())
+                    lines.append(f"   {label} boxes: {', '.join(names)}")
         incoming = u.lane_stack(m.sorter, result.station, True)
         if sci or sail:
             lines.append(f"   Belt limits: input stacks {incoming} items (no outputs)")

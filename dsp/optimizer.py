@@ -658,6 +658,17 @@ class _Layouts:
         for count in range(1, layout.MAX_COUNT + 1):
             for variant, layers, row in self._estimates(stage, machine, sorter, count):
                 yield count, variant, layers, row, None
+        if self.station == "box" and self.info.method == "joint" and machine.kind == "smelter":
+            from . import box_smelters
+
+            constrained = any(v is not None for v in (self.limit, self.building_budget, self.latitude))
+            connections = (False, True) if self._can_split_boxes(sorter) else (False,)
+            for split in connections:
+                for array in box_smelters.candidates(stage.recipe, machine, self.belt, sorter,
+                                                     spray=stage.spray, upgrades=self.upgrades,
+                                                     splitter_boxes=split, constrained=constrained):
+                    yield array.count, None, (), array.estimate, array
+            return
         if multi and stage.recipe.kind == "receiver":
             from . import photon_arrays
 

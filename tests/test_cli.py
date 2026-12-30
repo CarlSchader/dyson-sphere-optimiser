@@ -124,6 +124,50 @@ class CommandTests(unittest.TestCase):
         self.assertIn("Surplus to remove: Hydrogen 30/min", out)
         self.assertIn("recipe 32", out)
 
+    def test_steel_repeat_count_and_per_paste_output(self):
+        from tests.test_slice_codec import read_slice
+
+        args = ('steel', '--optimize', 'footprint', '--rate', '720', '--research', 'all',
+                '--station', 'none', '--warpers', 'auto', '--proliferator', '3', '--dense',
+                '--spray-mode', 'extra', '--spray-delivery', 'box', '--cap', 'belt2', '--cap', 'sorter2',
+                '--cap', 'assembler1', '--cap', 'arc smelter', '--station', 'box')
+        paired, report = self.streams(*args)
+        self.assertEqual(len(paired.splitlines()), 1)
+        self.assertEqual(sum(links[0] == 2302 for _, links, _ in read_slice(paired)[2]), 29)
+        self.assertIn('Two opposing smelter rows share one Steel output belt', report)
+        self.assertIn('Steel capacity: 720/min; machines alone: 725/min.', report)
+        self.assertIn('Steel output belt (720/min)', report)
+        self.assertNotIn('Paste this blueprint 3 times', report)
+
+        # The ordinary row-only search still needs separate copies.
+        args += ('--search', 'rows')
+        single, report = self.streams(*args)
+        self.assertEqual(len(single.splitlines()), 1)
+        self.assertEqual(sum(links[0] == 2302 for _, links, _ in read_slice(single)[2]), 10)
+        self.assertIn('Paste this blueprint 3 times. Per paste: Steel 240/min planned, 250/min capacity.', report)
+        self.assertIn('Add --combine', report)
+        self.assertIn('Steel capacity: 750/min', report)
+        combined, report = self.streams(*args, '--combine')
+        self.assertEqual(sum(links[0] == 2302 for _, links, _ in read_slice(combined)[2]), 30)
+        self.assertIn('Combined blueprint: paste once. All 3 module copies are included.', report)
+        self.assertNotIn('Paste this blueprint 3 times', report)
+        self.assertNotIn('Add --combine', report)
+
+    def test_magnetic_coil_bonus_saves_material_but_not_transport_capacity(self):
+        args = ('magnetic coil', '--optimize', 'footprint', '--rate', '360', '--research', 'all',
+                '--station', 'none', '--warpers', 'auto', '--proliferator', '3', '--dense',
+                '--spray-mode', 'extra', '--spray-delivery', 'box', '--cap', 'belt1', '--cap', 'sorter1',
+                '--cap', 'assembler1', '--cap', 'arc smelter', '--station', 'box')
+        blueprint, summary = self.streams(*args)
+        self.assertEqual(blueprint, self.run_cli(*args, '--format', 'blueprints'))
+        self.assertIn('Magnetic Coil capacity: 360/min; machines alone: 450/min', summary)
+        self.assertIn('Magnetic Coil output sorters (4 × 90/min)', summary)
+        self.assertIn('Magnetic Coil output belt (360/min)', summary)
+        self.assertNotIn('depot sorter', summary)
+        self.assertIn('Without spray on the same hardware: 360/min capacity (unchanged)', summary)
+        self.assertIn('+25% yield; 20% fewer ingredients', summary)
+        self.assertIn('Saves Magnet 72/min, Copper Ingot 36/min', summary)
+
     def test_proliferation_defaults_to_extra_even_when_speed_saves_buildings(self):
         args = ("Circuit Board", "--rate", "600", "--search", "rows", "--proliferator", "3")
         default = self.run_report(*args)

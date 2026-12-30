@@ -1,4 +1,4 @@
-# Folding a station array
+# Compact production arrays
 
 `--compact` and `--dense` are optional **second passes**. The optimizer
 first solves the normal production and layout problem, including the station
@@ -6,6 +6,9 @@ and building budgets. Only then does it try other physical routes for each
 selected [parallel array](arrays.md) or [seeded refinery loop](refinery.md).
 The original stamp is always a candidate.
 Neither option is needed to get the full production rate.
+[Box-fed smelter pairs](arrays.md#paired-box-fed-smelters) can also shorten
+their coater approaches and turn the box feed sideways, without changing
+the number of smelters or moving cargo between belts.
 
 ```sh
 python -m dsp 1126 --optimize throughput --station ils --max-stations 1 \

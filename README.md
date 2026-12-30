@@ -12,8 +12,8 @@ Clone the repository and run it directly:
 python -m dsp 'Circuit Board' --rate 120
 ```
 
-- **stdout** prints only raw `BLUEPRINT:...` lines — copy a line to your clipboard and paste it into DSP's Blueprint menu.
-- **stderr** prints the shopping list, input/output rates per minute, power draw, and placement notes.
+- **stdout** prints one `BLUEPRINT:...` line per distinct module. Paste each line as many times as the report specifies. Use `--combine` to include all copies in a single blueprint when they fit.
+- **stderr** prints the shopping list, input/output rates per minute, power draw, and placement notes. For manufacturing rows and arrays, the report also identifies [bottlenecks and proliferation savings](docs/research.md#reading-the-capacity-report).
 
 Because the blueprint and summary use separate streams, you can save or copy the blueprint cleanly:
 
@@ -26,6 +26,10 @@ python -m dsp 'Circuit Board' --rate 120 --inputs raw
 
 # Request ingredients by bot and collect products in supply boxes (no ILS/PLS)
 python -m dsp Processor --rate 120 --station box --proliferator 3
+
+# 29 Arc Smelters in two rows sharing a single Mk.II Steel belt
+python -m dsp Steel --rate 720 --station box --optimize footprint --dense \
+  --proliferator 3 --cap belt2 --cap sorter2 --cap 'Arc Smelter'
 
 # Use your game's research directly (read-only, no mod required)
 python -m dsp Processor --save mysave.dsv --rate 600
@@ -163,7 +167,7 @@ print(factory.combined_blueprint())
 
 ## Documentation
 
-- [Parallel station arrays](docs/arrays.md) · [Folding arrays (`--compact` / `--dense`)](docs/compact.md)
+- [Parallel station arrays](docs/arrays.md) · [Paired box-fed smelters](docs/arrays.md#paired-box-fed-smelters) · [Folding arrays (`--compact` / `--dense`)](docs/compact.md)
 - [Universe Matrix arrays](docs/universe.md) · [Research-mode labs (`--science`)](docs/science.md) · [Critical Photons (`--polar`)](docs/photons.md)
 - [Solar Sail ejector arrays](docs/sail.md) · [Planet latitude bands](docs/latitude.md) · [Repeatable pizza slices](docs/pizza.md)
 - [Station-capped optimization](docs/station-allocation.md) · [Space Warper delivery](docs/warpers.md)

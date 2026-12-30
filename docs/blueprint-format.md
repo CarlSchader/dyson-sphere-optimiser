@@ -101,8 +101,10 @@ are available. Bot travel, carrying capacity and variable charging power
 are not simulated.
 
 Box mode supports `--latitude`, `--combine`, and throughput with `--budget`
-or `--supply`. It uses separate rows, not shared direct transfers or folded
-station arrays. Boxes do not count as stations. Do not use `--max-stations`,
+or `--supply`. Single-input smelters can use [opposing rows with a shared
+output belt](arrays.md#paired-box-fed-smelters). Other recipes use separate
+rows, not shared direct transfers or folded station arrays. Boxes do not
+count as stations. Do not use `--max-stations`,
 explicit warper feeds, `--pizza`, `--polar`, `--sail`, Ray Receivers or
 seeded refinery loops with this mode.
 

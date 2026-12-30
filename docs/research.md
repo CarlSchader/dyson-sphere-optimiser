@@ -121,6 +121,43 @@ In `both`, those 1,580 charges are 480 ores, 600 ingots, and 500 boards. The boa
 
 The planner API is `plan(product, rate, research, ..., sprays={recipe_id: Spray(tier, mode, delivery, self_spray)}, spray_target='both')`. For compatibility, a directly constructed `Spray` defaults to `target='inputs'` if the caller doesn't override it. On a resolved `Stage`, `spray.coats(recipe, item)` identifies a physical belt to coat, `spray.needs_supply(recipe)` distinguishes local feeds from inherited-only effects, and `spray_rate` counts all required external cans. `Stage.outputs` reports adjusted per-cycle yield; `Plan.recipe_ids` also lists candidate suppliers idled by co-products.
 
+## Reading the capacity report
+
+`--rate` is the planned output **across all copies**. By default the CLI
+prints each distinct module once. If a design needs multiple copies, the
+report shows its planned share and capacity per paste. For example, with
+`--search rows` three copies of a 250 Steel/min row can meet a 720/min
+target at 240/min each. The default joint search also tries [paired box-fed
+smelters](arrays.md#paired-box-fed-smelters) that share an output belt.
+Use `--combine` to pack all copies into one paste when space and research allow.
+
+**Capacity** is the maximum the installed
+hardware can deliver with adequate supplies, power and output removal. The
+report shows machine potential separately when transport limits it. A
+bottleneck is a device or group of devices that binds **at capacity**, not
+necessarily at the requested rate. The numbers beside belts and sorters are
+in their own cargo items/min. Multiple limits can tie.
+
+```sh
+python -m dsp 'Magnetic Coil' --rate 360 --optimize footprint --station box \
+  --proliferator 3 --spray-mode extra --cap belt1 --cap sorter1 --cap assembler1 --format report
+```
+
+Four Mk.I assemblers have 450 coils/min of machine potential with Mk.III
+extra products. Their four output sorters can move 90 coils/min each and
+the output belt carries 360/min. Both limits bind. The same hardware can
+also deliver 360/min without spray **if you supply more ingredients**. At
+360/min, spraying saves 72 Magnets and 36 Copper Ingots per minute.
+
+The comparison keeps the selected machines, arms, reaches and belt routes
+fixed. It does not redesign the factory, apply external supply caps, or
+simulate a shortage of spray downstream. Rates include all repetitions
+of the module. Ingredient savings compare the same planned output of
+**that stage** with the unsprayed recipe; don't sum them as raw resource
+savings across a chain. Shared modules and seeded loops show the recipe
+effect without a same-hardware capacity estimate. Science, receivers and
+sail ejectors use their own operating reports.
+
 ## Bounds on recipe choices
 
 `dsp.recipes.alternatives` enumerates reachable combinations of unlocked recipes, adding the supported refinery feedback routes only for explicit pins. It includes rare recipes (even multiple substitutions in one plan), respects the selected depth and external input boundary, and treats stone-to-silicon as an alternative to mining. It does not introduce an import merely to cover a locked/missing recipe. To allow a raw ocean or gas giant source for a normally manufactured item, name that import. Supplies given as `optional_imports` may be absent from some graphs: a kimberlite cap, for example, doesn't limit a graphite-only diamond line. If the objective is maximum throughput, add a building budget or another binding supply cap to avoid an unbounded route.

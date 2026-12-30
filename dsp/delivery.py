@@ -152,6 +152,7 @@ class Delivery:
     _main: _Path
     _loop: _Path
     _towers: tuple[tuple[int, int], ...]
+    _box_slot: int = 7  # central depot socket; splitter uses the corresponding face
 
     @property
     def ports(self) -> tuple[str, ...]:
@@ -185,10 +186,9 @@ class Delivery:
             # A reused primary station has already been configured by the host.
             entry.input, entry.input_from_slot = (source_idx, 10) if self._source else (0, 2)
         elif 2020 in self.counts:
-            entry.input, entry.input_from_slot = source_idx, 1 if spray.self_spray else 2
+            entry.input, entry.input_from_slot = source_idx, self._box_slot // 3
         elif spray.delivery == "box":
-            transfer(buildings, self._sorter, source_idx, first, spray.item,
-                     4 if spray.self_spray else 7)
+            transfer(buildings, self._sorter, source_idx, first, spray.item, self._box_slot)
         if self._loop:
             # Divert downstream, sprayed canisters onto a return ramp to the
             # coater's upper input. Once this short buffer fills, the remaining
@@ -204,7 +204,7 @@ class Delivery:
 def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
              stations: tuple[int, ...], reuse: bool, buses: tuple[tuple[int, int, int], ...],
              towers: tuple[tuple[int, int], ...], width: int, upgrades: Upgrades = Upgrades(),
-             cargo_top: int = 0, splitter_boxes: bool = False) -> Delivery:
+             cargo_top: int = 0, splitter_boxes: bool = False, east_box: bool = False) -> Delivery:
     """Route the feed to one or two (bus x, southern cargo y, northern cargo y) strips.
 
     When reusing, the first host station is building 0 with port 2 assigned
@@ -215,6 +215,9 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
     x, low, high = buses[0]
     kind = spray.delivery
     y, powered = _Y, False
+    box_slot = 4 if spray.self_spray else 7
+    if east_box and (station != 'box' or kind != 'box' or spray.self_spray):
+        raise ValueError('east-facing approach requires a simple box-fed spray strip')
     pitch = max(STATION_PITCH.get(station, 0), STATION_PITCH.get(kind, 0))
     counts = {}
     # A spray line has its own source. The host production station's stack
@@ -245,8 +248,18 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
         if kind == "box":
             if station == 'box' and spray.self_spray:
                 cargo_top += 2  # the horizontal loop crosses above the outer cargo depots
-            y, source, powered = box_approach(x, 1, max(high, cargo_top), towers, spray.self_spray,
-                                              minimum=6 if stations and spray.self_spray else 3)
+            if east_box:
+                # Paired smelters leave a powered strip above the outer feed.
+                # Turn the ramp along that strip instead of extending north.
+                y = max(high, cargo_top) + 3
+                source, box_slot = (x + 6, y), 10
+                powered = any(max((u - a) ** 2 + (v - y) ** 2 for a in (x + 4, x + 6)) <= 64
+                              for u, v in towers)
+                if not powered:
+                    raise ValueError('no power for horizontal spray feed')
+            else:
+                y, source, powered = box_approach(x, 1, max(high, cargo_top), towers, spray.self_spray,
+                                                  minimum=6 if stations and spray.self_spray else 3)
             counts.update({2101: 1, 2107: 1})
             if splitter_boxes:
                 counts[2020] = 1
@@ -258,6 +271,8 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
             path = [(x - 10, y, 0)]
             if kind == "belt":
                 path.insert(0, (x - 10, y + 3, 0))
+        elif east_box:
+            path = [(x + 4, y, 0), (x + 3, y, 0), (x + 2, y, .5), (x + 1, y, 1), (x, y, 1)]
         else:
             path = [(x, y + 1, 0), (x, y, 0), (x, y - 1, .5), (x, y - 2, 1)]
 
@@ -279,7 +294,7 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
             raise ValueError("second spray bus must be east of first")
         path.extend([(x, -7, 1), (x2, -7, 1), (x2, high + 1, 1)])
     if kind == 'box' and splitter_boxes:
-        path[:0] = splitters.mouth(source, 1 if spray.self_spray else 2)
+        path[:0] = splitters.mouth(source, box_slot // 3)
     main = tuple(path)
     counts[belt.id] = _length(main) + (_length(loop) if loop else 0)
 
@@ -304,10 +319,12 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
     left = min(0, int(main[0][0]), source[0] - 2 if source else 0,
                *(sx - 5 for sx, _ in hubs))
     right = max(width, x + 5, *(sx + pitch - 5 for sx, _ in hubs))
+    if east_box:
+        right = max(right, source[0] + 3)
     bottom = min([-8] + [sy - pitch // 2 for _, sy in hubs])
     top = 15
     if kind == "box":
         top = max(8, source[1] + 3, *(ty + 2 for _, ty in extra_towers))
     top = max([top] + [sy + pitch - pitch // 2 for _, sy in hubs])
     return Delivery(left, right, bottom, top, counts, capacity * 60,
-                    spray, belt, sorter, stack, source, main, loop, tuple(extra_towers))
+                    spray, belt, sorter, stack, source, main, loop, tuple(extra_towers), box_slot)
