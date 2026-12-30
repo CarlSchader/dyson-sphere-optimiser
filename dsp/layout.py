@@ -13,10 +13,11 @@ from functools import lru_cache
 from math import atan2, degrees
 from typing import NamedTuple
 
+from . import splitters
 from ._row_rates import Limits, transport
 from .catalog import ITEMS, MACHINES, STATION_SLOTS, Machine, Recipe
 from .codec import Building
-from .delivery import Delivery, delivery
+from .delivery import Delivery, cargo_box, delivery, depot_distributor
 from .proliferation import Spray, validate_spray
 from .stations import STATION_PITCH, station_params
 from .upgrades import Upgrades
@@ -76,6 +77,7 @@ class _Lane(NamedTuple):
     dy: float
     reach: int
     end_lab: int | None = None  # optional dedicated end-of-row science output
+    box: tuple[int, int, int] | None = None  # depot x, y and central sorter socket
 
 
 class _Geometry(NamedTuple):
@@ -130,6 +132,32 @@ def _lab_output(lab: int, x: int, y: int, end: int, stations: tuple[int, ...],
                  side * 2.3 / _GRID, 0, 1, lab)
 
 
+def _box_lanes(lanes: list[_Lane]) -> list[_Lane]:
+    """Stagger depots along the two banks without crossing adjacent belts.
+
+    The inner lane uses a depot straight off its west end. Each outer lane
+    gets a perpendicular arm facing away from the machines. Only a third
+    lane needs an extra three-cell step to clear its neighbor's depot.
+    """
+    result = []
+    for lane in lanes:
+        if lane.end_lab is not None:
+            # White science unloads through one or both ends of the row.
+            d = lane.run.step
+            box = lane.run[-1] + 2 * d, lane.y, 4 if d < 0 else 10
+            result.append(lane._replace(box=box))
+            continue
+        side = 1 if lane.dy > 0 else -1
+        depth = max(other.reach for other in lanes if side * other.dy > 0)
+        x = -3 if depth == 3 and lane.reach < 3 else 0
+        if lane.reach == 1:
+            box = x - 2, lane.y, 4
+        else:
+            box = x, lane.y + 2 * side, 7 if side > 0 else 1
+        result.append(lane._replace(run=range(x, lane.run.stop), box=box))
+    return result
+
+
 @lru_cache(maxsize=512)
 def _geometry(kind: str, lanes: int, station: str, count: int, coated: bool = False,
               coat_ends: bool = False) -> _Geometry:
@@ -145,7 +173,7 @@ def _geometry(kind: str, lanes: int, station: str, count: int, coated: bool = Fa
     # In station builds the extra headroom also clears the station bends.
     approach = 14 if coated else 6
     start = frame.west + extra + (7 if coated else 0)
-    if station != "none":
+    if station in _STATION_ID:
         stations = (5,)
         start = stations[0] + approach + frame.west
     machines = range(start, start + pitch * count, pitch)
@@ -203,8 +231,14 @@ def _geometry(kind: str, lanes: int, station: str, count: int, coated: bool = Fa
                             frame.x_m[depth] / _GRID, slot_y / _GRID, depth + 1))
     if extra:
         for i, x in enumerate(machines):
-            end = 1 if not stations and count == 1 and not coat_ends else i
+            # Only a loose, uncoated output needs to exit east. A lone
+            # boxed tower uses the powered west bank for its supplier.
+            end = 1 if station == 'none' and count == 1 and not coat_ends else i
             tracks.append(_lab_output(i, x, y, end, stations, coat_ends))
+    if station == 'box':
+        tracks = _box_lanes(tracks)
+        if coated:
+            towers.insert(0, 0)  # bridge the coater approach to the box bank
     # Move power off the centre line when end belts run through those gaps.
     power = tuple((x, y + extra) for x in towers)
     return _Geometry(width, height, y, machines, power, stations, tuple(tracks))
@@ -238,7 +272,7 @@ def _bus_x(shape: _Geometry, end: int) -> int:
     return shape.stations[end] + (-_BUS_OFFSET if end else _BUS_OFFSET)
 
 
-def _supply(shape, recipe, items, station, belt, sorter, spray, upgrades):
+def _supply(shape, recipe, items, station, belt, sorter, spray, upgrades, splitter_boxes):
     # Both cargo directions use the same transverse supply. If only the
     # eastern bank needs coating, keep the western descent of the U intact.
     buses = []
@@ -250,12 +284,48 @@ def _supply(shape, recipe, items, station, belt, sorter, spray, upgrades):
                 buses.append((_bus_x(shape, 0), 0, 0))
             buses.append((_bus_x(shape, end), min(ys), max(ys)))
     west = {item for item, lane in zip(items, shape.lanes) if lane.station == 0}
-    reuse = (station == spray.delivery and spray.item not in recipe.outputs
+    reuse = (station in _STATION_ID and station == spray.delivery and spray.item not in recipe.outputs
              and len(west | {spray.item}) <= STATION_SLOTS[station])
     source = delivery(spray, belt, sorter, station=station, stations=shape.stations,
                       reuse=reuse, buses=tuple(buses), towers=shape.towers, width=shape.width,
-                      upgrades=upgrades, cargo_top=max(lane.y for lane in shape.lanes if not lane.station))
+                      upgrades=upgrades, cargo_top=max(lane.y for lane in shape.lanes if not lane.station),
+                      splitter_boxes=splitter_boxes)
     return source, reuse
+
+
+def _bounds(shape, source):
+    """Half-open repeat bounds shared by pricing and both row emitters."""
+    if source:
+        left, bottom, right, top = source.left, source.bottom, source.right, source.top
+    else:
+        left, bottom, right, top = 0, 0, shape.width, shape.height
+    for lane in shape.lanes:
+        if lane.box:
+            x, y, _ = lane.box
+            left, bottom = min(left, x - 2), min(bottom, y - 2)
+            right, top = max(right, x + 3), max(top, y + 3)
+    return left, bottom, right, top
+
+
+def _transport_mode(station, sorter, splitter_boxes):
+    if not splitter_boxes:
+        return station
+    if station != 'box' or sorter.id == 2014:
+        raise ValueError('splitter boxes require box logistics and Mk.I–III sorters')
+    # The splitter replaces the depot arm, not the machine arms. Its single
+    # unstacked port has the same transport limits as an exposed belt.
+    return 'none'
+
+
+def _price_row(shape, source, counts, belt, sorter, splitter_boxes):
+    if shape.lanes[0].box:
+        n = len(shape.lanes)
+        for item in (2101, 2107, 2020 if splitter_boxes else sorter.id):
+            counts[item] = counts.get(item, 0) + n
+        if splitter_boxes:
+            counts[belt.id] += 2 * n  # each splitter has a two-record belt mouth
+    left, bottom, right, top = _bounds(shape, source)
+    return right - left, top - bottom
 
 
 class _Design(NamedTuple):
@@ -267,10 +337,10 @@ class _Design(NamedTuple):
     limits: Limits
 
 
-def _plan(recipe, machine, belt, sorter, station, count, spray, upgrades, lab_layers) -> _Design:
+def _plan(recipe, machine, belt, sorter, station, count, spray, upgrades, lab_layers, splitter_boxes) -> _Design:
     if type(count) is not int or not 1 <= count <= MAX_COUNT:
         raise ValueError(f"row size must be between 1 and {MAX_COUNT}")
-    if station != "none" and station not in _STATION_ID:
+    if station not in ("none", "box") and station not in _STATION_ID:
         raise ValueError(f"unknown station: {station}")
     if machine.kind != recipe.kind or recipe.kind not in _FRAMES:
         raise ValueError(f"no {machine.kind} layout for a {recipe.kind} recipe")
@@ -293,30 +363,30 @@ def _plan(recipe, machine, belt, sorter, station, count, spray, upgrades, lab_la
         if count > 2:
             raise ValueError("six-input labs require an exposed end: at most two per row")
     coated = spray is not None and spray.needs_supply(recipe)
-    coat_ends = (end_outputs and station == 'none' and coated
+    coat_ends = (end_outputs and station in ('none', 'box') and coated
                  and spray.coats(recipe, next(iter(recipe.outputs))))
     shape = _geometry(recipe.kind, len(amounts), station, count, coated, coat_ends)
     items, per_base, shared = transport(
         tuple(recipe.inputs.items()), tuple((i, amounts[i]) for i in recipe.outputs),
-        tuple(lane.reach for lane in shape.lanes), end_outputs, station, belt, sorter, upgrades,
+        tuple(lane.reach for lane in shape.lanes), end_outputs,
+        _transport_mode(station, sorter, splitter_boxes), belt, sorter, upgrades,
     )
     installed = sum(lab_layers) if lab_layers is not None else count
     counts = {machine.id: installed, sorter.id: count * len(amounts), _TOWER.id: len(shape.towers),
               belt.id: sum(len(lane.lead) + len(lane.run) for lane in shape.lanes)}
     if shape.stations:
         counts[_STATION_ID[station]] = len(shape.stations)
-    width, height = shape.width, shape.height
     source, reuse = None, False
     output_coaters = 0
     if coated:
-        source, reuse = _supply(shape, recipe, items, station, belt, sorter, spray, upgrades)
+        source, reuse = _supply(shape, recipe, items, station, belt, sorter, spray, upgrades, splitter_boxes)
         shared = min(shared, source.max_rate / spray.per_cycle(recipe))
         painted = [item for item in items if spray.coats(recipe, item)]
         counts[2313] = len(painted)
         output_coaters = sum(item in recipe.outputs for item in painted)
         for item, n in source.counts.items():
             counts[item] = counts.get(item, 0) + n
-        width, height = source.right - source.left, source.top - source.bottom
+    width, height = _price_row(shape, source, counts, belt, sorter, splitter_boxes)
     speed = machine.speed if spray is None else machine.speed * spray.speed_factor
     limits = Limits(60 * speed / recipe.seconds, per_base, shared)
     score = Estimate(width, height, limits.capacity(count, lab_layers), counts,
@@ -326,21 +396,22 @@ def _plan(recipe, machine, belt, sorter, station, count, spray, upgrades, lab_la
 
 def estimate(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
              station: str, count: int, *, spray: Spray | None = None, upgrades: Upgrades = Upgrades(),
-             lab_layers: tuple[int, ...] | None = None) -> Estimate:
+             lab_layers: tuple[int, ...] | None = None, splitter_boxes: bool = False) -> Estimate:
     """Score a placement. Count is horizontal bases; omitted heights mean one level."""
-    return _plan(recipe, machine, belt, sorter, station, count, spray, upgrades, lab_layers).score
+    return _plan(recipe, machine, belt, sorter, station, count, spray, upgrades, lab_layers, splitter_boxes).score
 
 
 def capacity(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
              station: str, count: int, *, spray: Spray | None = None, upgrades: Upgrades = Upgrades(),
-             lab_layers: tuple[int, ...] | None = None) -> Fraction:
+             lab_layers: tuple[int, ...] | None = None, splitter_boxes: bool = False) -> Fraction:
     return estimate(recipe, machine, belt, sorter, station, count, spray=spray,
-                    upgrades=upgrades, lab_layers=lab_layers).capacity
+                    upgrades=upgrades, lab_layers=lab_layers, splitter_boxes=splitter_boxes).capacity
 
 
 def lab_options(
     recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine, station: str, count: int,
     *, spray: Spray | None = None, upgrades: Upgrades = Upgrades(), max_lab_height: int | None = None,
+    splitter_boxes: bool = False,
 ) -> Iterator[tuple[tuple[int, ...], Estimate]]:
     """Yield balanced stacks and scores, excluding totals dominated by fewer bases."""
     if not isinstance(upgrades, Upgrades):
@@ -352,21 +423,32 @@ def lab_options(
         raise ValueError(f"maximum lab height must be between 1 and {upgrades.lab_cap}")
     if len(recipe.inputs) == 6 and count > 2:
         return
-    design = _plan(recipe, machine, belt, sorter, station, count, spray, upgrades, None)
+    design = _plan(recipe, machine, belt, sorter, station, count, spray, upgrades, None, splitter_boxes)
     for layers, rate in design.limits.stacks(count, cap):
         bill = design.score.counts | {machine.id: sum(layers)}
         yield layers, replace(design.score, capacity=rate, counts=bill)
 
 
-def _belt(buildings, belt, lane, item, demand):
+def _belt(buildings, belt, sorter, lane, item, demand, *, splitter_boxes=False):
     """Emit a cargo line and index its straight section for the sorters."""
     path = list(lane.lead)
     path.extend((x, lane.y, 0) for x in lane.run)
     if lane.lead and not demand:
         path.reverse()
-    hub = lane.station if lane.lead else -1
-    first, edge = belt_path(buildings, belt, path, item, demand, hub, lane.port)
+    hub, port = (lane.station if lane.lead else -1), lane.port
+    if splitter_boxes:
+        x, y, slot = lane.box
+        hub, port = len(buildings), slot // 3  # cardinal depot sockets map to N/E/S/W
+        depot_distributor(buildings, x, y, item, demand=demand, on_splitter=True)
+        lead = splitters.mouth((x, y), port)
+        if demand:
+            path[:0] = lead
+        else:
+            path.extend(reversed(lead))
+    first, edge = belt_path(buildings, belt, path, item, demand, hub, port)
     indices = {x: index for index, (x, y, _) in enumerate(path, first) if y == lane.y}
+    if lane.box and not splitter_boxes:
+        cargo_box(buildings, sorter, indices[edge.x], item, lane.box, demand=demand)
     return indices, edge
 
 
@@ -390,14 +472,30 @@ def _arm(sorter, lane, machine, indices, x, y, demand, item):
                     filter_id=0 if demand else item, params=(lane.reach,))
 
 
+def _finish_row(score, buildings, ports, source, left, bottom):
+    if source:
+        source.append_to(buildings)
+        ports.extend(source.ports_at(left, bottom))
+    if left or bottom:
+        for b in buildings:
+            b.x -= left
+            b.y -= bottom
+            if b.x2 is not None:
+                b.x2 -= left
+            if b.y2 is not None:
+                b.y2 -= bottom
+    return Row(score.width, score.height, score.capacity, score.counts, buildings, tuple(ports),
+               output_coaters=score.output_coaters)
+
+
 def row(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
         station: str, count: int, *, spray: Spray | None = None, upgrades: Upgrades = Upgrades(),
-        lab_layers: tuple[int, ...] | None = None) -> Row:
+        lab_layers: tuple[int, ...] | None = None, splitter_boxes: bool = False) -> Row:
     """Materialize a row. Each optional lab height includes the ground lab."""
     score, shape, items, source, reuse, _ = _plan(
-        recipe, machine, belt, sorter, station, count, spray, upgrades, lab_layers,
+        recipe, machine, belt, sorter, station, count, spray, upgrades, lab_layers, splitter_boxes,
     )
-    left, bottom = (source.left, source.bottom) if source else (0, 0)
+    left, bottom, _, _ = _bounds(shape, source)
     buildings = []
     ports = []
     for i, x in enumerate(shape.stations):
@@ -428,12 +526,12 @@ def row(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
     for item, lane in zip(items, shape.lanes):
         demand = item in recipe.inputs
         paint = source is not None and spray.coats(recipe, item)
-        if paint and not demand and not shape.stations and lane.end_lab is None:
-            # A stationless output normally exits east. Reverse it through the
-            # western coating zone, after every machine has deposited its cargo.
+        if (paint or lane.box) and not demand and not shape.stations and lane.end_lab is None:
+            # Put the collection box or output coater downstream of every
+            # machine. Both live at the west end of the row.
             lane = lane._replace(run=lane.run[::-1])
-        indices, edge = _belt(buildings, belt, lane, item, demand)
-        if not shape.stations:
+        indices, edge = _belt(buildings, belt, sorter, lane, item, demand, splitter_boxes=splitter_boxes)
+        if not shape.stations and not lane.box:
             side = "west" if edge.x == 0 else "east"
             action = "input" if demand else "output"
             ports.append(f"{side} {action} ({edge.x - left},{edge.y - bottom}): {ITEMS[item]} [{item}]")
@@ -446,15 +544,4 @@ def row(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
         for i, x in enumerate(shape.machines):
             if lane.end_lab is None or i == lane.end_lab:
                 buildings.append(_arm(sorter, lane, first + i, indices, x, shape.y, demand, item))
-    if source:
-        source.append_to(buildings)
-        ports.extend(source.ports)
-        for b in buildings:
-            b.x -= left
-            b.y -= bottom
-            if b.x2 is not None:
-                b.x2 -= left
-            if b.y2 is not None:
-                b.y2 -= bottom
-    return Row(score.width, score.height, score.capacity, score.counts, buildings, tuple(ports),
-               output_coaters=score.output_coaters)
+    return _finish_row(score, buildings, ports, source, left, bottom)

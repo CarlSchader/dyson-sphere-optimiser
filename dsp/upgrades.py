@@ -84,13 +84,19 @@ class Upgrades:
 
     def lane_stack(self, sorter: Machine, station: str, demand: bool) -> int:
         """Height sustainable at the source of this lane; demand means ingredient."""
-        if demand:
+        if demand and station != 'box':
             return self.station_stack if station in STATION_KINDS else 1
+        # A box extractor piles cargo just like a machine unloading arm.
         return self.pile_unload if sorter.id == 2014 else 1
 
     def belt_rate(self, belt: Machine, sorter: Machine, station: str, demand: bool) -> Fraction:
-        """Items/s on one unshared cargo lane; does not set the arm's speed."""
-        return belt.speed * self.lane_stack(sorter, station, demand)
+        """Items/s on a cargo lane including its single depot arm, if any."""
+        rate = belt.speed * self.lane_stack(sorter, station, demand)
+        if station == 'box':
+            # An ingredient is unloaded from its depot. A product is picked
+            # up from the belt into its depot. One such arm serves the row.
+            rate = min(rate, self.sorter_rate(sorter, 1, station, not demand))
+        return rate
 
     def sorter_rate(self, sorter: Machine, reach: int, station: str, demand: bool) -> Fraction:
         """Items/s for belt -> machine (demand) or machine -> belt (output)."""
@@ -149,6 +155,8 @@ class Upgrades:
         if type(output_coaters) is not int or not 0 <= output_coaters <= cargo_coaters:
             raise ValueError('output coater count conflicts with installed equipment')
         ingredient_height = self.station_stack if station in STATION_KINDS else 1
+        if station == 'box' and sorter is not None:
+            ingredient_height = self.lane_stack(sorter, station, True)
         extra = (cargo_coaters - output_coaters) * (ingredient_height - 1)
         # Without an explicit tier, infer a homogeneous layout from the bill.
         unload = output_sorter or sorter

@@ -24,6 +24,9 @@ python -m dsp 'Circuit Board' --rate 120 > circuit.txt 2> report.txt
 # Build from raw ores instead of importing ingots (25 buildings)
 python -m dsp 'Circuit Board' --rate 120 --inputs raw
 
+# Request ingredients by bot and collect products in supply boxes (no ILS/PLS)
+python -m dsp Processor --rate 120 --station box --proliferator 3
+
 # Use your game's research directly (read-only, no mod required)
 python -m dsp Processor --save mysave.dsv --rate 600
 
@@ -132,7 +135,8 @@ Run `python -m dsp --help` for all options, or `--list items|recipes|equipment|t
 | `--import ITEM`, `--supply ITEM=RATE` | Import an item instead of crafting it, optionally with a per-minute cap. |
 | `--recipe ITEM=ID` | Force a specific recipe ID (rare recipes, alternate routes, or refinery loops). |
 | `--max-stations N`, `--budget N` | Limit total logistics stations or total buildings across the whole factory. |
-| `--station MODE`, `--warpers MODE` | Station type (`auto`, `ils`, `pls`, `none`) and ILS Space Warper supply (`none`, `auto`, `ils`, `belt`, `box`). |
+| `--station MODE` | Production logistics: `auto` (ILS, PLS or exposed belts), `ils`, `pls`, [`box`](docs/blueprint-format.md#box-logistics), or `none` (exposed belts). |
+| `--warpers MODE` | ILS Space Warper supply (`none`, `auto`, `ils`, `belt`, `box`). |
 | `--proliferator 0..3` | Spray belts with Proliferator Mk.I–III (`--spray-target`, `--spray-delivery`, `--self-spray`). |
 | `--spray-mode MODE` | Use extra products wherever supported and speedup otherwise (`prefer-extra`, default). `auto` compares both; `extra` or `speed` forces one. |
 | `--compact`, `--dense` | Fold parallel station arrays toward a square or less empty ground. |
@@ -170,6 +174,7 @@ print(factory.combined_blueprint())
 
 - Targets vanilla Dyson Sphere Program `0.10.35.29659`. Blueprints are checked with offline decoders and geometry checks, not pasted in a live game — check the in-game ghost on flat ground before building.
 - Connect each module to power, supply requested inputs and any proliferator/warper providers, clear surplus byproducts, and keep drones, vessels, and bots in your inventory for auto-replenishment.
+- Box logistics require matching suppliers and requesters in bot range on the same planet. With Mk.I–III sorters the optimizer compares [sorter and splitter box connections](docs/blueprint-format.md#box-transfers) when unlocked. Pile Sorter rows keep sorter connections. Rates exclude bot travel time.
 - Power totals include running machines and station standby, not variable station charging or drone/vessel shipping times.
 - The search is fast and bounded, not a mathematical proof of global optimality (see [TODOS.md](TODOS.md)).
 - Run the test suite with `python -m unittest`.

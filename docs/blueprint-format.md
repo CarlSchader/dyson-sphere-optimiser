@@ -40,13 +40,71 @@ and bots in your inventory and supply power and warpers as needed.
 Surplus must be consumed or removed to prevent production from backing up.
 
 `--combine` uses the row's safe repeat dimensions, not just the occupied
-coordinates. It places whole station rows on shelves, widest first, rebases
+coordinates. It places whole station or box rows on shelves, widest first, rebases
 links and translates both sorter ends. The conservative cap is 480 by 84 grid
 cells, **centered on the equator, rows running east–west**. If packing or your
 Mass Construction limit prevents one paste, use the individual blueprints.
-Modules exchange cargo via stations; a shared module may also transfer items
-internally via belts or sorters. Connect each module's power network to your
-grid; combining does not build inter-module power lines.
+Modules exchange cargo via stations or logistics bots; a shared module may
+also transfer items internally via belts or sorters. Connect each module's
+power network to your grid; combining does not build inter-module power lines.
+
+## Box logistics
+
+```sh
+python -m dsp Processor --rate 120 --station box --proliferator 3
+python -m dsp 'Circuit Board' --rate 120 --inputs raw --station box --combine
+```
+
+Use `--station box` (Python: `station='box'`) for ordinary manufacturing rows
+or research-mode labs. This is separate from `--spray-delivery box`, which
+only selects the coater supply. `--station auto` still chooses an ILS, PLS
+or exposed belts. Box mode requires Depot Mk.I and Logistics Distributor
+research, not either type of station.
+
+Each cargo belt gets a filtered Depot Mk.I and a Logistics Distributor:
+
+- **Demand** boxes request ingredients. They feed the belt before any input
+  coater or machine pickup.
+- **Supply** boxes collect products and byproducts after the final machine
+  and any output coater. Two-ended Universe Matrix rows have one supply box
+  per discharge belt.
+- The default proliferator feed uses a separate demand box. Use
+  `--spray-delivery belt` to feed only the coaters manually. Research-mode
+  labs consume matrices and have no product boxes.
+
+The Processor example requests Circuit Boards, Microcrystalline Components
+and Proliferator Mk.III and supplies Processors. For expanded chains the
+upstream boxes supply downstream requesters by bot, even with `--combine`.
+Place matching distributors in range on the same planet, bring bots for
+auto-replenishment, and drain each output so full boxes do not block the row.
+Player delivery is off. Each distributor uses the 9 MW charging limit.
+
+### Box transfers
+
+The report shows **Box transfers** for each row. With Mk.I–III sorters and
+Splitter research, the optimizer compares two layouts, including any
+proliferator box. The selected objective and limits determine the winner.
+
+- **Sorter:** one filtered, one-grid arm per depot. A single arm must handle
+  the full belt's demand or production, including any bonus products.
+- **Splitter:** the depot sits on a [Splitter](https://dsp-wiki.com/Splitter)
+  with a single belt port. The distributor sits on the depot. The belt
+  connects directly to the splitter, trading two extra belt nodes per box
+  for an unpowered connection and full unstacked belt speed. The machine
+  sorters and any self-spray return arm still apply.
+
+Rows using a **Pile Sorter always use sorter transfers**, so the box can
+output stacked cargo. Force this with `--use 'Pile Sorter'`, or try
+`--cap sorter3` to compare ordinary sorters and splitters. Station stacking
+research does not apply. Without Splitter research only sorter transfers
+are available. Bot travel, carrying capacity and variable charging power
+are not simulated.
+
+Box mode supports `--latitude`, `--combine`, and throughput with `--budget`
+or `--supply`. It uses separate rows, not shared direct transfers or folded
+station arrays. Boxes do not count as stations. Do not use `--max-stations`,
+explicit warper feeds, `--pizza`, `--polar`, `--sail`, Ray Receivers or
+seeded refinery loops with this mode.
 
 ## Latitude and multi-area pizza slices
 
@@ -139,7 +197,7 @@ The generated ILS and PLS records explicitly select the modeled outgoing cargo
 height, including on separate spray stations. Station parameter 328 is `1`–`4`
 for fixed height (`0` in the low-level encoder means *Use Tech Limit*). This
 setting applies to all outputs, **not** items being put onto belts by the
-machines. Feeding a stationless row with a piled belt is not assumed. Sorter
+machines. Exposed input belts are assumed unstacked. Sorter
 records contain only reach and filter information, not a stacking override;
 the save's research and the direction of travel determine actual transfer
 rates. Match your save to the [research settings](research.md).
@@ -170,7 +228,7 @@ local coating, the stamp also omits the spray source and self-feed loop.
 Coater power follows the **cargo** stack at that position: station-fed inputs
 can have different stack heights from machine outputs.
 
-For ordinary stationless rows, follow the reported labels: outputs being
+For `--station none` rows, follow the reported labels: outputs being
 coated return to the west, while plain outputs normally run east. When two
 Universe Matrix towers unload through opposite ends, each returning belt
 gets its own product coater if requested. Delivery of proliferator is external

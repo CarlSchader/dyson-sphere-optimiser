@@ -1,4 +1,4 @@
-"""Combine whole station modules without changing the topology of any row."""
+"""Combine station or box modules without changing the topology of any row."""
 
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ def _pitch(hub: Building) -> int:
 
 
 def pack(modules: Iterable[Module], limit: int | None) -> list[Building]:
-    """Pack a single station plan on balanced shelves, retaining module order.
+    """Pack a single logistics plan on balanced shelves, retaining module order.
 
     Row width and height are safe tiling pitches, including station clearance.
     This is a bounded placement heuristic, not an optimal rectangle packer.
@@ -64,10 +64,13 @@ def pack(modules: Iterable[Module], limit: int | None) -> list[Building]:
         # The host emits production hubs first; an auxiliary spray hub can be
         # either kind. Its presence alone does not connect a belt-only factory.
         service_ports = ("spray belt input ", "warper belt input ", "startup belt input ")
-        if (not hubs or any(not port.startswith(service_ports) for port in row.ports)
-                or (station is not None and station != hubs[0].item)):
-            raise ValueError("combined blueprint requires all ILS or all PLS production rows")
-        station = hubs[0].item
+        # A closed row of bot depots has no hub or station exclusion zone.
+        # A lone spray requester never closes an exposed production belt.
+        mode = hubs[0].item if hubs else (2101 if row.counts.get(2107) else None)
+        if (mode is None or any(not port.startswith(service_ports) for port in row.ports)
+                or (station is not None and station != mode)):
+            raise ValueError("combined blueprint requires all ILS, all PLS or all box production rows")
+        station = mode
         if any(not (-1 <= ref < len(row.buildings))
                for b in row.buildings for ref in (b.input, b.output)):
             raise ValueError("building link outside its module")
@@ -75,7 +78,7 @@ def pack(modules: Iterable[Module], limit: int | None) -> list[Building]:
         count += len(row.buildings) * repeat
         if limit is not None and count > limit:
             raise ValueError(f"combined blueprint exceeds Mass Construction limit of {limit}")
-        need = max(map(_pitch, hubs))
+        need = max(map(_pitch, hubs), default=1)
         if (count > MAX_BUILDINGS or not need <= row.width <= MAX_WIDTH
                 or not need <= row.height <= MAX_HEIGHT):
             raise ValueError(_TOO_LARGE)
@@ -89,10 +92,13 @@ def pack(modules: Iterable[Module], limit: int | None) -> list[Building]:
     tiles = []
     height = area = 0
     for row, repeat, hubs in groups:
-        dx = max(0, ceil(5 - min(h.x for h in hubs)))
-        dy = max(0, ceil(pitch // 2 - min(h.y for h in hubs)))
-        w = dx + max(row.width, ceil(max(h.x for h in hubs)) + pitch - 5)
-        h = dy + max(row.height, ceil(max(h.y for h in hubs)) + pitch - pitch // 2)
+        dx = dy = 0
+        w, h = row.width, row.height
+        if hubs:
+            dx = max(0, ceil(5 - min(h.x for h in hubs)))
+            dy = max(0, ceil(pitch // 2 - min(h.y for h in hubs)))
+            w = dx + max(w, ceil(max(h.x for h in hubs)) + pitch - 5)
+            h = dy + max(h, ceil(max(h.y for h in hubs)) + pitch - pitch // 2)
         height = max(height, h)
         area += w * h * repeat
         if height > MAX_HEIGHT or area > MAX_WIDTH * MAX_HEIGHT:

@@ -49,7 +49,9 @@ def _parser() -> argparse.ArgumentParser:
                    help="pin a recipe (repeatable); e.g. Hydrogen=58 opts into a seeded return loop")
     p.add_argument("--startup", choices=STARTUPS,
                    help="one-time seed for a pinned feedback recipe (default: manual)")
-    p.add_argument("--station", choices=STATIONS, default="auto", help="auto prefers ILS, PLS, then none")
+    p.add_argument("--station", choices=STATIONS, default="auto",
+                   help="auto prefers ILS, PLS, then none; box requests ingredients and supplies products "
+                        "with Logistics Distributors")
     p.add_argument("--warpers", choices=WARPERS, default="none",
                    help="supply every ILS (default: none). auto uses regular storage where possible; "
                         "for ILS throughput, equal rates favor fewer manual spray and warper hookups")
@@ -556,6 +558,14 @@ def report(result: Result, combined: bool = False) -> str:
                 lines.append(f"   {len(m.lab_layers)} lab {noun} ({heights}); sorters on ground labs only")
             else:
                 lines.append(f"   Lab heights: {', '.join(map(str, m.lab_layers))}; sorters on ground labs only")
+        if result.station == "box":
+            connection = 'Splitters under depots' if m.row.counts.get(2020) else ITEMS[m.sorter.id]
+            lines.append(f"   Box transfers: {connection}")
+            demand = [ITEMS[b.filter_id] for b in m.row.buildings if b.item == 2107 and b.params[1] == 2]
+            supply = [ITEMS[b.filter_id] for b in m.row.buildings if b.item == 2107 and b.params[1] == 1]
+            lines.append(f"   Request boxes: {', '.join(demand)}")
+            if supply:
+                lines.append(f"   Supply boxes: {', '.join(supply)}")
         incoming = u.lane_stack(m.sorter, result.station, True)
         if sci or sail:
             lines.append(f"   Belt limits: input stacks {incoming} items (no outputs)")
@@ -599,6 +609,9 @@ def report(result: Result, combined: bool = False) -> str:
                      "with continuous line of sight.")
     if result.station == "none":
         lines.append("Manually route all labeled belt ends, including any exposed intermediates.")
+    elif result.station == "box":
+        lines.append("Keep supplying and requesting distributors in bot range on the same planet. "
+                     "Rates include box transfer and belt limits, not bot travel or charging.")
     if seeds:
         lines.append("Prime each loop separately; never leave a continuous seed supply connected.")
     counts = result.counts
@@ -617,7 +630,8 @@ def report(result: Result, combined: bool = False) -> str:
     sources = {s.spray.delivery for s in result.plan.stages if s.spray_rate}
     if "box" in sources:
         lines.append("Set up an in-range proliferator provider.")
-    if counts[2107] and any(b.item == 2107 and b.filter_id == 1210 for m in result.modules for b in m.row.buildings):
+    if counts[2107] and any(b.item == 2107 and b.filter_id == 1210 and b.params[1] == 2
+                            for m in result.modules for b in m.row.buildings):
         lines.append("Set up an in-range Space Warper provider.")
     if "belt" in sources:
         lines.append("Feed the exposed spray belt(s) from the north.")

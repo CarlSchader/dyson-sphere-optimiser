@@ -16,9 +16,9 @@ from typing import NamedTuple
 
 from . import layout
 from ._row_rates import Limits
-from .catalog import ITEMS, MACHINES, STATION_SLOTS, Machine, Recipe, Research, _key, item_id
+from .catalog import ITEMS, MACHINES, Machine, Recipe, Research, _key, item_id
 from .codec import Building
-from .delivery import Delivery, delivery
+from .delivery import Delivery
 from .proliferation import Spray
 from .upgrades import Upgrades, validate_research_speed
 from .wiring import coater
@@ -188,25 +188,6 @@ def _validate_spray(recipe: Recipe, spray: Spray | None) -> bool:
     )
 
 
-def _supply(shape, recipe, items, station, belt, sorter, spray, upgrades):
-    buses = []
-    for end in (0, 1):
-        ys = [lane.y for item, lane in zip(items, shape.lanes, strict=True)
-              if lane.station == end and spray.coats(recipe, item, demand=True)]
-        if ys:
-            if end and not buses:
-                buses.append((layout._bus_x(shape, 0), 0, 0))
-            buses.append((layout._bus_x(shape, end), min(ys), max(ys)))
-    west = {item for item, lane in zip(items, shape.lanes, strict=True) if lane.station == 0}
-    reuse = station == spray.delivery and len(west | {spray.item}) <= STATION_SLOTS[station]
-    source = delivery(
-        spray, belt, sorter, station=station, stations=shape.stations,
-        reuse=reuse, buses=tuple(buses), towers=shape.towers, width=shape.width,
-        upgrades=upgrades, cargo_top=max(lane.y for lane in shape.lanes if not lane.station),
-    )
-    return source, reuse
-
-
 class _Design(NamedTuple):
     score: layout.Estimate
     shape: layout._Geometry
@@ -216,10 +197,10 @@ class _Design(NamedTuple):
     limits: Limits
 
 
-def _plan(recipe, machine, belt, sorter, station, count, spray, upgrades, lab_layers) -> _Design:
+def _plan(recipe, machine, belt, sorter, station, count, spray, upgrades, lab_layers, splitter_boxes) -> _Design:
     if type(count) is not int or not 1 <= count <= layout.MAX_COUNT:
         raise ValueError(f"row size must be between 1 and {layout.MAX_COUNT}")
-    if station != "none" and station not in _STATION_ID:
+    if station not in ("none", "box") and station not in _STATION_ID:
         raise ValueError(f"unknown station: {station}")
     _validate_recipe(recipe)
     if not isinstance(machine, Machine) or machine.kind != "lab":
@@ -242,7 +223,8 @@ def _plan(recipe, machine, belt, sorter, station, count, spray, upgrades, lab_la
         60 * upgrades.sorter_rate(sorter, lane.reach, station, True) / recipe.inputs[item]
         for item, lane in zip(items, shape.lanes, strict=True)
     )
-    belt_rate = 60 * upgrades.belt_rate(belt, sorter, station, True)
+    mode = layout._transport_mode(station, sorter, splitter_boxes)
+    belt_rate = 60 * upgrades.belt_rate(belt, sorter, mode, True)
     shared = min(belt_rate / recipe.inputs[item] for item in items)
 
     installed = sum(lab_layers) if lab_layers is not None else count
@@ -254,15 +236,14 @@ def _plan(recipe, machine, belt, sorter, station, count, spray, upgrades, lab_la
     }
     if shape.stations:
         counts[_STATION_ID[station]] = len(shape.stations)
-    width, height = shape.width, shape.height
     source, reuse = None, False
     if coated:
-        source, reuse = _supply(shape, recipe, items, station, belt, sorter, spray, upgrades)
+        source, reuse = layout._supply(shape, recipe, items, station, belt, sorter, spray, upgrades, splitter_boxes)
         shared = min(shared, source.max_rate / spray.per_cycle(recipe))
         counts[2313] = sum(1 for item in items if spray.coats(recipe, item, demand=True))
         for item, n in source.counts.items():
             counts[item] = counts.get(item, 0) + n
-        width, height = source.right - source.left, source.top - source.bottom
+    width, height = layout._price_row(shape, source, counts, belt, sorter, splitter_boxes)
 
     # Both lab tiers consume matrices at the same 1x research speed; spray
     # adds bonus hashes rather than accelerating matrix consumption.
@@ -274,6 +255,7 @@ def _plan(recipe, machine, belt, sorter, station, count, spray, upgrades, lab_la
 def row_options(
     recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine, station: str, count: int,
     *, spray: Spray | None = None, upgrades: Upgrades = Upgrades(), max_lab_height: int | None = None,
+    splitter_boxes: bool = False,
 ) -> Iterator[tuple[tuple[int, ...], layout.Estimate]]:
     """Yield balanced research-lab stacks and scores for one ground-row width."""
     if not isinstance(upgrades, Upgrades):
@@ -281,7 +263,7 @@ def row_options(
     cap = upgrades.lab_cap if max_lab_height is None else max_lab_height
     if type(cap) is not int or not 1 <= cap <= upgrades.lab_cap:
         raise ValueError(f"maximum lab height must be between 1 and {upgrades.lab_cap}")
-    design = _plan(recipe, machine, belt, sorter, station, count, spray, upgrades, None)
+    design = _plan(recipe, machine, belt, sorter, station, count, spray, upgrades, None, splitter_boxes)
     for layers, rate in design.limits.stacks(count, cap):
         bill = design.score.counts | {machine.id: sum(layers)}
         yield layers, replace(design.score, capacity=rate, counts=bill)
@@ -290,13 +272,13 @@ def row_options(
 def row(
     recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
     station: str, count: int, *, spray: Spray | None = None, upgrades: Upgrades = Upgrades(),
-    lab_layers: tuple[int, ...] | None = None,
+    lab_layers: tuple[int, ...] | None = None, splitter_boxes: bool = False,
 ) -> layout.Row:
     """Materialize a standard research-mode lab row with 1 to 5 input belts."""
     score, shape, items, source, reuse, _ = _plan(
-        recipe, machine, belt, sorter, station, count, spray, upgrades, lab_layers,
+        recipe, machine, belt, sorter, station, count, spray, upgrades, lab_layers, splitter_boxes,
     )
-    left, bottom = (source.left, source.bottom) if source else (0, 0)
+    left, bottom, _, _ = layout._bounds(shape, source)
     buildings: list[Building] = []
     ports: list[str] = []
     for i, x in enumerate(shape.stations):
@@ -324,8 +306,8 @@ def row(
                 below = len(buildings) - 1
     for item, lane in zip(items, shape.lanes, strict=True):
         paint = source is not None and spray.coats(recipe, item, demand=True)
-        indices, edge = layout._belt(buildings, belt, lane, item, True)
-        if not shape.stations:
+        indices, edge = layout._belt(buildings, belt, sorter, lane, item, True, splitter_boxes=splitter_boxes)
+        if not shape.stations and not lane.box:
             side = "west" if edge.x == 0 else "east"
             ports.append(f"{side} input ({edge.x - left},{edge.y - bottom}): {ITEMS[item]} [{item}]")
         if paint:
@@ -334,17 +316,4 @@ def row(
             buildings.append(coater(x, lane.y, 90 if sign > 0 else 270))
         for i, x in enumerate(shape.machines):
             buildings.append(layout._arm(sorter, lane, first + i, indices, x, shape.y, True, item))
-    if source:
-        source.append_to(buildings)
-        ports.extend(source.ports)
-        for b in buildings:
-            b.x -= left
-            b.y -= bottom
-            if b.x2 is not None:
-                b.x2 -= left
-            if b.y2 is not None:
-                b.y2 -= bottom
-    return layout.Row(
-        score.width, score.height, score.capacity, score.counts,
-        buildings, tuple(ports), output_coaters=0,
-    )
+    return layout._finish_row(score, buildings, ports, source, left, bottom)

@@ -109,12 +109,16 @@ def _collisions(bs, mouths, narrow):
         kind = _KINDS[b.item]
         if kind in ("belt", "sorter", "power"):
             continue
+        # A Mk.I depot on a splitter occupies the same stack. Keep its
+        # wider outline, but share the base's own port-mouth exemptions.
+        owner = (b.input if b.item == 2101 and b.z == 2 and b.input >= 0
+                 and bs[b.input].item == 2020 and (b.x, b.y) == (bs[b.input].x, bs[b.input].y) else i)
         for rect in _body(b, narrow):
-            if solids.blocked(rect, (i,)):
+            if solids.blocked(rect, (owner,)):
                 raise ValueError("facility footprints overlap at this latitude")
-            solids.mark(rect, i)
+            solids.mark(rect, owner)
             if has_receiver and kind != "receiver":
-                ground.mark(rect, i)
+                ground.mark(rect, owner)
         if kind == "receiver":
             for rect in _body(b, narrow, ground=True):
                 ground.mark(rect, i)

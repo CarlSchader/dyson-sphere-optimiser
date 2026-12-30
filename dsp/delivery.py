@@ -11,6 +11,7 @@ from functools import lru_cache
 from itertools import pairwise
 from math import atan2, ceil, degrees, hypot
 
+from . import splitters
 from .catalog import AUX_MACHINES, ITEMS, MACHINES, Machine
 from .codec import Building
 from .proliferation import Spray
@@ -51,34 +52,55 @@ def _emit_waypoints(buildings: list[Building], belt: Machine, path: _Path) -> in
     return emit_belt(buildings, belt, points)
 
 
-def depot_distributor(buildings: list[Building], x: int, y: int, item: int) -> None:
-    """Mount a distributor on a filtered Mk.I depot. Demand only from bots."""
+def depot_distributor(buildings: list[Building], x: int, y: int, item: int, *, demand: bool = True,
+                      on_splitter: bool = False) -> None:
+    """Mount a bot-only distributor on a filtered Mk.I depot."""
+    support, height = -1, 0
+    if on_splitter:
+        support, height = len(buildings), 2  # Layout A splitter's vertical joint
+        buildings.append(splitters.splitter(x, y))
     base = len(buildings)
     filters = (0, 9) + (0,) * 8 + (item,) * 30 + (0,) * 70
-    buildings.append(Building(2101, AUX_MACHINES[2101].model, x, y, params=filters,
+    buildings.append(Building(2101, AUX_MACHINES[2101].model, x, y, z=height, input=support, params=filters,
                               output_to_slot=14, input_from_slot=15,
                               output_from_slot=15, input_to_slot=14))
-    # Player delivery off, distributor demand, maximum charge, auto-replenish bots.
-    settings = (0, 2, max_charge_per_tick(2107), 1) + (0,) * 124
-    buildings.append(Building(2107, AUX_MACHINES[2107].model, x, y, z=1.875,
+    # Player delivery off; bot demand (2) or supply (1); max charge; auto-fill bots.
+    settings = (0, 2 if demand else 1, max_charge_per_tick(2107), 1) + (0,) * 124
+    buildings.append(Building(2107, AUX_MACHINES[2107].model, x, y, z=height + 1.875,
                               input=base, input_from_slot=13, filter_id=item, params=settings))
 
 
 def transfer(buildings: list[Building], sorter: Machine, src: int, dst: int,
              item: int, slot: int = -1) -> None:
-    """One-cell transfer between belts or from a cardinal Mk.I depot socket."""
+    """One-cell transfer between belts or to/from a cardinal Mk.I depot socket."""
     a, b = buildings[src], buildings[dst]
-    x, y = a.x, a.y
+    x, y, u, v = a.x, a.y, b.x, b.y
+    start_slot = end_slot = -1
     if slot != -1:
-        if slot not in (1, 4, 7, 10):
+        if slot not in (1, 4, 7, 10) or (a.item == 2101) == (b.item == 2101):
             raise ValueError("expected a central depot socket")
         dx, dy = ((0, 1), (1, 0), (0, -1), (-1, 0))[slot // 3]
-        x += dx / 1.257894  # sockets sit one metre from the depot centre
-        y += dy / 1.257894
-    yaw = degrees(atan2(b.x - x, b.y - y)) % 360
-    buildings.append(Building(sorter.id, sorter.model, x, y, 0, yaw, b.x, b.y, 0, yaw,
-                              input=src, output=dst, input_from_slot=slot, output_to_slot=-1,
+        # Sockets sit one metre from the depot centre.
+        if a.item == 2101:
+            x, y = x + dx / 1.257894, y + dy / 1.257894
+            start_slot = slot
+        else:
+            u, v = u + dx / 1.257894, v + dy / 1.257894
+            end_slot = slot
+    yaw = degrees(atan2(u - x, v - y)) % 360
+    buildings.append(Building(sorter.id, sorter.model, x, y, 0, yaw, u, v, 0, yaw,
+                              input=src, output=dst, input_from_slot=start_slot, output_to_slot=end_slot,
                               input_to_slot=1, filter_id=item, params=(1,)))
+
+
+def cargo_box(buildings: list[Building], sorter: Machine, belt: int, item: int,
+              site: tuple[int, int, int], *, demand: bool) -> None:
+    """Bind a belt end to its own requester (ingredient) or supplier (output)."""
+    x, y, slot = site
+    depot = len(buildings)
+    depot_distributor(buildings, x, y, item, demand=demand)
+    src, dst = (depot, belt) if demand else (belt, depot)
+    transfer(buildings, sorter, src, dst, item, slot)
 
 
 @lru_cache(maxsize=1024)
@@ -122,7 +144,6 @@ class Delivery:
     top: int
     counts: dict[int, int]
     max_rate: Fraction
-    ports: tuple[str, ...]
     _spray: Spray
     _belt: Machine
     _sorter: Machine
@@ -132,6 +153,17 @@ class Delivery:
     _loop: _Path
     _towers: tuple[tuple[int, int], ...]
 
+    @property
+    def ports(self) -> tuple[str, ...]:
+        return self.ports_at(self.left, self.bottom)
+
+    def ports_at(self, left: int, bottom: int) -> tuple[str, ...]:
+        """The box bank can move the tile origin beyond the spray inlet's bounds."""
+        if self._spray.delivery != 'belt':
+            return ()
+        x, y, _ = self._main[0]
+        return (spray_port(x - left, y - bottom, self._spray.item),)
+
     def append_to(self, buildings: list[Building]) -> None:
         """Emit fresh records in host coordinates. The host then shifts the whole tile."""
         spray = self._spray
@@ -140,7 +172,7 @@ class Delivery:
         source_idx = len(buildings)
         if self._source is not None:
             if spray.delivery == "box":
-                depot_distributor(buildings, *self._source, spray.item)
+                depot_distributor(buildings, *self._source, spray.item, on_splitter=2020 in self.counts)
             else:
                 hub = MACHINES[_HUB[spray.delivery]]
                 settings = station_params(spray.delivery, [spray.item], [], {10: spray.item},
@@ -152,6 +184,8 @@ class Delivery:
         if spray.delivery in _HUB:
             # A reused primary station has already been configured by the host.
             entry.input, entry.input_from_slot = (source_idx, 10) if self._source else (0, 2)
+        elif 2020 in self.counts:
+            entry.input, entry.input_from_slot = source_idx, 1 if spray.self_spray else 2
         elif spray.delivery == "box":
             transfer(buildings, self._sorter, source_idx, first, spray.item,
                      4 if spray.self_spray else 7)
@@ -170,7 +204,7 @@ class Delivery:
 def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
              stations: tuple[int, ...], reuse: bool, buses: tuple[tuple[int, int, int], ...],
              towers: tuple[tuple[int, int], ...], width: int, upgrades: Upgrades = Upgrades(),
-             cargo_top: int = 0) -> Delivery:
+             cargo_top: int = 0, splitter_boxes: bool = False) -> Delivery:
     """Route the feed to one or two (bus x, southern cargo y, northern cargo y) strips.
 
     When reusing, the first host station is building 0 with port 2 assigned
@@ -209,10 +243,17 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
             extra_towers.extend((h + 4 + span * i // n, 8) for i in range(n))
     else:
         if kind == "box":
+            if station == 'box' and spray.self_spray:
+                cargo_top += 2  # the horizontal loop crosses above the outer cargo depots
             y, source, powered = box_approach(x, 1, max(high, cargo_top), towers, spray.self_spray,
                                               minimum=6 if stations and spray.self_spray else 3)
-            counts.update({2101: 1, 2107: 1, sorter.id: 1})
-            capacity = min(capacity, upgrades.sorter_rate(sorter, 1, 'none', False))
+            counts.update({2101: 1, 2107: 1})
+            if splitter_boxes:
+                counts[2020] = 1
+                capacity = belt.speed  # storage on a splitter releases unstacked items
+            else:
+                counts[sorter.id] = 1
+                capacity = min(capacity, upgrades.sorter_rate(sorter, 1, 'none', False))
         if spray.self_spray:
             path = [(x - 10, y, 0)]
             if kind == "belt":
@@ -237,6 +278,8 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
         if x2 <= x:
             raise ValueError("second spray bus must be east of first")
         path.extend([(x, -7, 1), (x2, -7, 1), (x2, high + 1, 1)])
+    if kind == 'box' and splitter_boxes:
+        path[:0] = splitters.mouth(source, 1 if spray.self_spray else 2)
     main = tuple(path)
     counts[belt.id] = _length(main) + (_length(loop) if loop else 0)
 
@@ -266,9 +309,5 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
     if kind == "box":
         top = max(8, source[1] + 3, *(ty + 2 for _, ty in extra_towers))
     top = max([top] + [sy + pitch - pitch // 2 for _, sy in hubs])
-    ports = ()
-    if kind == "belt":
-        px, py, _ = main[0]
-        ports = (spray_port(px - left, py - bottom, spray.item),)
-    return Delivery(left, right, bottom, top, counts, capacity * 60, ports,
+    return Delivery(left, right, bottom, top, counts, capacity * 60,
                     spray, belt, sorter, stack, source, main, loop, tuple(extra_towers))

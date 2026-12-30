@@ -82,6 +82,7 @@ class Tile:
     height: int = 0
     box_fallback: bool = False  # request a box only at ILSs without a spare slot
     open_warpers: int | None = None  # exposed tanks; None when not ranking joint services
+    splitter_boxes: bool = False  # direct belt ports under the depots instead of transfer arms
 
     def price(self, objective: str, *, station_cap: bool, extra: int = 0):
         """Same ordering for pre-fit dominance and final, repeated choices."""

@@ -44,7 +44,7 @@ Item = str | int
 Rate = str | int | float | Fraction
 DEFAULT_RESEARCH = "all"
 OBJECTIVES = ("buildings", "footprint", "power", "throughput")
-STATIONS = ("auto", "ils", "pls", "none")
+STATIONS = ("auto", "ils", "pls", "box", "none")
 STARTUPS = ("manual", "belt", "station")
 
 
@@ -362,6 +362,23 @@ def _equipment(research: Research, use, caps) -> dict[str, list[Machine]]:
     return machines
 
 
+def _resolve_station(station, research, equipment, *, spray_delivery, warpers, max_stations):
+    if station == "auto":
+        return next((s for s in ("ils", "pls") if s in equipment), "none")
+    if station == "box":
+        if not {86, 122} <= research.recipes:
+            raise ValueError("--station box requires Depot Mk.I and Logistics Distributor research")
+        if max_stations is not None:
+            raise ValueError("--station box uses no logistics stations; use --budget instead of --max-stations")
+        if warpers not in ("auto", "none"):
+            raise ValueError("warper delivery requires an ILS, not --station box")
+        if spray_delivery not in ("auto", "box", "belt"):
+            raise ValueError("--station box supports proliferator delivery by box or belt")
+    elif station != "none" and station not in equipment:
+        raise ValueError(f"{station.upper()} is locked by research")
+    return station
+
+
 @dataclass
 class _Layouts:
     """Cache physical candidates across graph/mode choices within one request."""
@@ -394,6 +411,10 @@ class _Layouts:
     def upgrades(self) -> Upgrades:
         return self.research.upgrades
 
+    def _can_split_boxes(self, sorter: Machine) -> bool:
+        # Pile Sorters retain their stacking advantage on both depot arms.
+        return self.station == 'box' and sorter.id != 2014 and 87 in self.research.recipes
+
     def _sorters(self, stage: Stage) -> list[Machine]:
         """Only prune when another sorter matches or beats every relevant rate."""
         available = self.equipment["sorter"]
@@ -411,7 +432,10 @@ class _Layouts:
         u = self.upgrades
         for sorter in sorted(available, key=lambda s: s.speed, reverse=True):
             limits = [u.sorter_rate(sorter, r, self.station, d) for d in (True, False) for r in (1, 2, 3)]
-            limits.extend(u.belt_rate(self.belt, sorter, self.station, d) for d in (True, False))
+            # A slower machine arm may still win if the splitter feeds the
+            # full unstacked belt faster than an early Pile Sorter can.
+            limits.extend(self.belt.speed if self._can_split_boxes(sorter) else
+                          u.belt_rate(self.belt, sorter, self.station, d) for d in (True, False))
             if stage.spray and stage.spray.needs_supply(stage.recipe):
                 stack = u.spray_stack(sorter, stage.spray.delivery)
                 limits.extend((stack, u.return_rate(sorter, 1, stack)))
@@ -432,18 +456,19 @@ class _Layouts:
                     lenses=self.lenses, spray=stage.spray, upgrades=self.upgrades, pitch=pitch,
                 )
             return
-        if stage.recipe.id == 0:
+        connections = (False, True) if self._can_split_boxes(sorter) else (False,)
+        if stage.recipe.kind == "lab":
             from . import science
 
-            for layers, estimate in science.row_options(*args, **kwargs, max_lab_height=self.max_lab_height):
-                yield None, layers, estimate
+            options = science.row_options if stage.recipe.id == 0 else layout.lab_options
+            for split in connections:
+                for layers, estimate in options(*args, **kwargs, max_lab_height=self.max_lab_height,
+                                                splitter_boxes=split):
+                    yield None, layers, estimate
             return
-        if stage.recipe.kind == "lab":
-            for layers, estimate in layout.lab_options(*args, **kwargs, max_lab_height=self.max_lab_height):
-                yield None, layers, estimate
-            return
-        yield None, (), layout.estimate(*args, **kwargs)
-        if self.info.method == "joint":
+        for split in connections:
+            yield None, (), layout.estimate(*args, **kwargs, splitter_boxes=split)
+        if self.info.method == "joint" and self.station != "box":
             from . import spatial
 
             if count <= spatial.MAX_COUNT:
@@ -511,10 +536,10 @@ class _Layouts:
             from . import science
 
             row = science.row(*args, spray=terminal.spray, upgrades=self.upgrades,
-                              lab_layers=tile.lab_layers or None)
+                              lab_layers=tile.lab_layers or None, splitter_boxes=tile.splitter_boxes)
         else:
             row = layout.row(*args, spray=terminal.spray, upgrades=self.upgrades,
-                             lab_layers=tile.lab_layers or None)
+                             lab_layers=tile.lab_layers or None, splitter_boxes=tile.splitter_boxes)
         if self.warpers != "none" and row.counts.get(2104) and not getattr(tile.array, "warpers_fitted", False):
             from .warpers import fit
 
@@ -618,6 +643,8 @@ class _Layouts:
                 yield sum(strip.lengths), None, (), strip.estimate, strip
             return
         if stage.feedback:
+            if self.station == "box":
+                raise ValueError("seeded refinery loops do not support --station box")
             from . import refinery
 
             # A plain recipe row would export the gross discharge, without a
@@ -770,6 +797,7 @@ class _Layouts:
                                     row.width * row.height, power, (recipe.id,), variant, lab_layers=layers,
                                     stations=stations, delivery=source, array=array,
                                     auto_feeds=self._auto_feeds(source, stations, recipe),
+                                    splitter_boxes=self.station == 'box' and 2020 in row.counts,
                                     width=row.width, height=row.height)
                         if stage.feedback:
                             self.info.refineries += 1
@@ -938,7 +966,9 @@ class _Layouts:
                     self.cache[key] = self.single(stage)
             if self.cache[key].tiles:
                 groups.append(((i,), stage.cycles, self.cache[key]))
-        if self.info.method == "joint" and len(unit.stages) > 1:
+        # Box routing gives each stage its own physical requesters and
+        # suppliers. Shared direct-transfer layouts have no depot endpoints.
+        if self.info.method == "joint" and self.station != "box" and len(unit.stages) > 1:
             from . import shared
 
             for indices, demand, group in shared.subplans(unit):
@@ -1146,6 +1176,8 @@ def generate(
     Level overrides do not unlock equipment.
     `max_lab_height` may lower its lab cap (1 forces single-layer labs).
 
+    `station='box'` requests ingredients and supplies every product via
+    filtered Depot Mk.I boxes with Logistics Distributors, one per cargo belt.
     `proliferator` 1–3 coats selected recipes' inputs and outputs by default.
     `spray_target` also accepts inputs, outputs, none and auto (optional inputs).
     `spray_mode='prefer-extra'` uses extra products wherever supported, speedup
@@ -1209,19 +1241,17 @@ def generate(
         raise ValueError(f"maximum lab height must be between 1 and {height_limit}")
 
     equipment = _equipment(research, use, caps)
-    if station == "auto":
-        station = next((s for s in ("ils", "pls") if s in equipment), "none")
-    if station != "none" and station not in equipment:
-        raise ValueError(f"{station.upper()} is locked by research")
-    if pizza and station == "none":
+    station = _resolve_station(station, research, equipment, spray_delivery=spray_delivery,
+                               warpers=warpers, max_stations=max_stations)
+    if pizza and station not in STATION_SLOTS:
         raise ValueError("--pizza requires unlocked ILS or PLS production stations")
-    if polar and station == "none":
+    if polar and station not in STATION_SLOTS:
         raise ValueError("--polar requires unlocked ILS or PLS stations")
     if (pizza or polar) and research.limit is not None:
         budget = research.limit if budget is None else min(budget, research.limit)
     if max_stations is not None and station == "none":
         raise ValueError("a station limit requires ILS or PLS production, not belt-only output")
-    if startup == "station" and station == "none":
+    if startup == "station" and station not in STATION_SLOTS:
         raise ValueError("station startup requires an ILS or PLS production station")
     if warpers == "box" and not {86, 122} <= research.recipes:
         raise ValueError("box warper delivery requires Depot Mk.I and Logistics Distributor research")
@@ -1233,7 +1263,7 @@ def generate(
             raise ValueError("sail mode consumes Solar Sails; select Solar Sail or use generate_sail()")
         if inputs != "direct" or _ids(imports) or recipes or spray_recipes or startup != "manual":
             raise ValueError("sail mode imports Solar Sails directly; omit crafting and recipe options")
-        if station == "none":
+        if station not in STATION_SLOTS:
             raise ValueError("EM-Rail Ejectors require an unlocked ILS or PLS")
         if compact or pizza:
             raise ValueError("sail arrays support --latitude or --polar, not folding or pizza slices")
@@ -1242,6 +1272,8 @@ def generate(
         if warpers not in ("none", "auto") and not (station == "ils" and warpers == "ils"):
             raise ValueError("sail arrays support warpers in regular ILS storage only")
     if product == 1208:
+        if station == "box":
+            raise ValueError("Ray Receiver layouts do not support --station box")
         return _generate_photons(
             rate, research=research, lenses=lenses, inputs=inputs, imports=imports,
             supply=supply, recipes=recipes, startup=startup, station=station,
@@ -1484,11 +1516,9 @@ def generate_science(
         raise ValueError(f"maximum lab height must be between 1 and {height_limit}")
 
     equipment = _equipment(research, use, caps)
-    if station == "auto":
-        station = next((s for s in ("ils", "pls") if s in equipment), "none")
-    if station != "none" and station not in equipment:
-        raise ValueError(f"{station.upper()} is locked by research")
-    if pizza and station == "none":
+    station = _resolve_station(station, research, equipment, spray_delivery=spray_delivery,
+                               warpers=warpers, max_stations=max_stations)
+    if pizza and station not in STATION_SLOTS:
         raise ValueError("--pizza requires unlocked ILS or PLS stations")
     if pizza and research.limit is not None:
         budget = research.limit if budget is None else min(budget, research.limit)
@@ -1546,7 +1576,7 @@ def generate_science(
         result = refine(result, choice, budget, dense=compact == "dense")
     if pizza and (not placements or (budget is not None and result.buildings > budget)):
         raise ValueError("pizza placements exceed the per-slice building or research limit")
-    if station != "none" or max_stations is not None or warpers != "none" or pizza:
+    if station in STATION_SLOTS or max_stations is not None or warpers != "none" or pizza:
         flow = result.station_flow
         if flow.product_ports:
             raise ValueError("research-mode labs cannot emit product return belts")
@@ -1555,7 +1585,7 @@ def generate_science(
             or flow.delivered != rate or flow.stations != choice.stations
         ):
             raise ValueError("station connections cannot sustain the selected research rate within the cap")
-        if station != "none" and flow.delivered != rate:
+        if station in STATION_SLOTS and flow.delivered != rate:
             raise ValueError("station feeds cannot sustain the selected research rate")
         if joint:
             manual = sum(h.repeat for h in flow.hubs if h.warpers == "belt")

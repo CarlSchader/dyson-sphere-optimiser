@@ -15,6 +15,9 @@ python -m dsp --science --optimize throughput --station ils --max-stations 1 \
 # Fixed target rate for white science.
 python -m dsp --science --rate 3600 --proliferator 3 --warpers auto
 
+# Import blue and red matrices through bot request boxes instead of a station.
+python -m dsp --science --matrix blue,red --rate 120 --station box
+
 # All five colored matrices on one ILS (two requester boxes, zero loose belts).
 python -m dsp --science --matrix blue,red,yellow,purple,green --optimize throughput \
   --station ils --max-stations 1 --research all-no-fog-machines --dense \
