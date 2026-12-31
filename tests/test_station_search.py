@@ -99,7 +99,7 @@ class StationSearchTests(unittest.TestCase):
             # Trace from the requesting distributor through the depot and
             # filtered extractor. A labeled inlet without an arm is not enough.
             (bot, mode), = [(l, t) for _, l, t in records if l[0] == 2107 and l[11] == item]
-            self.assertEqual(mode[:4], (0, 2, 150000, 1))
+            self.assertEqual(mode[:4], (2, 2, 150000, 1))
             depot = bot[3]
             depots.add(depot)
             self.assertEqual(records[depot][1][0], 2101)

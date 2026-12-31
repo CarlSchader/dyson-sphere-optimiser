@@ -60,6 +60,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--station", choices=STATIONS, default="auto",
                    help="auto prefers ILS, PLS, then none; box requests ingredients and supplies products "
                         "with Logistics Distributors")
+    p.add_argument('--no-icarus', '--no-icarus-delivery', dest='icarus_delivery', action='store_false',
+                   help='disable transfers to and from Icarus on all boxes; keep box-to-box logistics')
     p.add_argument("--warpers", choices=WARPERS, default="none",
                    help="supply every ILS (default: none). auto uses regular storage where possible; "
                         "for ILS throughput, equal rates favor fewer manual spray and warper hookups")
@@ -707,6 +709,10 @@ def report(result: Result, combined: bool = False) -> str:
         lines.append("Local and remote trade enabled. Keep logistics vessels in inventory for ILS "
                      "auto-replenishment and supply warpers as needed.")
     if counts[2107]:
+        if result.icarus_delivery:
+            lines.append('Boxes provide to and collect from Icarus using your inventory logistics settings.')
+        else:
+            lines.append('Icarus delivery disabled; boxes only exchange items with other distributors.')
         lines.append("Keep logistics bots in inventory for distributor auto-replenishment.")
     chargers = ((2103, "PLS"), (2104, "ILS"), (2107, "distributor"))
     limits = [f"{label} {MAX_CHARGE_MW[item]} MW" for item, label in chargers if counts[item]]
@@ -787,6 +793,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.matrices or None, args.rate, research=research,
                 research_speed=args.research_speed,
                 hashes_per_matrix=900 if args.hashes_per_matrix is None else args.hashes_per_matrix,
+                icarus_delivery=args.icarus_delivery,
                 station=args.station, optimize=args.optimize, budget=args.budget,
                 max_stations=args.max_stations, warpers=args.warpers,
                 supply=_mapping(args.supply, "--supply", str),
@@ -805,7 +812,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             result = generate(
                 'Solar Sail' if args.sail else args.product, args.rate,
                 sail_orbit=orbit if args.sail else None, research=research, inputs=depth, station=args.station,
-                startup=args.startup or "manual",
+                startup=args.startup or "manual", icarus_delivery=args.icarus_delivery,
                 optimize=args.optimize, budget=args.budget, max_stations=args.max_stations,
                 warpers=args.warpers, imports=args.imports,
                 supply=_mapping(args.supply, "--supply", str), recipes=_mapping(args.recipe, "--recipe", int),

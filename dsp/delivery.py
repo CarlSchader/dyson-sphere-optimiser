@@ -54,18 +54,22 @@ def _emit_waypoints(buildings: list[Building], belt: Machine, path: _Path) -> in
 
 def depot_distributor(buildings: list[Building], x: int, y: int, item: int, *, demand: bool = True,
                       on_splitter: bool = False) -> None:
-    """Mount a bot-only distributor on a filtered Mk.I depot."""
+    """Mount a filtered distributor with two-way Icarus delivery by default."""
     support, height = -1, 0
     if on_splitter:
         support, height = len(buildings), 2  # Layout A splitter's vertical joint
         buildings.append(splitters.splitter(x, y))
     base = len(buildings)
-    filters = (0, 9) + (0,) * 8 + (item,) * 30 + (0,) * 70
-    buildings.append(Building(2101, AUX_MACHINES[2101].model, x, y, z=height, input=support, params=filters,
+    # DSP stores the number of blocked slots, not the usable capacity.
+    # Keep all 30 item filters intact if the player later widens the limit.
+    usable = 4 if demand else 10
+    params = (30 - usable, 9) + (0,) * 8 + (item,) * 30 + (0,) * 70
+    buildings.append(Building(2101, AUX_MACHINES[2101].model, x, y, z=height, input=support, params=params,
                               output_to_slot=14, input_from_slot=15,
                               output_from_slot=15, input_to_slot=14))
-    # Player delivery off; bot demand (2) or supply (1); max charge; auto-fill bots.
-    settings = (0, 2 if demand else 1, max_charge_per_tick(2107), 1) + (0,) * 124
+    # Player mode Both (2) is independent of bot demand (2) or supply (1).
+    # Keep the item filter, maximum charging rate and bot auto-replenishment.
+    settings = (2, 2 if demand else 1, max_charge_per_tick(2107), 1) + (0,) * 124
     buildings.append(Building(2107, AUX_MACHINES[2107].model, x, y, z=height + 1.875,
                               input=base, input_from_slot=13, filter_id=item, params=settings))
 

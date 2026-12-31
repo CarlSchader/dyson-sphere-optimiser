@@ -46,7 +46,7 @@ class LatitudeWarperTests(unittest.TestCase):
         self.assertEqual(records[depot][2][10:40], (item,) * 30)
         (distributor, params), = [(links, t) for _, links, t in records if links[0] == 2107]
         self.assertEqual((distributor[3], distributor[11]), (depot, item))
-        self.assertEqual(params[:4], (0, 2, 150000, 1))  # bot demand, maximum charge and refill
+        self.assertEqual(params[:4], (2, 2, 150000, 1))  # Icarus both, bot demand, max charge and refill
 
     def check_spray_bus(self, records, spray):
         bus = set()

@@ -140,6 +140,7 @@ class Result:
     photons: Photons | None = None
     polar: Polar | None = None
     sail: Sail | None = None
+    icarus_delivery: bool = field(default=True, kw_only=True)
 
     @property
     def hemisphere_rate(self) -> Fraction | None:
@@ -275,6 +276,27 @@ class Result:
             return encode_polar(self.polar, stamps, title, self.product)
         segments = self.latitude.segments if self.latitude else 200
         return encode(self._packed_buildings(), label, self.product, segments=segments)
+
+
+def _finish_boxes(result: Result, icarus_delivery: bool) -> Result:
+    """Apply the inventory opt-out to the winning records only, after folding.
+
+    This setting changes neither routing nor cost. The generated rows belong
+    to this request; repeated slice placements can share the same fitted row.
+    Combined latitude exports re-fit original_row, so cover that copy too.
+    """
+    if icarus_delivery:
+        return result
+    rows = {id(r): r for m in result.modules for r in (m.row, m.original_row) if r is not None}
+    for placement in result.placements:
+        row = placement.row
+        rows[id(row)] = row
+    for row in rows.values():
+        if row.counts.get(2107):
+            for b in row.buildings:
+                if b.item == 2107:
+                    b.params = (0, *b.params[1:])  # Player off; preserve the distributor network.
+    return replace(result, icarus_delivery=False)
 
 
 def _rate(value: Rate) -> Fraction:
@@ -1194,6 +1216,7 @@ def generate(
     supply: Mapping[Item, Rate] | None = None,
     recipes: Mapping[Item, int] | None = None,
     station: str = "auto",
+    icarus_delivery: bool = True,
     startup: str = "manual",
     optimize: str = "buildings",
     budget: int | None = None,
@@ -1244,6 +1267,8 @@ def generate(
 
     `station='box'` requests ingredients and supplies every product via
     filtered Depot Mk.I boxes with Logistics Distributors, one per cargo belt.
+    All distributors also provide to and collect from Icarus by default.
+    Set `icarus_delivery=False` for box-to-box transfers only.
     `proliferator` 1–3 coats selected recipes' inputs and outputs by default.
     `spray_target` also accepts inputs, outputs, none and auto (optional inputs).
     `spray_mode='prefer-extra'` uses extra products wherever supported, speedup
@@ -1271,6 +1296,8 @@ def generate(
     """
     if type(pizza) is not bool:
         raise ValueError("pizza must be a boolean")
+    if type(icarus_delivery) is not bool:
+        raise ValueError('icarus_delivery must be a boolean')
     if type(polar) is not bool:
         raise ValueError("polar must be a boolean")
     if sum((latitude is not None, pizza, polar)) > 1:
@@ -1352,7 +1379,7 @@ def generate(
     if product == 1208:
         if station == "box":
             raise ValueError("Ray Receiver layouts do not support --station box")
-        return _generate_photons(
+        result = _generate_photons(
             rate, research=research, lenses=lenses, inputs=inputs, imports=imports,
             supply=supply, recipes=recipes, startup=startup, station=station,
             optimize=optimize, budget=budget, max_stations=max_stations, warpers=warpers,
@@ -1362,6 +1389,7 @@ def generate(
             search=search, search_budget=search_budget, compact=compact,
             center=center, sector=sector, polar=polar, hemisphere=hemisphere,
         )
+        return _finish_boxes(result, icarus_delivery)
     if lenses != "auto":
         raise ValueError("--lenses applies only to Critical Photon generation")
     if polar and sail_orbit is None:
@@ -1385,7 +1413,8 @@ def generate(
         layouts = _Layouts(equipment, belt, station, research, optimize, info, max_lab_height,
                            max_stations, warpers, False, False, budget, startup, center, None,
                            sail_orbit=sail_orbit)
-        return _sail_result(layouts, policy, requested, supplies, polar, hemisphere)
+        result = _sail_result(layouts, policy, requested, supplies, polar, hemisphere)
+        return _finish_boxes(result, icarus_delivery)
     pins = _by_id(recipes)
     # Fractionators have no other production use. A collider, in contrast,
     # may be needed elsewhere (e.g. Strange Matter) in a deeper graph.
@@ -1453,7 +1482,7 @@ def generate(
             for hub in flow.hubs:
                 if hub.kind == "ils" and (hub.warpers == "none" or warpers not in ("auto", hub.warpers)):
                     raise ValueError("a placed ILS is missing the requested warper service")
-    return result
+    return _finish_boxes(result, icarus_delivery)
 
 
 def generate_sail(rate: Rate | None = None, *, orbit: int | str = 1, **options) -> Result:
@@ -1539,6 +1568,7 @@ def generate_science(
     research_speed: int | None = None,
     hashes_per_matrix: Rate = 900,
     station: str = "auto",
+    icarus_delivery: bool = True,
     optimize: str = "buildings",
     budget: int | None = None,
     max_stations: int | None = None,
@@ -1569,9 +1599,12 @@ def generate_science(
     Defaults to Universe Matrix (6006) at 60/min. Both Matrix Lab and
     Self-evolution Lab run at 1x research speed; proliferation adds extra
     hashes and extra lab power without accelerating matrix consumption.
+    Set `icarus_delivery=False` to keep distributor boxes bot-to-bot only.
     """
     from . import science
 
+    if type(icarus_delivery) is not bool:
+        raise ValueError('icarus_delivery must be a boolean')
     if spray_mode == "speed":
         raise ValueError("research-mode labs support extra-hash proliferation only, not speedup")
     if spray_target == "outputs":
@@ -1687,7 +1720,7 @@ def generate_science(
             for hub in flow.hubs:
                 if hub.kind == "ils" and (hub.warpers == "none" or warpers not in ("auto", hub.warpers)):
                     raise ValueError("a placed ILS is missing the requested warper service")
-    return result
+    return _finish_boxes(result, icarus_delivery)
 
 
 def _photon_plans(lenses: str, policy: SprayPolicy, research: Research, info: SearchInfo) -> Iterable[Plan]:

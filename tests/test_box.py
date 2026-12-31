@@ -35,9 +35,10 @@ class BoxTests(unittest.TestCase):
             self.assertNotIn(depot, boxes)
             boxes.add(depot)
             modes[mode].append(item)
-            self.assertEqual(settings, (0, mode, 150000, 1) + (0,) * 124)
+            self.assertEqual(settings, (2, mode, 150000, 1) + (0,) * 124)
             p, l, filters = records[depot]
             self.assertEqual((l[0], links[5], pos[2:5]), (2101, 13, (*p[2:4], p[4] + 1.875)))
+            self.assertEqual(30 - filters[0], 4 if mode == 2 else 10)
             self.assertEqual(filters[10:40], (item,) * 30)
             arms = [s for s in sorters if depot in s[1][2:4]]
             if split:
@@ -119,6 +120,58 @@ class BoxTests(unittest.TestCase):
         self.assertIn('Supply boxes: Processor', err.getvalue())
         self.assertIn('bot range', err.getvalue())
         self.assertNotIn('Manually route', err.getvalue())
+
+    def test_icarus_opt_out_only_changes_the_player_mode(self):
+        args = dict(station='box', proliferator=3, inputs='raw', latitude=0)
+        default = generate('Circuit Board', 120, **args)
+        original = default.combined_blueprint()
+        off = generate('Circuit Board', 120, icarus_delivery=False, **args)
+        self.assertTrue(default.icarus_delivery)
+        self.assertFalse(off.icarus_delivery)
+        self.assertEqual((off.counts, off.plan, off.power_kw), (default.counts, default.plan, default.power_kw))
+        self.assertEqual(default.combined_blueprint(), original)
+        self.assertEqual(generate('Circuit Board', 120, **args).combined_blueprint(), original)
+        before = read_slice(original)[2]
+        after = read_slice(off.combined_blueprint())[2]
+        roles = set()
+        for record, actual in zip(before, after, strict=True):
+            pose, links, params = record
+            if links[0] == 2107:
+                self.assertEqual(params[0], 2)  # Provide to and collect from Icarus
+                roles.add(params[1])
+                record = pose, links, (0, *params[1:])
+            self.assertEqual(actual, record)
+        self.assertEqual(roles, {1, 2})
+        for module in off.modules:
+            self.assertEqual({p[0] for _, l, p in read_slice(module.blueprint)[2] if l[0] == 2107}, {0})
+
+    def test_icarus_opt_out_on_auxiliary_boxes_and_placements(self):
+        for product, options in ((1101, dict(pizza=True)), (1208, dict(polar=True)),
+                                 (1101, dict(compact='dense', max_stations=1, proliferator=3,
+                                             spray_delivery='box'))):
+            with self.subTest(options=options):
+                result = generate(product, 60, station='ils', warpers='box', icarus_delivery=False, **options)
+                records = read_slice(result.combined_blueprint())[2]
+                boxes = {l[11]: p[:4] for _, l, p in records if l[0] == 2107}
+                self.assertIn(1210, boxes)
+                if options.get('proliferator'):
+                    self.assertIn(1143, boxes)
+                self.assertEqual(set(boxes.values()), {(0, 2, 150_000, 1)})
+
+    def test_icarus_cli_for_production_and_science(self):
+        for target in (['Gear'], ['--science', '--matrix', 'blue']):
+            for flag in ([], ['--no-icarus']):
+                with self.subTest(target=target, flag=flag):
+                    out, err = StringIO(), StringIO()
+                    with redirect_stdout(out), redirect_stderr(err):
+                        self.assertEqual(main([*target, '--station', 'box', '--proliferator', '3', *flag]), 0)
+                    records = read_slice(out.getvalue().strip())[2]
+                    self.assertEqual({p[0] for _, l, p in records if l[0] == 2107}, {0 if flag else 2})
+                    self.assertIn('Icarus delivery disabled' if flag else 'provide to and collect from Icarus',
+                                  err.getvalue())
+        for fn, product in ((generate, 'Gear'), (generate_science, 'blue')):
+            with self.assertRaisesRegex(ValueError, 'icarus_delivery'):
+                fn(product, icarus_delivery=0)
 
     def test_collection_separates_coproducts_and_repeated_item_roles(self):
         both = generate('Graphene', 240, recipes={1123: 32}, station='box', proliferator=3)

@@ -128,9 +128,9 @@ class StationTests(unittest.TestCase):
         bots = {item: p for kind, item, p in records if kind == 2107}
         self.assertEqual(bots.keys(), {1143, 1210})
         for params in bots.values():
-            self.assertEqual(params, (0, 2, 150_000, 1) + (0,) * 124)
+            self.assertEqual(params, (2, 2, 150_000, 1) + (0,) * 124)
         depots = [p for kind, _, p in records if kind == 2101]
-        self.assertCountEqual(depots, [(0, 9) + (0,) * 8 + (item,) * 30 + (0,) * 70
+        self.assertCountEqual(depots, [(26, 9) + (0,) * 8 + (item,) * 30 + (0,) * 70
                                         for item in (1143, 1210)])
 
     def test_station_wide_output_stack_word(self):

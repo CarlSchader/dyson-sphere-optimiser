@@ -156,6 +156,7 @@ Run `python -m dsp --help` for all options, or `--list items|recipes|equipment|t
 | `--max-stations N`, `--budget N` | Limit total logistics stations or total buildings across the whole factory. |
 | `--charge-power MW` | Limit the grid surplus available to [charge Accumulators](docs/charging.md), including in upstream stages. |
 | `--station MODE` | Production logistics: `auto` (ILS, PLS or exposed belts), `ils`, `pls`, [`box`](docs/blueprint-format.md#box-logistics), or `none` (exposed belts). |
+| `--no-icarus` | Disable two-way Icarus delivery on all boxes, including spray and warper boxes. Box-to-box logistics stay enabled. |
 | `--warpers MODE` | ILS Space Warper supply (`none`, `auto`, `ils`, `belt`, `box`). |
 | `--proliferator 0..3` | Spray belts with Proliferator Mk.I–III (`--spray-target`, `--spray-delivery`, `--self-spray`). |
 | `--spray-mode MODE` | Use extra products wherever supported and speedup otherwise (`prefer-extra`, default). `auto` compares both; `extra` or `speed` forces one. |

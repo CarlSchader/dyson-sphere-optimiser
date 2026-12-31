@@ -111,7 +111,7 @@ class WarperTests(unittest.TestCase):
             depot, distributor, arm = bs[-3:]
             self.assertEqual(depot.params[10:40], (1210,) * 30)
             self.assertEqual(distributor.filter_id, 1210)
-            self.assertEqual(distributor.params[:2], (0, 2))
+            self.assertEqual(distributor.params[:2], (2, 2))
             self.assertIs(bs[distributor.input], depot)
             self.assertIs(bs[arm.input], depot)
             self.assertEqual((arm.input_from_slot, arm.output_to_slot, arm.filter_id), (socket, -1, 1210))

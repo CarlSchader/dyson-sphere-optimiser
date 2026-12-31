@@ -71,7 +71,10 @@ only selects the coater supply. `--station auto` still chooses an ILS, PLS
 or exposed belts. Box mode requires Depot Mk.I and Logistics Distributor
 research, not either type of station.
 
-Each cargo belt gets a filtered Depot Mk.I and a Logistics Distributor:
+Each cargo belt gets a filtered Depot Mk.I and a Logistics Distributor.
+**Request boxes use 4 slots** (including proliferator and warper requesters),
+and **supply boxes use 10 slots**. This sets the depot's automation limit,
+not an item count. All 30 slots retain the item filter if you raise the limit.
 
 - **Demand** boxes request ingredients. They feed the belt before any input
   coater or machine pickup.
@@ -87,7 +90,15 @@ and Proliferator Mk.III and supplies Processors. For expanded chains the
 upstream boxes supply downstream requesters by bot, even with `--combine`.
 Place matching distributors in range on the same planet, bring bots for
 auto-replenishment, and drain each output so full boxes do not block the row.
-Player delivery is off. Each distributor uses the 9 MW charging limit.
+Each distributor uses the 9 MW charging limit.
+
+By default every box, including spray and warper boxes, is set to **Provide
+to and collect from Icarus** for its filtered item. Set your inventory logistics
+minimum and maximum to control resupply and collection of excess items.
+DSP lets items collected from Icarus bypass the depot's automation limit.
+Use `--no-icarus` (Python: `icarus_delivery=False`) for box-to-box delivery
+only. This changes the distributor's player mode (word 0) from 2 to 0;
+its demand/supply role (word 1), item filter and bot refill setting are unchanged.
 
 ### Box transfers
 
@@ -252,7 +263,8 @@ even when the production plan starts from raw materials:
   for ordinary inputs. Combined stamps allow different auxiliary and production
   station types; the largest type determines the clearance at module edges.
 - **Box:** a Logistics Distributor on a filtered Depot Mk.I requests the item
-  from other distributors, not the player. Provide logistics bots and an
+  from other distributors and also exchanges it with Icarus unless disabled.
+  Provide logistics bots and an
   in-range supplying distributor. One ground sorter unloads the depot; only a
   researched Pile Sorter can create piles here. Its rate and the receiving
   belt limit the feed; bot travel and charging are not modeled. Ordinary rows

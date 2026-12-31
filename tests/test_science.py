@@ -96,7 +96,7 @@ class ScienceTests(unittest.TestCase):
             elif item == 2107:
                 depot = src
                 self.assertEqual((z, from_slot, to_slot), (1.875, 13, 0))
-                self.assertEqual(params[:4], (0, 2, 150_000, 1))
+                self.assertEqual(params[:4], (2, 2, 150_000, 1))
                 self.assertEqual(records[depot][1][0], 2101)
                 self.assertEqual(records[depot][2][10:40], (links[11],) * 30)
                 distributors[depot] = links[11]
