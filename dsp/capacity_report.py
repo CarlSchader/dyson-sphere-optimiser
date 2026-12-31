@@ -144,9 +144,45 @@ def benefit(stage: Stage) -> str | None:
             f'at planned output. Saves {saved}.')
 
 
+def _fractionation(module: Module) -> list[str]:
+    """Compare expected successful conversions, not deterministic recipe cycles."""
+    f = module.fractionation
+    count = module.count * module.repeat
+    arms = module.array_lines * module.repeat
+    capacity = module.row.capacity * module.repeat
+    bounds = {
+        'Hydrogen circulation': f.passes * f.probability * count,
+        'Hydrogen top-up sorters': f.refill * count,
+        'Deuterium collection': f.collection * count,
+        'fresh Hydrogen feeds': f.feed * arms,
+        'Deuterium output belts': f.drain * arms,
+    }
+    machines = module.count // module.array_lines
+    if f.loop == 'opposed':
+        # The longer side of an odd bank may fill its own output while
+        # the other still has spare room. Never pool those two capacities.
+        bounds.pop('Hydrogen top-up sorters')
+        if (machines + 1) // 2 * f.per_machine > f.drain / 2:
+            bounds['Deuterium output belts'] = f.collected(machines) * arms
+    limits = ', '.join(name for name, rate in bounds.items() if rate == capacity) or 'proliferator feed'
+    label = 'bank' if f.loop == 'opposed' else 'line'
+    text = [f'Per Fractionator: {f.passes} Hydrogen passes/min at full circulation, '
+            f'{_percent(f.probability)} conversion chance, {f.passes * f.probability}/min expected '
+            f'before transport limits; {f.machine_kw} kW active.',
+            f'Per {label}: fresh Hydrogen up to {f.feed}/min, Deuterium collection up to {f.drain}/min.',
+            f'Expected Deuterium capacity: {capacity}/min. Limit: {limits}.']
+    if f.probability > Fraction(1, 100):
+        dry = f.capacity(machines, plain=True) * arms
+        text.append(f'Without spray on the same hardware: {dry}/min expected. '
+                    'Unconverted Hydrogen retains its coating.')
+    return text
+
+
 def lines(module: Module, result: Result) -> list[str]:
     """Per-module output rates across all repeats, independent of external supply."""
     stage = module.stage
+    if module.fractionation:
+        return _fractionation(module)
     if module.parts or not stage.recipe.id:
         return []  # shared transfers and special machines use different rate models
     if stage.feedback:

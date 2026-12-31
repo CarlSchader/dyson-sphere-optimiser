@@ -260,8 +260,8 @@ class ColliderArrayTests(unittest.TestCase):
             (1127, 104, 990, 66, 3, {1206: 1980, 1101: 1980, 1121: 9900, 1143: Fraction(495, 2)}),
         ):
             with self.subTest(item=item):
-                original = generate(item, **OPTIONS, spray_mode='auto')
-                result = generate(item, **OPTIONS, spray_mode='auto', compact=True)
+                original = generate(item, **OPTIONS, recipes={item: rid}, spray_mode='auto')
+                result = generate(item, **OPTIONS, recipes={item: rid}, spray_mode='auto', compact=True)
                 module, = result.modules
                 self.assertEqual((result.rate, module.count, module.array_lines), (rate, count, arms))
                 self.assertEqual(result.plan, original.plan)

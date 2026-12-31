@@ -224,7 +224,11 @@ ordinary input/output routes, distinct from [seeded refinery loops](refinery.md)
   Moving the lines to one side can improve the shape even with one straight
   run per line. Separately, [seeded refinery loops](refinery.md#bounds-and-compaction)
   can fold each bank into two or three passes, retaining its own priority
-  split, recycle path and startup method. Conventional rows and direct-transfer
+  split, recycle path and startup method. [Fractionator banks](fractionation.md)
+  can tighten machine and lane spacing while retaining a fresh top-up before
+  every machine and the same circulation paths. Opposed banks keep both
+  collectors, the elevated distribution belt and each priority return when
+  shortening the approach and reducing column pitch. Conventional rows and direct-transfer
   groups keep their original layouts. A service conflict, facility or
   building limit, or no qualifying improvement can also leave a stamp unchanged.
   Ordinary replacements must fit within 480 by 84 cells. Only individually

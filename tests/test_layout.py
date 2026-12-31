@@ -44,8 +44,8 @@ class LayoutTests(unittest.TestCase):
 
     def test_estimates_match_the_actual_bill(self):
         for recipe in RECIPES.values():
-            if recipe.inputs.keys() & recipe.outputs.keys():
-                continue
+            if recipe.inputs.keys() & recipe.outputs.keys() or recipe.kind == 'fractionator':
+                continue  # physical recycling loops have their own layout builders
             for station in ("none", "pls", "ils"):
                 with self.subTest(recipe=recipe.id, station=station):
                     inputs = args(recipe.id, station, 2)

@@ -71,8 +71,8 @@ def depot_distributor(buildings: list[Building], x: int, y: int, item: int, *, d
 
 
 def transfer(buildings: list[Building], sorter: Machine, src: int, dst: int,
-             item: int, slot: int = -1) -> None:
-    """One-cell transfer between belts or to/from a cardinal Mk.I depot socket."""
+             item: int, slot: int = -1, *, reach: int = 1) -> None:
+    """Transfer between belts or to/from a cardinal Mk.I depot socket."""
     a, b = buildings[src], buildings[dst]
     x, y, u, v = a.x, a.y, b.x, b.y
     start_slot = end_slot = -1
@@ -88,9 +88,9 @@ def transfer(buildings: list[Building], sorter: Machine, src: int, dst: int,
             u, v = u + dx / 1.257894, v + dy / 1.257894
             end_slot = slot
     yaw = degrees(atan2(u - x, v - y)) % 360
-    buildings.append(Building(sorter.id, sorter.model, x, y, 0, yaw, u, v, 0, yaw,
+    buildings.append(Building(sorter.id, sorter.model, x, y, a.z, yaw, u, v, b.z, yaw,
                               input=src, output=dst, input_from_slot=start_slot, output_to_slot=end_slot,
-                              input_to_slot=1, filter_id=item, params=(1,)))
+                              input_to_slot=1, filter_id=item, params=(reach,)))
 
 
 def cargo_box(buildings: list[Building], sorter: Machine, belt: int, item: int,

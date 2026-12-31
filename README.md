@@ -120,6 +120,13 @@ Example single-paste outputs with `--optimize throughput --station ils --researc
     --research all-no-fog-machines --proliferator 3 --warpers auto
   ```
 
+- **Deuterium** ([fractionation guide](docs/fractionation.md)): joint search compares the collider (recipe 40) with individual, shared and opposing Hydrogen loops (115). Fractionation uses one fresh Hydrogen per Deuterium, but output is an **expected average**. With Mk.II belts and sorters capped, Automatic Pilers can still fill four-high loops:
+
+  ```sh
+  python -m dsp Deuterium --recipe Deuterium=115 --station box --cap belt2 --cap sorter2 \
+    --rate 720 --optimize footprint --proliferator 3 --spray-target inputs --compact
+  ```
+
 - **Refinery feedback loops** ([refinery guide](docs/refinery.md)): pin X-ray Cracking (`58`) or Reformed Refinement (`121`) to build self-recycling refinery loops that export net overflow after a one-time startup seed.
 
   ```sh
@@ -138,6 +145,7 @@ Run `python -m dsp --help` for all options, or `--list items|recipes|equipment|t
 | `--inputs LEVEL` | `direct` (final step only, default), a number of steps `N`, or `raw` (down to ores/oil). |
 | `--import ITEM`, `--supply ITEM=RATE` | Import an item instead of crafting it, optionally with a per-minute cap. |
 | `--recipe ITEM=ID` | Force a specific recipe ID (rare recipes, alternate routes, or refinery loops). |
+| `--fractionator-loop MODE` | `opposed`, `individual` or `shared` forces that [Hydrogen loop](docs/fractionation.md); `auto` leaves the route open. |
 | `--max-stations N`, `--budget N` | Limit total logistics stations or total buildings across the whole factory. |
 | `--station MODE` | Production logistics: `auto` (ILS, PLS or exposed belts), `ils`, `pls`, [`box`](docs/blueprint-format.md#box-logistics), or `none` (exposed belts). |
 | `--warpers MODE` | ILS Space Warper supply (`none`, `auto`, `ils`, `belt`, `box`). |

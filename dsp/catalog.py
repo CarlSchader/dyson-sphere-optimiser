@@ -61,6 +61,7 @@ MACHINES = {
         Machine(2309, 64, "chemical", Fraction(1), 720),
         Machine(2317, 376, "chemical", Fraction(2), 2160),
         Machine(2310, 69, "collider", Fraction(1), 12000),
+        Machine(2314, 119, "fractionator", Fraction(1), 720),  # base draw at up to 30 passes/s
         Machine(2901, 70, "lab", Fraction(1), 480),
         Machine(2902, 455, "lab", Fraction(3), 1920),
     )
@@ -70,6 +71,7 @@ MACHINES = {
 # production machine / equipment tier choices.
 AUX_MACHINES = {m.id: m for m in (
     Machine(2020, 38, "splitter", Fraction(0), 0),
+    Machine(2040, 257, "piler", Fraction(0), 144),
     Machine(2101, 51, "box", Fraction(0), 0),
     Machine(2107, 371, "distributor", Fraction(0), 18),  # standby, excludes bot charging
     Machine(2313, 120, "coater", Fraction(0), 90),

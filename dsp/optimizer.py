@@ -16,6 +16,7 @@ from .catalog import (
 )
 from .chain import Plan, Stage
 from .codec import bounds, encode
+from .fractionation import DEUTERIUM, FRACTIONATOR, LOOP_MODES, Fractionation
 from .proliferation import Spray, validate_spray
 from .search import (
     DEFAULT_SEARCH, DEFAULT_SEARCH_BUDGET, DEFAULT_SPRAY_MODE, SearchInfo, SprayPolicy, unit_plans,
@@ -85,7 +86,7 @@ class Module:
     row: layout.Row
     icon: int
     power_kw: int | Fraction  # per stamp
-    design: str  # row, spatial, shared, array or refinery
+    design: str  # row, spatial, shared, array, refinery or fractionator
     parts: tuple[Part, ...] = ()
     lab_layers: tuple[int, ...] = ()  # height at each horizontal base; count includes every layer
     array_lines: int = 0  # separate production lines sharing the stamp's production hub(s)
@@ -94,6 +95,7 @@ class Module:
     # A tall collider fold is certified at this encoded cursor, not at any
     # shelf offset. Keep the pristine geometry in original_row as usual.
     fold_center: planet.Latitude | None = field(default=None, repr=False, compare=False, kw_only=True)
+    fractionation: Fractionation | None = field(default=None, kw_only=True)
 
     @property
     def stage(self) -> Stage:
@@ -400,6 +402,7 @@ class _Layouts:
     sector: planet.Pizza | None
     lenses: str | None = None
     sail_orbit: int | str | None = None
+    fractionator_loop: str = "auto"
     pizza_cache: object | None = None
     cache: dict[tuple, Family] = field(default_factory=dict)
 
@@ -637,6 +640,16 @@ class _Layouts:
 
     def _single_tiles(self, stage: Stage, machine: Machine, sorter: Machine):
         multi = (self.max_stations is not None or self.sector is not None) and self.info.method == "joint"
+        if stage.recipe.kind == 'fractionator':
+            from .fractionator_layout import candidates as fractionators
+
+            limit = min((c for c in (self.limit, self.building_budget) if c is not None), default=None)
+            constrained = limit is not None or self.latitude is not None or self.sector is not None
+            for bank in fractionators(stage, self.belt, sorter, self.station, self.research,
+                                      warpers=self.warpers, loop_mode=self.fractionator_loop,
+                                      joint=self.info.method == 'joint', limit=limit, constrained=constrained):
+                yield bank.count, None, (), bank.estimate, bank
+            return
         if stage.recipe.kind == "ejector":
             for strip in sail.strips(self.station, self.belt, sorter, self.sail_orbit, self.upgrades,
                                      stage.spray, paired=self.info.method == "joint"):
@@ -795,10 +808,16 @@ class _Layouts:
                     for count, variant, layers, row, array in self._single_tiles(trial, machine, sorter):
                         power = (sail.power(row.counts, spray, self.upgrades.station_stack)
                                  if recipe.kind == "ejector" else _base_power(row.counts))
-                        if spray and recipe.kind != "ejector":
+                        frac = array.fractionation if recipe.kind == 'fractionator' else None
+                        if frac:
+                            # Full-circulation working draw, including any speedup power penalty.
+                            power += count * (frac.machine_kw - machine.kw)
+                        elif spray and recipe.kind != 'ejector':
                             power += machine.kw * row.counts[machine.id] * (spray.power_factor - 1)
-                            # Ray Receiver port 0 emits unstacked 1-high photons (90 kW/coater).
-                            out_sorter = MACHINES[2011] if recipe.kind == "receiver" else None
+                        if spray and recipe.kind != 'ejector':
+                            # A direct port tap emits unstacked cargo, even if another arm piles.
+                            direct = recipe.kind == 'receiver' or (frac and not frac.collect_by_sorter)
+                            out_sorter = MACHINES[2011] if direct else None
                             power += self.upgrades.spray_power_extra(
                                 row.counts, self.station, spray, sorter=sorter,
                                 output_coaters=row.output_coaters, output_sorter=out_sorter,
@@ -808,7 +827,8 @@ class _Layouts:
                                     row.width * row.height, power, (recipe.id,), variant, lab_layers=layers,
                                     stations=stations, delivery=source, array=array,
                                     auto_feeds=self._auto_feeds(source, stations, recipe),
-                                    splitter_boxes=self.station == 'box' and 2020 in row.counts,
+                                    splitter_boxes=(array.request.splitter_boxes if frac else
+                                                    self.station == 'box' and 2020 in row.counts),
                                     width=row.width, height=row.height)
                         if stage.feedback:
                             self.info.refineries += 1
@@ -1116,8 +1136,10 @@ def _build(product: int, rate: Fraction, solution: Choice, unit: Plan, layouts: 
                 row = fit_centered(raw, layouts.latitude)
                 segments = layouts.latitude.segments
         parts = tile.shared.stages if tile.shared is not None else ()
-        design = ("refinery" if stage.feedback else "shared" if parts else "array" if tile.array is not None
-                  else "row" if stage.recipe.kind == "receiver" else "spatial" if tile.variant is not None else "row")
+        frac = tile.array.fractionation if stage.recipe.kind == 'fractionator' else None
+        design = ("fractionator" if frac else "refinery" if stage.feedback else "shared" if parts
+                  else "array" if tile.array is not None else "row" if stage.recipe.kind == "receiver"
+                  else "spatial" if tile.variant is not None else "row")
         if (len(row.buildings) != tile.buildings or row.capacity != tile.capacity
                 or (not layouts.sector and row.width * row.height != tile.footprint)
                 or _stations(row.counts) != tile.stations):
@@ -1127,7 +1149,7 @@ def _build(product: int, rate: Fraction, solution: Choice, unit: Plan, layouts: 
         installed = sum(tile.lab_layers) if tile.lab_layers else tile.count
         lines = tile.array.arms if tile.array is not None else 0
         modules.append(Module(stages, tile.machine, layouts.belt, tile.sorter, installed, repeat, row, icon,
-                              tile.power, design, parts, tile.lab_layers, lines, segments, raw))
+                              tile.power, design, parts, tile.lab_layers, lines, segments, raw, fractionation=frac))
     return actual, tuple(modules)
 
 
@@ -1169,6 +1191,7 @@ def generate(
     lenses: str = "auto",
     polar: bool = False,
     sail_orbit: int | str | None = None,
+    fractionator_loop: str = "auto",
 ) -> Result:
     """Generate blueprints for `rate` products/min (default 60).
 
@@ -1209,6 +1232,8 @@ def generate(
     rates and budgets are per wedge. Export it with `combined_blueprint()`.
     For Solar Sail ejectors instead of manufacturing, use `generate_sail`
     or pass `sail_orbit` (1..20 or 'auto') with product='Solar Sail'.
+    Joint search compares Deuterium recipes 40 and 115. Setting `fractionator_loop`
+    to 'individual', 'shared' or 'opposed' pins 115 and that circulation topology.
     """
     if type(pizza) is not bool:
         raise ValueError("pizza must be a boolean")
@@ -1251,7 +1276,10 @@ def generate(
     if type(max_lab_height) is not int or not 1 <= max_lab_height <= height_limit:
         raise ValueError(f"maximum lab height must be between 1 and {height_limit}")
 
-    equipment = _equipment(research, use, caps)
+    if fractionator_loop not in LOOP_MODES:
+        raise ValueError(f"fractionator_loop must be one of {', '.join(LOOP_MODES)}")
+    forced = _ids(use)
+    equipment = _equipment(research, forced, caps)
     station = _resolve_station(station, research, equipment, spray_delivery=spray_delivery,
                                warpers=warpers, max_stations=max_stations)
     if pizza and station not in STATION_SLOTS:
@@ -1268,6 +1296,8 @@ def generate(
         raise ValueError("box warper delivery requires Depot Mk.I and Logistics Distributor research")
     belt = max(equipment["belt"], key=lambda m: m.speed)
     product = item_id(product)
+    if fractionator_loop != 'auto' and (sail_orbit is not None or product == 1208):
+        raise ValueError('fractionator_loop requires manufactured Deuterium')
     if sail_orbit is not None:
         sail.orbit_settings(sail_orbit)
         if product != sail.SAIL:
@@ -1318,12 +1348,22 @@ def generate(
                            max_stations, warpers, False, False, budget, startup, center, None,
                            sail_orbit=sail_orbit)
         return _sail_result(layouts, policy, requested, supplies, polar, hemisphere)
-    plans = unit_plans(product, research, inputs, frozenset(_ids(imports)), supplies,
-                       _by_id(recipes), policy, info)
+    pins = _by_id(recipes)
+    # Fractionators have no other production use. A collider, in contrast,
+    # may be needed elsewhere (e.g. Strange Matter) in a deeper graph.
+    route = 115 if fractionator_loop != 'auto' or FRACTIONATOR.id in forced else None
+    if product == DEUTERIUM and 2310 in forced:
+        if route:
+            raise ValueError('conflicting Deuterium loop or machine selections')
+        route = 40
+    if route and pins.setdefault(DEUTERIUM, route) != route:
+        raise ValueError('conflicting Deuterium recipe, loop or machine selections')
+    plans = unit_plans(product, research, inputs, frozenset(_ids(imports)), supplies, pins, policy, info)
     joint = _rank_warpers(station, optimize, warpers, sector)
     auto_sources = (max_stations is not None or pizza or joint) and spray_delivery == "auto"
     layouts = _Layouts(equipment, belt, station, research, optimize, info, max_lab_height,
-                       max_stations, warpers, auto_sources, joint, budget, startup, center, sector)
+                       max_stations, warpers, auto_sources, joint, budget, startup, center, sector,
+                       fractionator_loop=fractionator_loop)
     rate, choice, unit, placements = _select(plans, requested, supplies, budget, layouts)
     actual, modules = _build(product, rate, choice, unit, layouts, placements)
     info.selected_modes = {s.recipe.id: s.spray for s in actual.stages if s.spray}

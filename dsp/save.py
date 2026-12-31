@@ -206,7 +206,7 @@ def _history(r: _Reader) -> Research:
     if speed < 1:
         raise ValueError('invalid Research Speed multiplier')
 
-    known = frozenset(recipes.intersection(RECIPES))  # excludes e.g. fractionation (115)
+    known = frozenset(recipes.intersection(RECIPES))
     research = Research(_equipment(known), known, limit, Upgrades(research_speed=speed - 1))
     return research.with_technologies(*(i for i in UPGRADE_IDS if techs[i]))
 

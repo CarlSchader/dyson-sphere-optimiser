@@ -13,6 +13,7 @@ from .catalog import (
 )
 from .codec import bounds
 from .feedback import feedback
+from .fractionation import LOOP_MODES
 from .optimizer import (
     DEFAULT_RESEARCH, OBJECTIVES, STARTUPS, STATIONS, WARPERS, Result, generate, generate_science, resolve_research,
 )
@@ -49,6 +50,9 @@ def _parser() -> argparse.ArgumentParser:
                    help="import this item with a per-minute cap (repeatable)")
     p.add_argument("--recipe", metavar="ITEM=ID", action="append", default=[],
                    help="pin a recipe (repeatable); e.g. Hydrogen=58 opts into a seeded return loop")
+    p.add_argument("--fractionator-loop", choices=LOOP_MODES, default='auto',
+                   help="force recipe 115 with individual, shared or opposed (priority splitter) loops; "
+                        "auto compares available routes")
     p.add_argument("--startup", choices=STARTUPS,
                    help="one-time seed for a pinned feedback recipe (default: manual)")
     p.add_argument("--station", choices=STATIONS, default="auto",
@@ -188,6 +192,8 @@ def _listing(kind, research):
         for i, recipe in sorted(RECIPES.items()):
             state = "unlocked" if i in research.recipes else "locked"
             eligibility = "" if recipe.productive else ", speed only"
+            if recipe.kind == 'fractionator':
+                eligibility += ', expected net per conversion; Hydrogen recirculates'
             if feedback(recipe):
                 eligibility += ", seeded feedback; pin with --recipe; gross flows"
             print(i, recipe.name, f"({recipe.kind}, {state}{eligibility}):",
@@ -277,7 +283,7 @@ def _flows(stage, show_source: bool) -> str:
         line = f"Dyson Sphere -> {_rates(stage.outputs, stage.cycles)}"
     else:
         line = f"{_rates(stage.inputs, stage.cycles)} -> {_rates(stage.outputs, stage.cycles)}"
-    if stage.feedback:
+    if stage.feedback or stage.recipe.kind == 'fractionator':
         line = "Net: " + line
     if stage.spray:
         if not stage.spray_rate:
@@ -469,6 +475,9 @@ def report(result: Result, combined: bool = False) -> str:
         ]
     else:
         header = [f"Output: {ITEMS[result.product]} {result.rate}/min | {result.optimize} | {mode}"]
+    if any(m.fractionation for m in result.modules):
+        header.append('Fractionation rates are expected averages, not guaranteed production. '
+                      'Allow extra Hydrogen for initial loop filling and keep Deuterium outlets clear.')
     lines = [
         *header,
         *_repeat_instructions(result, combined),
@@ -555,12 +564,13 @@ def report(result: Result, combined: bool = False) -> str:
                 ])
             else:
                 tag = "sail mode" if sail else "research mode" if sci is not None else f"recipe {recipe.id}"
-                unit_label = "/min" if sci or sail else " cycles/min"
+                unit_label = " conversions/min" if m.fractionation else "/min" if sci or sail else " cycles/min"
+                sorter_name = 'no sorters' if m.fractionation and not m.row.counts.get(m.sorter.id) else ITEMS[m.sorter.id]
+                transport = f"{ITEMS[m.belt.id]}, {sorter_name}"
                 lines.extend([
                     f"{i}. {recipe.name} ({tag}): {m.repeat} {m.design} stamp(s), each with "
                     f"{m.count} x {ITEMS[m.machine.id]}, {pitch}",
-                    f"   {ITEMS[m.belt.id]}, {ITEMS[m.sorter.id]}; "
-                    f"{cycles}{unit_label} required, {m.row.capacity * m.repeat} capacity",
+                    f"   {transport}; {cycles}{unit_label} required, {m.row.capacity * m.repeat} capacity",
                     f"   {_flows(m.stage, capped)}",
                 ])
                 lines.extend(f"   {line}" for line in capacity_report.lines(m, result))
@@ -582,6 +592,19 @@ def report(result: Result, combined: bool = False) -> str:
         elif dual_lab:
             lines.append(f"   {m.array_lines} Universe Matrix banks sharing two production stations; "
                          "six input belts and one return per bank")
+        elif m.fractionation:
+            f = m.fractionation
+            if f.loop == 'opposed':
+                lines.append(f"   Opposing rows: {(m.count + 1) // 2} north, {m.count // 2} south. "
+                             f"Fresh Hydrogen feeds: {f.feeds}. One elevated belt supplies the priority returns. "
+                             "Two belts collect Deuterium.")
+                if f.loop_stack > 1:
+                    lines.append(f"   Automatic Pilers per stamp: {f.feed_pilers} on fresh supply, "
+                                 f"{m.count} on returns. Keep the fresh feeds stocked during startup.")
+            else:
+                loops = m.array_lines if f.loop == 'shared' else m.count
+                lines.append(f"   {f.loop.capitalize()} Hydrogen loops: {loops} per stamp, "
+                             f"{m.count // loops} Fractionator(s) per loop. Fresh Hydrogen replaces conversions only.")
         elif m.array_lines and result.station == 'box':
             item, = m.stage.inputs
             feeds = sum(b.item == 2107 and b.filter_id == item and b.params[1] == 2 for b in m.row.buildings)
@@ -601,7 +624,9 @@ def report(result: Result, combined: bool = False) -> str:
             else:
                 lines.append(f"   Lab heights: {', '.join(map(str, m.lab_layers))}; sorters on ground labs only")
         if result.station == "box":
-            connection = 'Splitters under depots' if m.row.counts.get(2020) else ITEMS[m.sorter.id]
+            on_splitter = any(b.item == 2101 and b.input >= 0 and m.row.buildings[b.input].item == 2020
+                              for b in m.row.buildings)
+            connection = 'Splitters under depots' if on_splitter else ITEMS[m.sorter.id]
             lines.append(f"   Box transfers: {connection}")
             for role, label in ((2, 'Request'), (1, 'Supply')):
                 boxes = Counter(b.filter_id for b in m.row.buildings if b.item == 2107 and b.params[1] == role)
@@ -609,7 +634,11 @@ def report(result: Result, combined: bool = False) -> str:
                     names = (f'{n} × {ITEMS[i]}' if n > 1 else ITEMS[i] for i, n in boxes.items())
                     lines.append(f"   {label} boxes: {', '.join(names)}")
         incoming = u.lane_stack(m.sorter, result.station, True)
-        if sci or sail:
+        if m.fractionation:
+            f = m.fractionation
+            lines.append(f"   Stacks: fresh Hydrogen {f.inlet_stack}, loop target {f.loop_stack}, "
+                         f"Deuterium collection {f.output_stack}.")
+        elif sci or sail:
             lines.append(f"   Belt limits: input stacks {incoming} items (no outputs)")
         elif ph is not None:
             if ph.lens_item is not None:
@@ -686,6 +715,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     try:
+        if args.fractionator_loop != 'auto' and (args.science or args.list or args.export_research or args.sail):
+            parser.error('--fractionator-loop requires a production graph with Deuterium')
         if args.orbit is not None and not args.sail:
             parser.error("--orbit requires --sail")
         if args.sail and (args.science or args.product or args.list or args.export_research or args.startup):
@@ -766,7 +797,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 spray_recipes=args.spray_recipes, self_spray=args.self_spray,
                 search=args.search, search_budget=args.search_budget, compact=args.compact,
                 latitude=args.latitude, pizza=args.pizza, slices=args.slices, hemisphere=args.hemisphere,
-                lenses=args.lenses, polar=args.polar,
+                lenses=args.lenses, polar=args.polar, fractionator_loop=args.fractionator_loop,
             )
             if args.startup and not result.seeds:
                 parser.error("--startup requires a running feedback recipe selected with --recipe")

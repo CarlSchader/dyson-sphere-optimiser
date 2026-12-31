@@ -71,7 +71,7 @@ class ProfileTests(unittest.TestCase):
         data = json.loads(dumps_research(RESEARCH['late']))
         for changes in [
             {'base': 'late'}, {'include': []}, {'unlock': [1605]}, {'machines': [1001]},
-            {'machines': [2001, 2001]}, {'machines': '2001'}, {'recipes': [115]},
+            {'machines': [2001, 2001]}, {'machines': '2001'}, {'recipes': [99999]},
             {'recipes': [1, 1]}, {'recipes': [True]}, {'recipes': [1.0]}, {'recipes': ['1']},
             {'recipes': [[]]}, {'recipes': None}, {'limit': False}, {'limit': 0}, {'limit': 1.5},
             {'upgrades': data['upgrades'] | {'typo': 1}},

@@ -34,7 +34,7 @@ class SprayTests(unittest.TestCase):
 
     def test_native_eligibility(self):
         self.assertEqual(sum(r.productive for r in RECIPES.values()), 138)
-        for rid in (13, 40, 44, 46, 74, 89, 95, 131, 153, 156, 160):
+        for rid in (13, 40, 44, 46, 74, 89, 95, 115, 131, 153, 156, 160):
             with self.subTest(rid=rid):
                 validate_spray(RECIPES[rid], Spray(3, 'speed', 'belt'), ALL)
                 with self.assertRaisesRegex(ValueError, 'speedup only'):
@@ -45,7 +45,7 @@ class SprayTests(unittest.TestCase):
 
     def test_research_and_equipment_gates(self):
         self.assertEqual({i: (m.model, m.kw) for i, m in AUX_MACHINES.items()},
-                         {2020: (38, 0), 2313: (120, 90), 2101: (51, 0), 2107: (371, 18)})
+                         {2020: (38, 0), 2040: (257, 144), 2101: (51, 0), 2107: (371, 18), 2313: (120, 90)})
         for tier, delivery, profile, message in (
             (1, 'belt', RESEARCH['early'], 'locked'),
             (3, 'belt', RESEARCH['mid'], 'Mk.III.*locked'),

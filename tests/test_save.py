@@ -56,9 +56,8 @@ def _save(*, prefs=21, mass=3, speed=8, bad_tech=False):
     if prefs >= 20:
         b += _ints(1, 0, 0)
 
-    # Base recipes, a limited factory, unmodeled fractionation and a recipe
-    # which has no numeric technology ID in the optimizer's catalog.
-    recipes = (1, 2, 3, 4, 5, 6, 50, 8, 9, 10, 45, 51, 55, 56, 84, 85, 86, 93, 115, 162)
+    # Base recipes, a limited factory, fractionation and one unknown recipe.
+    recipes = (1, 2, 3, 4, 5, 6, 50, 8, 9, 10, 45, 51, 55, 56, 84, 85, 86, 93, 110, 115, 162, 99999)
     b += _ints(history, len(recipes), *recipes)
     b += _ints(1, 5201, 1, 2, 1, 4, 1, 4, 1)  # drops, tutorial, feature key and value
     b += _ints(0, 1, 0, 12, 1) + bytes(8)  # journal with one parameter
@@ -111,9 +110,9 @@ class SaveResearchTests(unittest.TestCase):
                 profile = load_save_research(self.save)
                 self.assertEqual(profile.limit, 900)
                 self.assertEqual(profile.upgrades, Upgrades(3, 1, 4, 8))
-                self.assertEqual(profile.machines, {2201, 2901, 2303, 2302, 2001, 2011, 2103})
-                self.assertIn(162, profile.recipes)
-                self.assertNotIn(115, profile.recipes)
+                self.assertEqual(profile.machines, {2201, 2901, 2303, 2302, 2001, 2011, 2103, 2314})
+                self.assertTrue({110, 115, 162} <= profile.recipes)
+                self.assertNotIn(99999, profile.recipes)
                 self.assertNotIn(95, profile.recipes)
                 self.assertEqual(loads_research(dumps_research(profile)), profile)
 
@@ -195,7 +194,7 @@ class SaveResearchTests(unittest.TestCase):
             (data[:28] + _ints(100) + data[32:], 'DSP version'),
             (data[:52] + _ints(-1) + data[56:], 'length'),
             (data.replace(b'\x81\x01xxx', b'\xff' * 5, 1), 'string length'),
-            (data.replace(_ints(20, 20, 1, 2, 3), _ints(20, 2**30, 1, 2, 3)), 'collection size'),
+            (data.replace(_ints(20, 22, 1, 2, 3), _ints(20, 2**30, 1, 2, 3)), 'collection size'),
             (_save(bad_tech=True), 'technology state'), (_save(speed=-1), 'Research Speed'),
         ]:
             with self.subTest(message=message):

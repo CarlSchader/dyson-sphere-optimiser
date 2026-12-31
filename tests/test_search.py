@@ -93,7 +93,8 @@ class SpraySearchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "speedup only"):
             generate("Deuterium", proliferator=2, spray_mode="extra")
         auto = generate("Deuterium", proliferator=2, spray_target="auto")
-        self.assertEqual(auto.search.evaluated, 2)
+        # Both speed-only routes admit the unpainted and painted policies.
+        self.assertEqual((auto.search.graphs, auto.search.evaluated), (2, 4))
 
 
 class JointSearchTests(unittest.TestCase):

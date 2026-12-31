@@ -20,7 +20,7 @@ from .planet import Latitude, SliceBand, scale_x
 CellBounds = tuple[int, int, int, int]
 Hub = tuple[int, float, float, int]  # item, longitude cell from west, signed row, segments
 _ANGLE = tau / 1000
-_PORTS = (2103, 2104, 2020, 2208)
+_PORTS = (2103, 2104, 2020, 2040, 2208, 2314)
 _BELTS = (2001, 2002, 2003)
 _SORTERS = (2011, 2012, 2013, 2014)
 # Placement probes may visit one source for many candidate origins. Do not
@@ -173,6 +173,10 @@ def fit_bounds(row: Row, band: Latitude | SliceBand, origin_y: int) -> tuple[Row
     hubs = []
     for b in bs:
         if b.item in _SORTERS:
+            # A Deuterium collector lifts from the second rigid mouth node,
+            # which moves with its Fractionator, notably in rotated slices.
+            if b.input in mouths and bs[mouths[b.input]].item == 2314:
+                b.x, b.y = bs[b.input].x, bs[b.input].y
             _arm(b, bs, origin_y, seg)
         elif b.item in (2103, 2104):
             hubs.append((b.item, b.x, origin_y + b.y, seg))

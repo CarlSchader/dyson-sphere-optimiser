@@ -179,7 +179,8 @@ ITEMS = {
 }
 
 # ID: (facility kind, duration in ticks at 1x, consumed, produced, recipe name).
-# 115 (fractionation) is a random belt process, not a deterministic machine cycle.
+# 115 is net per conversion, with a reference time at 30 passes/s and 1%.
+# Actual expected capacity and power depend on the physical recycling belts.
 RECIPE_DATA = {
     1: ("smelter", 60, {1001: 1}, {1101: 1}, "Iron Ingot"),
     2: ("smelter", 90, {1001: 1}, {1102: 1}, "Magnet"),
@@ -295,6 +296,7 @@ RECIPE_DATA = {
     112: ("assembler", 60, {1108: 3, 1103: 1}, {1131: 1}, "Foundation"),
     113: ("assembler", 600, {1107: 12, 1205: 10, 1124: 8, 1303: 4}, {2211: 1}, "Mini Fusion Power Plant"),
     114: ("assembler", 120, {1101: 8, 1108: 4, 1110: 4}, {2106: 1}, "Storage Tank"),
+    115: ("fractionator", 200, {1120: 1}, {1121: 1}, "Deuterium Fractionation"),
     116: ("assembler", 300, {2302: 1, 1125: 5, 1304: 4, 1016: 15}, {2315: 1}, "Plane Smelter"),
     117: ("assembler", 120, {1101: 3, 1201: 2, 1110: 1, 1301: 2}, {2030: 1}, "Traffic Monitor"),
     118: ("assembler", 360, {1103: 15, 1104: 20, 1404: 4, 1205: 1}, {2213: 1}, "Geothermal Power Station"),
@@ -346,7 +348,7 @@ RECIPE_DATA = {
 
 # Native RecipeProto.productive=false. Such recipes allow speedup, not extra output.
 SPEED_ONLY = frozenset({
-    13, 40, 44, 46, 47, 58, 73, 74, 88, 89, 90, 92, 95, 111, 116, 121,
+    13, 40, 44, 46, 47, 58, 73, 74, 88, 89, 90, 92, 95, 111, 115, 116, 121,
     124, 131, 153, 154, 155, 156, 160,
 })
 
@@ -372,7 +374,7 @@ TECH_DATA = (
     (1131, "Applied Superconductor", "mid", (31, 32)),
     (1132, "High-Strength Material", "late", (33, 35)),
     (1133, "Particle Control", "late", (36, 62)),
-    (1134, "Deuterium Fractionation", "mid", (110,)),
+    (1134, "Deuterium Fractionation", "mid", (110, 115)),
     (1141, "Wave Function Interference", "late", (38,)),
     (1142, "Miniature Particle Collider", "late", (39, 40)),
     (1143, "Strange Matter", "late", (104,)),

@@ -77,7 +77,8 @@ Other direct examples with all research, one ILS, and no spray:
 | Electric Motor | 9 | 3 | 10,800 |
 | Electromagnetic Matrix | 8 | 4 | 28,800 |
 | Antimatter (74) | 4 | 4 + 4 Hydrogen | 5,280 |
-| Deuterium (40) | 6 | 6 | 15,840 |
+| Deuterium (`--recipe Deuterium=40`) | 6 | 6 | 15,840 |
+| [Deuterium (115)](fractionation.md) | 5 | 5 | 27,720 expected |
 | Strange Matter (104) | 9 | 3 | 495 |
 | Refined Oil (16) | 4 | 4 + 4 Hydrogen | 3,000 |
 
@@ -126,8 +127,9 @@ same options, Deuterium uses six two-belt lines with 15 colliders apiece:
 7,200 Hydrogen/min per line already fills a four-high Mk.III feed. Total
 output is **21,600 Deuterium/min**. With `--spray-mode speed`, Strange Matter
 uses three four-belt lines with 22 colliders each, returning **990/min**.
-These examples use the respective direct collider recipes; stochastic
-hydrogen fractionation is not modeled.
+For the Deuterium collider example, pin `--recipe Deuterium=40`.
+Joint search also considers [Hydrogen fractionation](fractionation.md),
+whose output is an expected average and whose net Hydrogen cost is lower.
 
 ## Placement and capacity model
 

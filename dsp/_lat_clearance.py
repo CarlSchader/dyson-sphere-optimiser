@@ -22,7 +22,10 @@ _BOXES = {
     "receiver": ((0, 0, 4.7, 2.7), (0, 0, 2.7, 4.7)),
     "receiver_ground": ((0, 0, 2.925, 2.35),),
     "ejector": ((0, 0, 2.725, 2.725),),
+    "fractionator": ((0, 0, 2.25, 2.25),),
+    "piler": ((0, 0, .5, 1.45),),
     "splitter": ((0, 0, .625, 1.19), (0, 0, 1.19, .625)),
+    "parallel_splitter": ((0, 0, .825, 1.19),),
     "smelter": ((0, 0, 1.45, 1.45),), "assembler": ((0, 0, 1.91, 1.91),),
     "lab": ((0, 0, 2.8, 2.8),), "refinery": ((.008, -.3, 1.754, 3.6),),
     "collider": ((-.7, -.056, 5.15, 2.96), (-.4, 0, 4.8, 2.78)),
@@ -59,6 +62,8 @@ def _body(b, scale, *, margin=False, ground=False):
         yield b.x - r / scale, b.y - r, b.x + r / scale, b.y + r
     elif kind != "distributor" and not (kind == "lab" and b.z > 0):
         box_kind = "receiver_ground" if ground and kind == "receiver" else kind
+        if kind == 'splitter' and b.model == 39:
+            box_kind = 'parallel_splitter'
         for l, s, r, n in _boxes(box_kind, round(b.yaw / 90) % 4):
             yield b.x + l / scale, b.y + s, b.x + r / scale, b.y + n
 

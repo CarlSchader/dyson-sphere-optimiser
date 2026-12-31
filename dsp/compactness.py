@@ -64,9 +64,9 @@ class Compaction:
 _SMALL = ((-1, 1, -1, 1),)
 _HUB = ((-3, 3, -2, 2), (-2, 2, -3, 3))
 _BOXES = {
-    "assembler": _SMALL, "smelter": _SMALL, "box": _SMALL,
+    "assembler": _SMALL, "smelter": _SMALL, "box": _SMALL, "fractionator": _SMALL,
     # The flat splitter's cross reaches 1.19 m, less than one grid cell.
-    "splitter": ((0, 0, 0, 0),),
+    "splitter": ((0, 0, 0, 0),), "piler": ((0, 0, -1, 1),),
     "ils": _HUB, "pls": _HUB, "receiver": _HUB, "lab": ((-2, 2, -2, 2),),
     "coater": ((0, 0, -1, 1),), "refinery": ((-1, 1, -3, 2),),
     "chemical": ((-3, -1, -1, 1), (-2, 3, -1, 2)), "collider": ((-4, 3, -2, 2),),

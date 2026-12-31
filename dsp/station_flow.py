@@ -139,6 +139,7 @@ def _hubs(index, module, product, upgrades, feed_items=(), feeds=None):
     pickups = defaultdict(set)
     split_in, split_out = defaultdict(list), defaultdict(list)
     receiver_in, receiver_out = set(), set()
+    fractionator_out = set()
     belt_sorters = []
     for i, b in enumerate(bs):
         if i in belts:
@@ -150,6 +151,10 @@ def _hubs(index, module, product, upgrades, feed_items=(), feeds=None):
                 split_out[b.input].append(i)
             elif b.input >= 0 and _photon_receiver(bs[b.input]):
                 receiver_out.add(i)
+            elif b.input >= 0 and bs[b.input].item == 2314 and b.input_from_slot == 0:
+                # Only port zero produces Deuterium. The two side ports
+                # circulate Hydrogen and never count toward station returns.
+                fractionator_out.add(i)
             if b.output in hubs:
                 contacts[b.output].append((b.output_to_slot, i, False))
             elif b.output >= 0 and bs[b.output].item == _SPLITTER:
@@ -239,6 +244,16 @@ def _hubs(index, module, product, upgrades, feed_items=(), feeds=None):
                 if product == 1208 and (1208, "supply") in storage and params[192 + 4 * slot] == 2:
                     role = "product"
                     capacity = 60 * min(MACHINES[bs[j].item].speed for j in path)
+            elif item == 1121 and module.fractionation is not None:
+                direct = not fractionator_out.isdisjoint(path)
+                # A collector arm picks up the second node of a port-zero stub.
+                collected = any(not fractionator_out.isdisjoint(previous.get(s.input, ())) for s in arms)
+                if direct:
+                    stack = 1
+                if ((direct or collected) and product == item and (item, "supply") in storage
+                        and params[192 + 4 * slot] == 2):
+                    role = "product"
+                    capacity = 60 * stack * min(MACHINES[bs[j].item].speed for j in path)
             elif item == _WARPER and kind == "ils":
                 role = "warper"
                 warpers = "box" if any(bs[s.input].item == 2101 for s in arms) else "belt"

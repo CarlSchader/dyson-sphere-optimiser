@@ -24,9 +24,9 @@ class CatalogTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 item_id(invalid)
 
-    def test_deterministic_recipes_are_complete_and_consistent(self):
+    def test_recipes_are_complete_and_consistent(self):
         self.assertEqual(len(ITEMS), 175)
-        self.assertEqual(set(RECIPES), set(range(1, 163)) - {115})
+        self.assertEqual(set(RECIPES), set(range(1, 163)))
         families = {m.kind for m in MACHINES.values()}
         for i, recipe in RECIPES.items():
             self.assertEqual(i, recipe.id)
@@ -124,7 +124,7 @@ class CatalogTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Research(frozenset({99999}), frozenset(), None)
         with self.assertRaises(ValueError):
-            replace(RESEARCH["late"], recipes=frozenset({115}))
+            replace(RESEARCH["late"], recipes=frozenset({99999}))
         for field, ids in (("recipes", {True}), ("recipes", {1.0}), ("recipes", [1, True]),
                            ("machines", [2001.0]), ("machines", ""), ("recipes", 1)):
             with self.subTest(field=field, ids=ids), self.assertRaises(ValueError):

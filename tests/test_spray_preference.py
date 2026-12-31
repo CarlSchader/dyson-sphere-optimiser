@@ -108,7 +108,10 @@ class AutomaticSprayTests(unittest.TestCase):
     def test_optional_unsprayed_and_fixed_target_choices_follow_the_objective(self):
         plain = generate("Deuterium", optimize="throughput", max_stations=1, supply={1120: 60},
                          proliferator=3, spray_target="auto")
-        self.assertEqual((plain.rate, plain.spray_rate), (30, 0))
+        self.assertEqual((plain.plan.recipe_ids, plain.rate, plain.spray_rate), ((115,), 60, 0))
+        collider = generate('Deuterium', recipes={1121: 40}, optimize='throughput', max_stations=1,
+                            supply={1120: 60}, proliferator=3, spray_target='auto')
+        self.assertEqual((collider.rate, collider.spray_rate), (30, 0))
         self.assertIsNone(plain.auto_feeds)
         for objective in ("buildings", "footprint", "power"):
             with self.subTest(objective=objective):
