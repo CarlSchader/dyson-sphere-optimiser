@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from itertools import chain, product
 
-from .catalog import ITEMS, RECIPES, Research
+from .catalog import ITEMS, PROCESSES, Research
 from .chain import Plan, plan
 from .feedback import external_inputs, feedback
 from .proliferation import SPRAY_TARGETS, Spray, validate_spray
@@ -81,7 +81,7 @@ class SprayPolicy:
             raise ValueError("spray_recipes must contain recipe IDs")
         scope = set()
         for rid in recipes:
-            if type(rid) is not int or rid not in RECIPES:
+            if type(rid) is not int or rid not in PROCESSES:
                 raise ValueError(f"unknown spray recipe ID: {rid!r}")
             scope.add(rid)
         if not tier and (scope or self_spray or mode not in (DEFAULT_SPRAY_MODE, "auto")
@@ -105,11 +105,11 @@ class SprayPolicy:
         modes = {m: Spray(self.tier, m, self.delivery, self.self_spray, target=self.physical_target)
                  for m in ("extra", "speed", "off")}
         # Even automatic mode cannot silently ignore locked research or hardware.
-        validate_spray(RECIPES[scope[0]], modes["speed"], research)
-        painted = {item for i in scope for item in RECIPES[i].outputs}
+        validate_spray(PROCESSES[scope[0]], modes["speed"], research)
+        painted = {item for i in scope for item in PROCESSES[i].outputs}
         domains = []
         for rid in scope:
-            recipe = RECIPES[rid]
+            recipe = PROCESSES[rid]
             if self.target == "outputs" and (feedback(recipe) or not recipe.inputs.keys() <= painted):
                 # A priority return branches before any export coater and comes
                 # back unpainted. Like any uncoated ingredient, that rules out
@@ -127,13 +127,13 @@ class SprayPolicy:
 
         # Seed large searches with extremes and mixed policies. Only an
         # optional target has an unpainted baseline, never a required target.
-        outputs = {item for i in ids for item in RECIPES[i].outputs}
+        outputs = {item for i in ids for item in PROCESSES[i].outputs}
         baseline = tuple(d[0] for d in domains)
         preferred = tuple("extra" if "extra" in d else d[-1] for d in domains)
         fastest = tuple(d[-1] for d in domains)
         seeds = [baseline, preferred, fastest]
         for upstream in (fastest, baseline):
-            seeds.append(tuple(p if outputs.intersection(external_inputs(RECIPES[i])) else u
+            seeds.append(tuple(p if outputs.intersection(external_inputs(PROCESSES[i])) else u
                                for i, p, u in zip(scope, preferred, upstream)))
 
         def neighbors():
@@ -200,7 +200,7 @@ def unit_plans(
         try:
             seed = plan(target, Fraction(1), research, recipes=graph, **discovery)
             if info.method == "rows":
-                possible = {item for rid in seed.recipe_ids for item in external_inputs(RECIPES[rid])}
+                possible = {item for rid in seed.recipe_ids for item in external_inputs(PROCESSES[rid])}
                 unknown = supplies.keys() - possible - spray
                 if unknown:
                     raise ValueError(f"{ITEMS[min(unknown)]} is not an external input at this depth")

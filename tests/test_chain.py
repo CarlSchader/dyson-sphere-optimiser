@@ -96,9 +96,11 @@ class ChainTests(unittest.TestCase):
         self.assertEqual(result.imports, {1107: 5, 1001: 50, 1002: 10})
         with self.assertRaisesRegex(ValueError, "smelter"):
             plan(1301, 1, replace(mid, machines=mid.machines - {2302}), inputs="raw")
-        with self.assertRaisesRegex(ValueError, "Accumulator"):
-            plan(2105, 1, ALL, inputs="raw")
-        self.assertEqual(plan(2105, 1, ALL, inputs="raw", imports={2207}).imports[2207], 20)
+        without_charging = ALL.without_technologies(1512)
+        with self.assertRaisesRegex(ValueError, 'Accumulator.*locked'):
+            plan(2105, 1, without_charging, inputs='raw')
+        imported = plan(2105, 1, without_charging, inputs='raw', imports={2207})
+        self.assertEqual(imported.imports[2207], 20)
         with self.assertRaisesRegex(ValueError, "No supported recipe"):
             plan(1001, 1, ALL)
 
@@ -134,12 +136,11 @@ class ChainTests(unittest.TestCase):
 
     def test_every_standard_chain_is_balanced_suppliers_first(self):
         rate = Fraction(11, 13)
-        products = {i for r in RECIPES.values() for i in r.outputs}
+        products = {i for r in RECIPES.values() for i in r.outputs} | {2207}
         for item in products:
             with self.subTest(item=item):
-                extra = {2207} if item == 2105 else set()
-                p = plan(item, rate, ALL, inputs="raw", imports=extra)
-                self.assertLessEqual(p.imports.keys(), RAW | extra)
+                p = plan(item, rate, ALL, inputs='raw')
+                self.assertLessEqual(p.imports.keys(), RAW)
                 self.assertEqual(len(p.stages), len(cycles(p)))
                 inventory = defaultdict(Fraction, p.imports)
                 for stage in p.stages:

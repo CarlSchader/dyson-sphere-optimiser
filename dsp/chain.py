@@ -9,7 +9,7 @@ from fractions import Fraction
 from graphlib import CycleError, TopologicalSorter
 from itertools import product as combinations
 
-from .catalog import ITEMS, MACHINES, RECIPES, Recipe, Research
+from .catalog import ACCUMULATOR_MJ, ITEMS, MACHINES, PROCESSES, RECIPES, Recipe, Research
 from .feedback import Feedback, coupled_cycles, external_inputs, feedback, net_outputs
 from .proliferation import SPRAY_ITEMS, SPRAY_TARGETS, Spray, validate_spray
 
@@ -56,6 +56,12 @@ class Plan:
     surplus: dict[int, Fraction]  # excess co-products, not the requested export
     recipe_ids: tuple[int, ...] = ()  # includes suppliers idled by co-products in this policy
 
+    @property
+    def charging_mw(self) -> Fraction:
+        """Energy stored per second, independent of how many chargers share it."""
+        return sum((s.cycles * ACCUMULATOR_MJ / 60
+                    for s in self.stages if s.recipe.kind == 'exchanger'), Fraction(0))
+
 
 # Positive list: a missing, unsupported or locked recipe is NOT a raw resource.
 # Silicon ore is normally mined; choosing recipe 34 explicitly smelts it from stone.
@@ -70,11 +76,11 @@ RAW = frozenset({
 def _choose(item: int, override: int | None, research: Research, kinds: set[str]) -> Recipe:
     # Native recipe order puts standard recipes before rare-resource alternatives.
     options = [RECIPES[override]] if override is not None else [
-        r for r in RECIPES.values() if item in r.outputs
+        r for r in PROCESSES.values() if item in r.outputs
     ]
     if not options:
         raise ValueError(f"No supported recipe for {ITEMS[item]}; supply it externally")
-    unlocked = [r for r in options if r.id in research.recipes]
+    unlocked = [r for r in options if r.unlock_id in research.recipes]
     if not unlocked:
         raise ValueError(f"Recipe for {ITEMS[item]} is locked by research")
     available = [r for r in unlocked if r.kind in kinds]
@@ -197,13 +203,13 @@ def _validate_graph_args(product, research, imports, optional_imports, recipes):
 
 def _balance(product, rate, selected, order, policies):
     """Size material batches with known machine effects, excluding service consumables."""
-    if any(feedback(RECIPES[rid]) for rid in order):
+    if any(feedback(PROCESSES[rid]) for rid in order):
         cycles, need = coupled_cycles(product, rate, selected, order, policies)
-        return tuple(Stage(RECIPES[r], cycles[r], policies.get(r)) for r in order if cycles[r]), need
+        return tuple(Stage(PROCESSES[r], cycles[r], policies.get(r)) for r in order if cycles[r]), need
     stages = []
     need = defaultdict(Fraction, {product: Fraction(rate)})
     for rid in reversed(order):
-        recipe = RECIPES[rid]
+        recipe = PROCESSES[rid]
         spray = policies.get(rid)
         # Co-products share the same cycles. Take the largest shortfall, not
         # the sum, and credit every output, including incidental by-products.
@@ -252,10 +258,16 @@ def _painted_plan(product, rate, selected, order, policies, research):
         if paint:
             # Requested paint must be available, even if co-products idle this
             # supplier. Check its *machine* mode later, only when it can apply.
-            validate_spray(RECIPES[rid], replace(intent, mode='off'), research)
-        for item in RECIPES[rid].outputs:
+            validate_spray(PROCESSES[rid], replace(intent, mode='off'), research)
+        if PROCESSES[rid].kind == 'exchanger':
+            # Charging retains marks instead of consuming them. Empty cells
+            # have one possible producer (76), never a mixed co-product pool.
+            inherited = max(sources[2206], default=0)
+            applied = intent.tier if intent and intent.target in ('inputs', 'both') else 0
+            paint = max(paint, inherited, applied)
+        for item in PROCESSES[rid].outputs:
             sources[item].add(paint)
-    items = sorted({item for rid in order for item in external_inputs(RECIPES[rid])})
+    items = sorted({item for rid in order for item in external_inputs(PROCESSES[rid])})
     certain = {}
     uncertain = {}
     for item in items:
@@ -270,7 +282,7 @@ def _painted_plan(product, rate, selected, order, policies, research):
     failure = None
     for trial in combinations(*uncertain.values()):
         levels = certain | dict(zip(uncertain, trial))
-        effects = {rid: _effect(RECIPES[rid], policies.get(rid), levels, sample) for rid in order}
+        effects = {rid: _effect(PROCESSES[rid], policies.get(rid), levels, sample) for rid in order}
         stages, need = _balance(product, rate, selected, order, effects)
         stock = defaultdict(lambda: defaultdict(Fraction))
         for item, amount in need.items():
@@ -278,7 +290,7 @@ def _painted_plan(product, rate, selected, order, policies, research):
                 stock[item][0] += amount
         for stage in stages:
             for item, n in stage.outputs.items():
-                tier = stage.spray.tier if stage.spray and stage.spray.coats(stage.recipe, item, demand=False) else 0
+                tier = stage.spray.output_tier(stage.recipe) if stage.spray else 0
                 stock[item][tier] += n * stage.cycles
         used = {i for stage in stages for i in stage.inputs}
         if any(min(stock[i]) != levels[i] for i in used):
@@ -351,13 +363,14 @@ def plan(
         if target != 'none':
             policies[rid] = replace(spray, target=target, precoated=(), effect_tier=None)
 
-    if any(s.target in ('outputs', 'both') for s in policies.values()):
+    if any(s.target in ('outputs', 'both') or PROCESSES[rid].kind == 'exchanger'
+           for rid, s in policies.items()):
         stages, need = _painted_plan(product, rate, selected, order, policies, research)
     else:
         for rid, spray in policies.items():
             if spray.mode == 'off':  # locally coating all inputs triggers the native mode
-                spray = policies[rid] = replace(spray, mode='extra' if RECIPES[rid].productive else 'speed')
-            validate_spray(RECIPES[rid], spray, research)
+                spray = policies[rid] = replace(spray, mode='extra' if PROCESSES[rid].productive else 'speed')
+            validate_spray(PROCESSES[rid], spray, research)
         stages, need = _balance(product, rate, selected, order, policies)
 
     spray_imports = defaultdict(Fraction)

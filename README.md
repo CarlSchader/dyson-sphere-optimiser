@@ -120,6 +120,13 @@ Example single-paste outputs with `--optimize throughput --station ils --researc
     --research all-no-fog-machines --proliferator 3 --warpers auto
   ```
 
+- **Full Accumulators** ([charging guide](docs/charging.md)): `Accumulator (full)` places Energy Exchangers in Charge mode. Charging uses 9 MW of surplus power per full cell/min. Orbital Collector chains include it automatically when expanding beyond direct ingredients.
+
+  ```sh
+  python -m dsp 'Accumulator (full)' --station box --rate 60 --proliferator 3 --dense
+  python -m dsp 'Accumulator (full)' --optimize throughput --charge-power 270 --station pls
+  ```
+
 - **Deuterium** ([fractionation guide](docs/fractionation.md)): joint search compares the collider (recipe 40) with individual, shared and opposing Hydrogen loops (115). Fractionation uses one fresh Hydrogen per Deuterium, but output is an **expected average**. With Mk.II belts and sorters capped, Automatic Pilers can still fill four-high loops:
 
   ```sh
@@ -147,6 +154,7 @@ Run `python -m dsp --help` for all options, or `--list items|recipes|equipment|t
 | `--recipe ITEM=ID` | Force a specific recipe ID (rare recipes, alternate routes, or refinery loops). |
 | `--fractionator-loop MODE` | `opposed`, `individual` or `shared` forces that [Hydrogen loop](docs/fractionation.md); `auto` leaves the route open. |
 | `--max-stations N`, `--budget N` | Limit total logistics stations or total buildings across the whole factory. |
+| `--charge-power MW` | Limit the grid surplus available to [charge Accumulators](docs/charging.md), including in upstream stages. |
 | `--station MODE` | Production logistics: `auto` (ILS, PLS or exposed belts), `ils`, `pls`, [`box`](docs/blueprint-format.md#box-logistics), or `none` (exposed belts). |
 | `--warpers MODE` | ILS Space Warper supply (`none`, `auto`, `ils`, `belt`, `box`). |
 | `--proliferator 0..3` | Spray belts with Proliferator Mk.I–III (`--spray-target`, `--spray-delivery`, `--self-spray`). |

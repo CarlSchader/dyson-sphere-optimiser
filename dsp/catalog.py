@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import ChainMap
 from dataclasses import dataclass, replace
 from fractions import Fraction
 
@@ -29,11 +30,24 @@ class Recipe:
     name: str = ""
     productive: bool = True  # native flag: can apply the extra-products effect
 
+    @property
+    def unlock_id(self) -> int:
+        """Native research entry; charging is a building mode, not a craft."""
+        return 77 if self.kind == 'exchanger' else self.id
+
 
 RECIPES = {
     i: Recipe(i, kind, Fraction(ticks, 60), consumed, produced, name, i not in SPEED_ONLY)
     for i, (kind, ticks, consumed, produced, name) in RECIPE_DATA.items()
 }
+
+# The manufacturing graph may also include a non-crafting operation. Do
+# not include its internal key in native recipe pins, profiles or save data.
+ACCUMULATOR_MJ = 540
+EXCHANGE_KW = 54_000
+CHARGING = Recipe(0, 'exchanger', Fraction(1000 * ACCUMULATOR_MJ, EXCHANGE_KW),
+                  {2206: 1}, {2207: 1}, 'Accumulator (full)', productive=False)
+PROCESSES = ChainMap({CHARGING.id: CHARGING}, RECIPES)
 
 # No cargo stacking bonuses. Pile Sorter uses the base single-grid offload
 # rate (800/min), not a theoretical fully upgraded stack transfer rate.
@@ -50,6 +64,7 @@ MACHINES = {
         Machine(2103, 49, "pls", Fraction(0), 60),
         Machine(2104, 50, "ils", Fraction(0), 60),
         Machine(2201, 44, "power", Fraction(0), 0),
+        Machine(2209, 45, "exchanger", Fraction(1), EXCHANGE_KW),
         Machine(2302, 62, "smelter", Fraction(1), 360),
         Machine(2315, 194, "smelter", Fraction(2), 1440),
         Machine(2319, 457, "smelter", Fraction(3), 2880),

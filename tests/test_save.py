@@ -116,6 +116,15 @@ class SaveResearchTests(unittest.TestCase):
                 self.assertNotIn(95, profile.recipes)
                 self.assertEqual(loads_research(dumps_research(profile)), profile)
 
+    def test_native_exchanger_recipe_unlocks_charge_mode_without_synthetic_id(self):
+        self.save.write_bytes(_save().replace(_ints(115, 162, 99999), _ints(115, 162, 77)))
+        profile = load_save_research(self.save)
+        self.assertIn(2209, profile.machines)
+        self.assertNotIn(0, profile.recipes)
+        _, report = self.cli('Accumulator (full)', '--rate', '6', '--save', str(self.save), '--format', 'report')
+        self.assertIn('Charge mode', report)
+        self.assertIn('54 MW of grid surplus', report)
+
     def test_read_only_and_stops_after_history(self):
         class PrefixOnly(BytesIO):
             def read(self, n=-1):

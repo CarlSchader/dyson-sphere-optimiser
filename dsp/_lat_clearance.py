@@ -21,6 +21,8 @@ _BOXES = {
     "ils": _HUB, "pls": _HUB,
     "receiver": ((0, 0, 4.7, 2.7), (0, 0, 2.7, 4.7)),
     "receiver_ground": ((0, 0, 2.925, 2.35),),
+    # The Exchanger's upper housing starts 5.605 m above the ground.
+    "exchanger": ((0, 0, 5.85, 5.85),), "exchanger_ground": ((0, 0, 3.9, 3.9),),
     "ejector": ((0, 0, 2.725, 2.725),),
     "fractionator": ((0, 0, 2.25, 2.25),),
     "piler": ((0, 0, .5, 1.45),),
@@ -61,7 +63,7 @@ def _body(b, scale, *, margin=False, ground=False):
         r = 1.76 / CELL_METRES
         yield b.x - r / scale, b.y - r, b.x + r / scale, b.y + r
     elif kind != "distributor" and not (kind == "lab" and b.z > 0):
-        box_kind = "receiver_ground" if ground and kind == "receiver" else kind
+        box_kind = kind + '_ground' if ground and kind in ('receiver', 'exchanger') else kind
         if kind == 'splitter' and b.model == 39:
             box_kind = 'parallel_splitter'
         for l, s, r, n in _boxes(box_kind, round(b.yaw / 90) % 4):
@@ -108,8 +110,8 @@ class _Map:
 
 def _collisions(bs, mouths, narrow):
     solids = _Map()
-    has_receiver = any(b.item == 2208 for b in bs)
-    ground = _Map() if has_receiver else solids
+    has_overhang = any(b.item in (2208, 2209) for b in bs)
+    ground = _Map() if has_overhang else solids
     for i, b in enumerate(bs):
         kind = _KINDS[b.item]
         if kind in ("belt", "sorter", "power"):
@@ -122,9 +124,9 @@ def _collisions(bs, mouths, narrow):
             if solids.blocked(rect, (owner,)):
                 raise ValueError("facility footprints overlap at this latitude")
             solids.mark(rect, owner)
-            if has_receiver and kind != "receiver":
+            if has_overhang and kind not in ('receiver', 'exchanger'):
                 ground.mark(rect, owner)
-        if kind == "receiver":
+        if kind in ('receiver', 'exchanger'):
             for rect in _body(b, narrow, ground=True):
                 ground.mark(rect, i)
     # Belt add-ons and sorter arms intentionally bridge cargo belts. Block
@@ -152,12 +154,14 @@ def _pole_valid(x, y, narrow, maps):
     return not any(m.blocked(box) for m in maps)
 
 
-def _network(points, span, scale):
+def _network(points, span, scale, exchangers=()):
     # Component labels, including separately powered rows of a packed plan.
     groups = list(range(len(points)))
     for i, (x, y) in enumerate(points):
         for j, (u, v) in enumerate(points[:i]):
-            if groups[i] != groups[j] and hypot((x - u) * scale, y - v) <= span:
+            # An exchanger links over 15.5 m rather than a Tesla tower's 22.5 m.
+            reach = 12.25 if (x, y) in exchangers or (u, v) in exchangers else span
+            if groups[i] != groups[j] and hypot((x - u) * scale, y - v) <= reach:
                 old, new = groups[i], groups[j]
                 groups = [new if g == old else g for g in groups]
     return groups
@@ -165,12 +169,13 @@ def _network(points, span, scale):
 
 def _power(bs, narrow, wide, maps, area):
     poles = [b for b in bs if b.item == 2201]
-    fixed = [(b.x, b.y) for b in bs if b.item == 2208]
+    fixed = [(b.x, b.y) for b in bs if b.item in (2208, 2209)]
+    exchangers = {(b.x, b.y) for b in bs if b.item == 2209}
     if not poles and not fixed:
         raise ValueError("no power towers in layout")
     targets = []
     for b in bs:
-        if _KINDS[b.item] in ("belt", "power", "receiver", "box", "splitter"):
+        if _KINDS[b.item] in ("belt", "power", "receiver", "exchanger", "box", "splitter"):
             continue
         if b.x2 is None:
             targets.append(((b.x, b.y),))
@@ -179,7 +184,8 @@ def _power(bs, narrow, wide, maps, area):
 
     def covers(site, ends):
         x, y = site
-        return all(((x - u) * wide) ** 2 + (y - v) ** 2 <= 8.30 ** 2 for u, v in ends)
+        radius = 5.5 if site in exchangers else 8.30  # 7 m / 10.5 m, with margin
+        return all(((x - u) * wide) ** 2 + (y - v) ** 2 <= radius ** 2 for u, v in ends)
 
     def clear(site, others):
         x, y = site
@@ -217,8 +223,8 @@ def _power(bs, narrow, wide, maps, area):
         if not any(covers(site, ends) for site in candidates):
             raise ValueError("power coverage falls short at this latitude")
     if wide > 1 or sites != original:
-        before = _network(original + fixed, 17.89, 1)
-        after = _network(nodes, 17.8, wide)
+        before = _network(original + fixed, 17.89, 1, exchangers)
+        after = _network(nodes, 17.8, wide, exchangers)
         if len(set(zip(before, after))) > len(set(before)):
             raise ValueError("power towers cannot link at this latitude")
     for pole, point in zip(poles, sites):

@@ -90,8 +90,8 @@ class GenerationTests(unittest.TestCase):
                        dict(caps="unknown machine"), dict(imports=None), dict(supply=["Iron Ingot"])):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 generate("Gear", **kwargs)
-        with self.assertRaisesRegex(ValueError, "No supported recipe"):
-            generate("Accumulator (full)")
+        with self.assertRaisesRegex(ValueError, 'Accumulator.*locked'):
+            generate('Accumulator (full)', research='mid')
 
     def test_combined_stamp_respects_limits(self):
         small = generate("Circuit Board", 120, inputs="raw")

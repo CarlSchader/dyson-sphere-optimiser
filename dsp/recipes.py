@@ -7,7 +7,7 @@ from collections.abc import Iterator, Mapping
 from heapq import heappop, heappush
 from itertools import count
 
-from .catalog import MACHINES, RECIPES, Recipe, Research
+from .catalog import MACHINES, PROCESSES, RECIPES, Recipe, Research
 from .chain import RAW, _depth, _validate_graph_args, plan
 from .feedback import external_inputs, feedback
 from .proliferation import SPRAY_ITEMS
@@ -17,8 +17,8 @@ def _options(research: Research, pinned: frozenset[int]) -> dict[int, list[int]]
     """Standard routes plus only those seeded loops explicitly opted into."""
     kinds = {MACHINES[i].kind for i in research.machines}
     options = defaultdict(list)
-    for r in RECIPES.values():
-        if r.id not in research.recipes or r.kind not in kinds:
+    for r in PROCESSES.values():
+        if r.unlock_id not in research.recipes or r.kind not in kinds:
             continue
         if not r.inputs.keys().isdisjoint(r.outputs) and not (
             r.id in pinned and feedback(r) and 87 in research.recipes
@@ -60,7 +60,7 @@ def _walk(product, depth, external, pinned, decisions, available):
             rid = choices[0]
         if rid is not None:
             selected[item] = rid
-            queue.extend((i, level + 1) for i in external_inputs(RECIPES[rid]))
+            queue.extend((i, level + 1) for i in external_inputs(PROCESSES[rid]))
     return selected, None
 
 

@@ -92,6 +92,17 @@ class Spray:
                 return n
         return _ZERO
 
+    def _retained(self, recipe: Recipe) -> int:
+        # Charging changes the cell's state, not its spray marks.
+        if recipe.kind == 'exchanger' and self.mode == 'speed':
+            return self.effect_tier or self.tier
+        return 0
+
+    def output_tier(self, recipe: Recipe) -> int:
+        """Effective exported coating, including any carried through the machine."""
+        applied = self.tier if self.target in ('outputs', 'both') else 0
+        return max(applied, self._retained(recipe))
+
     def coats(self, recipe: Recipe, item: int, *, demand: bool | None = None) -> bool:
         """A local coater on the input or output lane (either if direction omitted).
 
@@ -102,13 +113,14 @@ class Spray:
             loop = feedback(recipe)
             if (loop and loop.item == item) or self._credit(item) < 1:
                 return True
-        return demand is not True and item in recipe.outputs and self.target in ('outputs', 'both')
+        return (demand is not True and item in recipe.outputs and self.target in ('outputs', 'both')
+                and self._retained(recipe) < self.tier)
 
     def needs_supply(self, recipe: Recipe) -> bool:
         """Inherited machine effects do not need a local spray feed or a self-coater."""
-        if self.target in ('outputs', 'both'):
-            return bool(recipe.outputs)
-        return self.target == 'inputs' and any(self.coats(recipe, i, demand=True) for i in recipe.inputs)
+        if self.target in ('outputs', 'both') and recipe.outputs and self._retained(recipe) < self.tier:
+            return True
+        return self.target in ('inputs', 'both') and any(self.coats(recipe, i, demand=True) for i in recipe.inputs)
 
     def per_cycle(self, recipe: Recipe) -> Fraction:
         """External cans per actual craft, including coating every bonus output."""
@@ -117,7 +129,7 @@ class Spray:
         if self.target in ('inputs', 'both'):
             charges += sum(n if loop and i == loop.item else n * (1 - self._credit(i))
                            for i, n in recipe.inputs.items())
-        if self.target in ('outputs', 'both'):
+        if self.target in ('outputs', 'both') and self._retained(recipe) < self.tier:
             charges += sum(recipe.outputs.values()) * self.yield_factor - (loop.returned if loop else 0)
         return charges / self.uses
 
@@ -127,7 +139,8 @@ def validate_spray(recipe: Recipe, spray: Spray, research: Research | None = Non
     if not isinstance(spray, Spray):
         raise ValueError("Expected a concrete Spray policy")
     if spray.mode == "extra" and not recipe.productive:
-        raise ValueError(f"Recipe {recipe.id} ({recipe.name}) allows speedup only, not extra products")
+        label = 'Accumulator charging' if recipe.kind == 'exchanger' else f'Recipe {recipe.id} ({recipe.name})'
+        raise ValueError(f'{label} allows speedup only, not extra products')
     if research is None or not spray.needs_supply(recipe):
         return
     if 105 + spray.tier not in research.recipes:

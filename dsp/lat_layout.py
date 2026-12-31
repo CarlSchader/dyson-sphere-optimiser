@@ -20,7 +20,7 @@ from .planet import Latitude, SliceBand, scale_x
 CellBounds = tuple[int, int, int, int]
 Hub = tuple[int, float, float, int]  # item, longitude cell from west, signed row, segments
 _ANGLE = tau / 1000
-_PORTS = (2103, 2104, 2020, 2040, 2208, 2314)
+_PORTS = (2103, 2104, 2020, 2040, 2208, 2209, 2314)
 _BELTS = (2001, 2002, 2003)
 _SORTERS = (2011, 2012, 2013, 2014)
 # Placement probes may visit one source for many candidate origins. Do not
@@ -198,7 +198,7 @@ def may_fit_centered(estimate: Estimate, latitude: Latitude) -> bool:
     # centre: its wire extent is not the full ground footprint. A three-cell
     # hull on both sides of one record forces at least *one* occupied cell
     # beyond the selection midpoint in both directions, not necessarily three.
-    radius = int(bool(estimate.counts.keys() & {2103, 2104, 2208}))
+    radius = int(bool(estimate.counts.keys() & {2103, 2104, 2208, 2209}))
     return latitude.min_row + radius <= latitude.row <= latitude.max_row - radius
 
 

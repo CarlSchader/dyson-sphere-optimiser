@@ -181,6 +181,19 @@ def _fractionation(module: Module) -> list[str]:
 def lines(module: Module, result: Result) -> list[str]:
     """Per-module output rates across all repeats, independent of external supply."""
     stage = module.stage
+    if stage.recipe.kind == 'exchanger':
+        from . import charging
+
+        per = charging.rate(stage.spray)
+        count = module.count * module.repeat
+        capacity = module.row.capacity * module.repeat
+        mw = per * charging.ACCUMULATOR_MJ / 60
+        limit = 'charging speed' if capacity == count * per else 'cargo or spray delivery'
+        text = [f'Per Energy Exchanger: {per} full cells/min at {mw} MW. '
+                f'Installed charging capacity: {capacity}/min; {count * mw} MW peak. Limit: {limit}.']
+        if stage.spray and stage.spray.mode == 'speed':
+            text.append('Charging preserves the input spray marks. No extra cells or energy per cell.')
+        return text
     if module.fractionation:
         return _fractionation(module)
     if module.parts or not stage.recipe.id:

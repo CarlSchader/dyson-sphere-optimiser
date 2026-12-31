@@ -86,7 +86,7 @@ class Module:
     row: layout.Row
     icon: int
     power_kw: int | Fraction  # per stamp
-    design: str  # row, spatial, shared, array, refinery or fractionator
+    design: str  # row, spatial, shared, array, refinery, charger or fractionator
     parts: tuple[Part, ...] = ()
     lab_layers: tuple[int, ...] = ()  # height at each horizontal base; count includes every layer
     array_lines: int = 0  # separate production lines sharing the stamp's production hub(s)
@@ -201,6 +201,11 @@ class Result:
     @property
     def power_kw(self) -> int | Fraction:
         return sum(m.power_kw * m.repeat for m in self.modules)
+
+    @property
+    def charging_mw(self) -> Fraction:
+        """Average grid surplus stored in Accumulators at the planned rate."""
+        return self.plan.charging_mw
 
     @property
     def spray_rate(self) -> Fraction:
@@ -535,7 +540,7 @@ class _Layouts:
             from . import spatial
 
             row = spatial.row(*args, tile.variant, spray=terminal.spray, upgrades=self.upgrades)
-        elif terminal.recipe.id == 0:
+        elif terminal.recipe.id == 0 and terminal.recipe.kind == 'lab':
             from . import science
 
             row = science.row(*args, spray=terminal.spray, upgrades=self.upgrades,
@@ -640,6 +645,15 @@ class _Layouts:
 
     def _single_tiles(self, stage: Stage, machine: Machine, sorter: Machine):
         multi = (self.max_stations is not None or self.sector is not None) and self.info.method == "joint"
+        if stage.recipe.kind == 'exchanger':
+            from .charging_layout import candidates as chargers
+
+            limit = min((c for c in (self.limit, self.building_budget) if c is not None), default=None)
+            constrained = limit is not None or self.latitude is not None or self.sector is not None
+            for bank in chargers(stage, self.belt, sorter, self.station, self.research,
+                                 warpers=self.warpers, multi=multi, limit=limit, constrained=constrained):
+                yield bank.count, None, (), bank.estimate, bank
+            return
         if stage.recipe.kind == 'fractionator':
             from .fractionator_layout import candidates as fractionators
 
@@ -698,7 +712,7 @@ class _Layouts:
                         continue
                     yield array.count, None, (), array.estimate, array
             return
-        if multi and stage.recipe.id == 0:
+        if multi and stage.recipe.id == 0 and stage.recipe.kind == 'lab':
             from . import science_arrays
 
             limit = min((cap for cap in (self.limit, self.building_budget) if cap is not None), default=None)
@@ -813,10 +827,12 @@ class _Layouts:
                             # Full-circulation working draw, including any speedup power penalty.
                             power += count * (frac.machine_kw - machine.kw)
                         elif spray and recipe.kind != 'ejector':
-                            power += machine.kw * row.counts[machine.id] * (spray.power_factor - 1)
+                            # Charging accelerates energy transfer without a manufacturing penalty.
+                            factor = spray.speed_factor if recipe.kind == 'exchanger' else spray.power_factor
+                            power += machine.kw * row.counts[machine.id] * (factor - 1)
                         if spray and recipe.kind != 'ejector':
                             # A direct port tap emits unstacked cargo, even if another arm piles.
-                            direct = recipe.kind == 'receiver' or (frac and not frac.collect_by_sorter)
+                            direct = recipe.kind in ('receiver', 'exchanger') or (frac and not frac.collect_by_sorter)
                             out_sorter = MACHINES[2011] if direct else None
                             power += self.upgrades.spray_power_extra(
                                 row.counts, self.station, spray, sorter=sorter,
@@ -1011,9 +1027,10 @@ class _Layouts:
         return groups
 
 
-def _select(plans: Iterable[Plan], requested: Fraction | None, supplies: dict[int, Fraction],
-            budget: int | None, layouts: _Layouts, *,
-            rank_hashes: bool = False) -> tuple[Fraction, Choice, Plan, tuple[Placement, ...]]:
+def _select(
+    plans: Iterable[Plan], requested: Fraction | None, supplies: dict[int, Fraction],
+    budget: int | None, layouts: _Layouts, *, rank_hashes: bool = False, charge_power: Fraction | None = None,
+) -> tuple[Fraction, Choice, Plan, tuple[Placement, ...]]:
     info = layouts.info
     seen_inputs = set()
     best = None
@@ -1025,6 +1042,19 @@ def _select(plans: Iterable[Plan], requested: Fraction | None, supplies: dict[in
             info.reject(ValueError(f"need {unit.imports[i] * requested}/min of {ITEMS[i]}; "
                                    f"supply is {supplies[i]}/min"))
             continue
+        if charge_power is not None:
+            # Unit plans include all upstream charging, measured per final
+            # product/min. Do not cap the collector rate as if it were cells/min.
+            needed = unit.charging_mw
+            if not needed:
+                info.reject(ValueError('--charge-power requires an active Accumulator charging stage'))
+                continue
+            if requested is not None and requested * needed > charge_power:
+                info.reject(ValueError(f'charging needs {requested * needed} MW of surplus power; '
+                                       f'only {charge_power} MW available'))
+                continue
+            power_cap = charge_power / needed
+            cap = power_cap if cap is None else min(cap, power_cap)
         try:
             groups = layouts.groups(unit, requested if requested is not None else cap)
             if layouts.sector is not None:
@@ -1137,7 +1167,8 @@ def _build(product: int, rate: Fraction, solution: Choice, unit: Plan, layouts: 
                 segments = layouts.latitude.segments
         parts = tile.shared.stages if tile.shared is not None else ()
         frac = tile.array.fractionation if stage.recipe.kind == 'fractionator' else None
-        design = ("fractionator" if frac else "refinery" if stage.feedback else "shared" if parts
+        design = ("charger" if stage.recipe.kind == 'exchanger' else "fractionator" if frac
+                  else "refinery" if stage.feedback else "shared" if parts
                   else "array" if tile.array is not None else "row" if stage.recipe.kind == "receiver"
                   else "spatial" if tile.variant is not None else "row")
         if (len(row.buildings) != tile.buildings or row.capacity != tile.capacity
@@ -1192,6 +1223,7 @@ def generate(
     polar: bool = False,
     sail_orbit: int | str | None = None,
     fractionator_loop: str = "auto",
+    charge_power: Rate | None = None,
 ) -> Result:
     """Generate blueprints for `rate` products/min (default 60).
 
@@ -1234,6 +1266,8 @@ def generate(
     or pass `sail_orbit` (1..20 or 'auto') with product='Solar Sail'.
     Joint search compares Deuterium recipes 40 and 115. Setting `fractionator_loop`
     to 'individual', 'shared' or 'opposed' pins 115 and that circulation topology.
+    `charge_power` sets MW of surplus grid power available to Energy Exchangers
+    for charging Accumulators, including upstream stages of Orbital Collector plans.
     """
     if type(pizza) is not bool:
         raise ValueError("pizza must be a boolean")
@@ -1296,6 +1330,9 @@ def generate(
         raise ValueError("box warper delivery requires Depot Mk.I and Logistics Distributor research")
     belt = max(equipment["belt"], key=lambda m: m.speed)
     product = item_id(product)
+    surplus_mw = _rate(charge_power) if charge_power is not None else None
+    if surplus_mw is not None and (sail_orbit is not None or product == 1208):
+        raise ValueError('--charge-power requires an active Accumulator charging stage')
     if fractionator_loop != 'auto' and (sail_orbit is not None or product == 1208):
         raise ValueError('fractionator_loop requires manufactured Deuterium')
     if sail_orbit is not None:
@@ -1333,8 +1370,9 @@ def generate(
     if optimize == "throughput":
         if rate is not None:
             raise ValueError("omit the target rate when optimizing throughput")
-        if budget is None and not supplies and max_stations is None and not pizza and not polar:
-            raise ValueError("throughput needs a station limit, building budget or at least one supply rate")
+        if budget is None and not supplies and max_stations is None and not pizza and not polar and surplus_mw is None:
+            raise ValueError('throughput needs a station limit, building budget or at least one supply rate '
+                             '(including --charge-power for Accumulator charging)')
         requested = None
     else:
         requested = _rate(60 if rate is None else rate)
@@ -1364,7 +1402,7 @@ def generate(
     layouts = _Layouts(equipment, belt, station, research, optimize, info, max_lab_height,
                        max_stations, warpers, auto_sources, joint, budget, startup, center, sector,
                        fractionator_loop=fractionator_loop)
-    rate, choice, unit, placements = _select(plans, requested, supplies, budget, layouts)
+    rate, choice, unit, placements = _select(plans, requested, supplies, budget, layouts, charge_power=surplus_mw)
     actual, modules = _build(product, rate, choice, unit, layouts, placements)
     info.selected_modes = {s.recipe.id: s.spray for s in actual.stages if s.spray}
     if layouts.auto_sources and info.selected_modes:
@@ -1393,8 +1431,11 @@ def generate(
             raise ValueError("feedback layout is missing a dedicated startup belt")
     if pizza and (not placements or (budget is not None and result.buildings > budget)):
         raise ValueError("pizza placements exceed the per-slice building or research limit")
-    if max_stations is not None or warpers != "none" or loops or pizza:
+    charge_hubs = station in STATION_SLOTS and result.charging_mw > 0
+    if max_stations is not None or warpers != "none" or loops or pizza or charge_hubs:
         flow = result.station_flow
+        if charge_hubs and flow.returned != rate:
+            raise ValueError('station returns cannot sustain the selected output with Accumulator charging')
         if (max_stations is not None or pizza) and ((max_stations is not None and flow.stations > max_stations)
                                                     or flow.returned != rate or flow.stations != choice.stations):
             raise ValueError("station connections cannot sustain the selected product rate within the cap")

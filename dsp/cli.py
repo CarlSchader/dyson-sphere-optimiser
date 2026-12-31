@@ -8,7 +8,7 @@ from pathlib import Path
 
 from . import capacity_report
 from .catalog import (
-    AUX_MACHINES, ITEMS, MACHINES, MASS_LIMITS, RECIPES, RESEARCH, TECH_IDS, TECHNOLOGIES,
+    ACCUMULATOR_MJ, AUX_MACHINES, ITEMS, MACHINES, MASS_LIMITS, RECIPES, RESEARCH, TECH_IDS, TECHNOLOGIES,
     UPGRADE_TITLES, item_id,
 )
 from .codec import bounds
@@ -40,6 +40,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--rate", help="target items or launches/min, decimal or fraction (default 60; omit for throughput)")
     p.add_argument("--optimize", choices=OBJECTIVES, default="buildings", help="default: buildings")
     p.add_argument("--budget", type=int, help="max total buildings, including belts and repeat stamps")
+    p.add_argument('--charge-power', metavar='MW',
+                   help='surplus grid power available to charge Accumulators, excluding other loads')
     p.add_argument("--max-stations", type=int, metavar="N",
                    help="limit all ILS and PLS, including spray hubs and repeats; can bound throughput alone")
     p.add_argument("--inputs", default="direct", metavar="direct|raw|N",
@@ -115,7 +117,7 @@ def _parser() -> argparse.ArgumentParser:
                        help="default: %(default)s (extra products where supported, speedup otherwise); "
                             "auto compares eligible modes; extra or speed forces one effect")
     spray.add_argument("--spray-recipe", dest="spray_recipes", action="append", type=int, default=[],
-                       metavar="ID", help="limit spraying to these recipe IDs (repeatable; default all)")
+                       metavar="ID", help="limit spraying to these recipe IDs (0 for Accumulator charging; repeatable; default all)")
     spray.add_argument("--spray-delivery", choices=DELIVERIES, default="auto",
                        help="auto normally matches the station or uses a belt. With --max-stations and "
                             "--optimize throughput: after rate and automatic hookup preferences, "
@@ -198,6 +200,8 @@ def _listing(kind, research):
                 eligibility += ", seeded feedback; pin with --recipe; gross flows"
             print(i, recipe.name, f"({recipe.kind}, {state}{eligibility}):",
                   _items(recipe.inputs), "->", _items(recipe.outputs))
+        state = 'unlocked' if 77 in research.recipes and 2209 in research.machines else 'locked'
+        print(f'Charge (Energy Exchanger mode, {state}, speed only): 1 x Accumulator -> 1 x Accumulator (full)')
     else:
         ids = {name: i for i, name in (TECH_IDS | UPGRADE_TITLES).items()}
         for name in sorted(TECHNOLOGIES.keys() | ids.keys()):
@@ -218,7 +222,7 @@ def _search_summary(result: Result) -> list[str]:
         return []
     coverage = "search budget reached; plans remain untested" if info.truncated else "graph/mode choices exhausted"
     modes = {s.recipe.id: s.spray.mode if s.spray else "off" for s in result.plan.stages}
-    graph = ", ".join(f"{i}:{modes.get(i, 'idle')}" for i in result.plan.recipe_ids)
+    graph = ", ".join(f"{i or 'charge'}:{modes.get(i, 'idle')}" for i in result.plan.recipe_ids)
     show_arrays = info.arrays or result.max_stations is not None or result.pizza or result.sail
     arrays = f", {info.arrays} arrays" if show_arrays else ""
     if info.refineries:
@@ -475,6 +479,9 @@ def report(result: Result, combined: bool = False) -> str:
         ]
     else:
         header = [f"Output: {ITEMS[result.product]} {result.rate}/min | {result.optimize} | {mode}"]
+    if result.charging_mw:
+        header.append(f'Accumulator charging: {result.charging_mw} MW of grid surplus at the planned rate '
+                      f'({ACCUMULATOR_MJ} MJ per full cell). The kW total includes peak exchanger draw.')
     if any(m.fractionation for m in result.modules):
         header.append('Fractionation rates are expected averages, not guaranteed production. '
                       'Allow extra Hydrogen for initial loop filling and keep Deuterium outlets clear.')
@@ -495,7 +502,8 @@ def report(result: Result, combined: bool = False) -> str:
     if seeds:
         lines.append(f"One-time startup stock for all placements (not a steady import): {_items(seeds)}")
     capped = result.max_stations is not None or result.pizza is not None or result.polar is not None
-    if capped or result.warpers != "none" or seeds or (special and result.station != "none"):
+    charging_hub = result.charging_mw and result.station in ('ils', 'pls')
+    if capped or result.warpers != "none" or seeds or charging_hub or (special and result.station != 'none'):
         from . import station_flow
 
         lines.extend(station_flow.lines(result))
@@ -565,6 +573,8 @@ def report(result: Result, combined: bool = False) -> str:
             else:
                 tag = "sail mode" if sail else "research mode" if sci is not None else f"recipe {recipe.id}"
                 unit_label = " conversions/min" if m.fractionation else "/min" if sci or sail else " cycles/min"
+                if recipe.kind == 'exchanger':
+                    tag, unit_label = 'Charge mode', ' cells/min'
                 sorter_name = 'no sorters' if m.fractionation and not m.row.counts.get(m.sorter.id) else ITEMS[m.sorter.id]
                 transport = f"{ITEMS[m.belt.id]}, {sorter_name}"
                 lines.extend([
@@ -605,6 +615,9 @@ def report(result: Result, combined: bool = False) -> str:
                 loops = m.array_lines if f.loop == 'shared' else m.count
                 lines.append(f"   {f.loop.capitalize()} Hydrogen loops: {loops} per stamp, "
                              f"{m.count // loops} Fractionator(s) per loop. Fresh Hydrogen replaces conversions only.")
+        elif m.stage.recipe.kind == 'exchanger':
+            lines.append(f'   {m.array_lines} charging line(s) per stamp. Supply empty Accumulators and '
+                         'keep the full-cell returns clear.')
         elif m.array_lines and result.station == 'box':
             item, = m.stage.inputs
             feeds = sum(b.item == 2107 and b.filter_id == item and b.params[1] == 2 for b in m.row.buildings)
@@ -638,6 +651,8 @@ def report(result: Result, combined: bool = False) -> str:
             f = m.fractionation
             lines.append(f"   Stacks: fresh Hydrogen {f.inlet_stack}, loop target {f.loop_stack}, "
                          f"Deuterium collection {f.output_stack}.")
+        elif m.stage.recipe.kind == 'exchanger':
+            lines.append(f'   Belt limits: input stacks {incoming}, output stacks 1 (direct exchanger ports).')
         elif sci or sail:
             lines.append(f"   Belt limits: input stacks {incoming} items (no outputs)")
         elif ph is not None:
@@ -696,7 +711,8 @@ def report(result: Result, combined: bool = False) -> str:
     chargers = ((2103, "PLS"), (2104, "ILS"), (2107, "distributor"))
     limits = [f"{label} {MAX_CHARGE_MW[item]} MW" for item, label in chargers if counts[item]]
     if limits:
-        lines.append(f"Charging limits per building: {', '.join(limits)}. "
+        label = 'Logistics charging limits' if result.charging_mw else 'Charging limits'
+        lines.append(f"{label} per building: {', '.join(limits)}. "
                      "Actual draw varies and is excluded from the kW total.")
     sources = {s.spray.delivery for s in result.plan.stages if s.spray_rate}
     if "box" in sources:
@@ -715,6 +731,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     try:
+        if args.charge_power is not None and (args.science or args.list or args.export_research or args.sail):
+            parser.error('--charge-power requires an active Accumulator charging stage')
         if args.fractionator_loop != 'auto' and (args.science or args.list or args.export_research or args.sail):
             parser.error('--fractionator-loop requires a production graph with Deuterium')
         if args.orbit is not None and not args.sail:
@@ -798,6 +816,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 search=args.search, search_budget=args.search_budget, compact=args.compact,
                 latitude=args.latitude, pizza=args.pizza, slices=args.slices, hemisphere=args.hemisphere,
                 lenses=args.lenses, polar=args.polar, fractionator_loop=args.fractionator_loop,
+                charge_power=args.charge_power,
             )
             if args.startup and not result.seeds:
                 parser.error("--startup requires a running feedback recipe selected with --recipe")

@@ -139,7 +139,7 @@ def _hubs(index, module, product, upgrades, feed_items=(), feeds=None):
     pickups = defaultdict(set)
     split_in, split_out = defaultdict(list), defaultdict(list)
     receiver_in, receiver_out = set(), set()
-    fractionator_out = set()
+    charger_out, fractionator_out = set(), set()
     belt_sorters = []
     for i, b in enumerate(bs):
         if i in belts:
@@ -151,6 +151,8 @@ def _hubs(index, module, product, upgrades, feed_items=(), feeds=None):
                 split_out[b.input].append(i)
             elif b.input >= 0 and _photon_receiver(bs[b.input]):
                 receiver_out.add(i)
+            elif b.input >= 0 and bs[b.input].item == 2209 and bs[b.input].params == (1,):
+                charger_out.add(i)
             elif b.input >= 0 and bs[b.input].item == 2314 and b.input_from_slot == 0:
                 # Only port zero produces Deuterium. The two side ports
                 # circulate Hydrogen and never count toward station returns.
@@ -238,10 +240,10 @@ def _hubs(index, module, product, upgrades, feed_items=(), feeds=None):
                         and all(bs[s.input].recipe == module.stage.recipe.id for s in producers)):
                     role = "product"
                     capacity = 60 * stack * min(MACHINES[bs[j].item].speed for j in path)
-            elif any(j in receiver_out for j in path):
-                item = 1208
-                stack = 1  # Ray Receiver port 0 emits unstacked Critical Photons
-                if product == 1208 and (1208, "supply") in storage and params[192 + 4 * slot] == 2:
+            elif not receiver_out.isdisjoint(path) or not charger_out.isdisjoint(path):
+                item = 1208 if not receiver_out.isdisjoint(path) else 2207
+                stack = 1  # Direct port taps do not have a piling arm.
+                if product == item and (item, "supply") in storage and params[192 + 4 * slot] == 2:
                     role = "product"
                     capacity = 60 * min(MACHINES[bs[j].item].speed for j in path)
             elif item == 1121 and module.fractionation is not None:

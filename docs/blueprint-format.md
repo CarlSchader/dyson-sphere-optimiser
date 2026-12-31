@@ -48,6 +48,16 @@ Modules exchange cargo via stations or logistics bots; a shared module may
 also transfer items internally via belts or sorters. Connect each module's
 power network to your grid; combining does not build inter-module power lines.
 
+## Energy Exchangers
+
+[Accumulator charging](charging.md) uses the native Charge parameter, not
+crafting recipe 77. The exchanger itself acts as a power node; an intake
+sorter connects two belts, and the opposite port discharges onto a shared
+full-cell collector. The output is rated unstacked. The 11.7 m upper
+housing sets the minimum pitch, while the narrower 7.8 m ground body
+allows belts to run closer. The charger uses surplus power independently
+of the logistics charging limits above.
+
 ## Box logistics
 
 ```sh
