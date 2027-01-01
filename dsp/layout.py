@@ -160,7 +160,7 @@ def _box_lanes(lanes: list[_Lane]) -> list[_Lane]:
 
 @lru_cache(maxsize=512)
 def _geometry(kind: str, lanes: int, station: str, count: int, coated: bool = False,
-              coat_ends: bool = False) -> _Geometry:
+              coat_ends: bool = False, tight_box: bool = False) -> _Geometry:
     frame = _FRAMES[kind]
     pitch = frame.west + frame.east
     # Wider machines need a third cell to reach the innermost belt.
@@ -172,7 +172,12 @@ def _geometry(kind: str, lanes: int, station: str, count: int, coated: bool = Fa
     # Leave five straight cargo cells per coater before the first sorter.
     # In station builds the extra headroom also clears the station bends.
     approach = 14 if coated else 6
-    start = frame.west + extra + (7 if coated else 0)
+    # A closed box row can put the first contact at x=5, just past the
+    # coater. End-unloading labs require a different approach at each end.
+    if tight_box and (station != 'box' or extra):
+        raise ValueError('short box approaches require side-loading box rows')
+    lead_in = 4 if tight_box else 7
+    start = frame.west + extra + (lead_in if coated else 0)
     if station in _STATION_ID:
         stations = (5,)
         start = stations[0] + approach + frame.west
@@ -237,6 +242,11 @@ def _geometry(kind: str, lanes: int, station: str, count: int, coated: bool = Fa
             tracks.append(_lab_output(i, x, y, end, stations, coat_ends))
     if station == 'box':
         tracks = _box_lanes(tracks)
+        if tight_box:
+            # No east connection: keep one belt node beyond the last sorter
+            # contact for its signed cargo offset, not an entire machine margin.
+            tracks = [lane._replace(run=range(lane.run.start, round(machines[-1] + lane.dx) + 2))
+                      for lane in tracks]
         if coated:
             towers.insert(0, 0)  # bridge the coater approach to the box bank
     # Move power off the centre line when end belts run through those gaps.
@@ -272,7 +282,7 @@ def _bus_x(shape: _Geometry, end: int) -> int:
     return shape.stations[end] + (-_BUS_OFFSET if end else _BUS_OFFSET)
 
 
-def _supply(shape, recipe, items, station, belt, sorter, spray, upgrades, splitter_boxes):
+def _supply(shape, recipe, items, station, belt, sorter, spray, upgrades, splitter_boxes, *, east_box=False):
     # Both cargo directions use the same transverse supply. If only the
     # eastern bank needs coating, keep the western descent of the U intact.
     buses = []
@@ -289,7 +299,7 @@ def _supply(shape, recipe, items, station, belt, sorter, spray, upgrades, splitt
     source = delivery(spray, belt, sorter, station=station, stations=shape.stations,
                       reuse=reuse, buses=tuple(buses), towers=shape.towers, width=shape.width,
                       upgrades=upgrades, cargo_top=max(lane.y for lane in shape.lanes if not lane.station),
-                      splitter_boxes=splitter_boxes)
+                      splitter_boxes=splitter_boxes, east_box=east_box)
     return source, reuse
 
 
@@ -337,7 +347,8 @@ class _Design(NamedTuple):
     limits: Limits
 
 
-def _plan(recipe, machine, belt, sorter, station, count, spray, upgrades, lab_layers, splitter_boxes) -> _Design:
+def _plan(recipe, machine, belt, sorter, station, count, spray, upgrades, lab_layers, splitter_boxes,
+          box_fit=None) -> _Design:
     if type(count) is not int or not 1 <= count <= MAX_COUNT:
         raise ValueError(f"row size must be between 1 and {MAX_COUNT}")
     if station not in ("none", "box") and station not in _STATION_ID:
@@ -365,7 +376,7 @@ def _plan(recipe, machine, belt, sorter, station, count, spray, upgrades, lab_la
     coated = spray is not None and spray.needs_supply(recipe)
     coat_ends = (end_outputs and station in ('none', 'box') and coated
                  and spray.coats(recipe, next(iter(recipe.outputs))))
-    shape = _geometry(recipe.kind, len(amounts), station, count, coated, coat_ends)
+    shape = _geometry(recipe.kind, len(amounts), station, count, coated, coat_ends, box_fit is not None)
     items, per_base, shared = transport(
         tuple(recipe.inputs.items()), tuple((i, amounts[i]) for i in recipe.outputs),
         tuple(lane.reach for lane in shape.lanes), end_outputs,
@@ -379,7 +390,8 @@ def _plan(recipe, machine, belt, sorter, station, count, spray, upgrades, lab_la
     source, reuse = None, False
     output_coaters = 0
     if coated:
-        source, reuse = _supply(shape, recipe, items, station, belt, sorter, spray, upgrades, splitter_boxes)
+        source, reuse = _supply(shape, recipe, items, station, belt, sorter, spray, upgrades,
+                                splitter_boxes, east_box=box_fit == 'side')
         shared = min(shared, source.max_rate / spray.per_cycle(recipe))
         painted = [item for item in items if spray.coats(recipe, item)]
         counts[2313] = len(painted)
@@ -429,10 +441,11 @@ def lab_options(
         yield layers, replace(design.score, capacity=rate, counts=bill)
 
 
-def _belt(buildings, belt, sorter, lane, item, demand, *, splitter_boxes=False):
+def _belt(buildings, belt, sorter, lane, item, demand, *, splitter_boxes=False, tail=()):
     """Emit a cargo line and index its straight section for the sorters."""
     path = list(lane.lead)
     path.extend((x, lane.y, 0) for x in lane.run)
+    path.extend(tail)
     if lane.lead and not demand:
         path.reverse()
     hub, port = (lane.station if lane.lead else -1), lane.port
@@ -490,10 +503,13 @@ def _finish_row(score, buildings, ports, source, left, bottom):
 
 def row(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
         station: str, count: int, *, spray: Spray | None = None, upgrades: Upgrades = Upgrades(),
-        lab_layers: tuple[int, ...] | None = None, splitter_boxes: bool = False) -> Row:
+        lab_layers: tuple[int, ...] | None = None, splitter_boxes: bool = False,
+        box_fit: str | None = None) -> Row:
     """Materialize a row. Each optional lab height includes the ground lab."""
+    if box_fit not in (None, 'short', 'side'):
+        raise ValueError('invalid box approach')
     score, shape, items, source, reuse, _ = _plan(
-        recipe, machine, belt, sorter, station, count, spray, upgrades, lab_layers, splitter_boxes,
+        recipe, machine, belt, sorter, station, count, spray, upgrades, lab_layers, splitter_boxes, box_fit,
     )
     left, bottom, _, _ = _bounds(shape, source)
     buildings = []

@@ -24,8 +24,16 @@ python -m dsp 'Circuit Board' --rate 120 > circuit.txt 2> report.txt
 # Build from raw ores instead of importing ingots (25 buildings)
 python -m dsp 'Circuit Board' --rate 120 --inputs raw
 
-# Request ingredients by bot and collect products in supply boxes (no ILS/PLS)
-python -m dsp Processor --rate 120 --station box --proliferator 3
+# One PLS for the two ores, spray and boards; move coated ingots by belt
+python -m dsp 'Circuit Board' --inputs raw --rate 120 --station pls --max-stations 1 \
+  --proliferator 3 --intermediates belt
+
+# Request external ingredients by bot, belt intermediates and supply finished products
+python -m dsp Processor --rate 120 --station box --inputs raw --proliferator 3 --combine
+
+# One ore requester and one input coater for both rows of Arc Smelters
+python -m dsp 'Iron Ingot' --rate 360 --station box --optimize footprint --dense \
+  --proliferator 3 --cap belt1 --cap sorter1 --cap 'Arc Smelter'
 
 # 29 Arc Smelters in two rows sharing a single Mk.II Steel belt
 python -m dsp Steel --rate 720 --station box --optimize footprint --dense \
@@ -156,11 +164,12 @@ Run `python -m dsp --help` for all options, or `--list items|recipes|equipment|t
 | `--max-stations N`, `--budget N` | Limit total logistics stations or total buildings across the whole factory. |
 | `--charge-power MW` | Limit the grid surplus available to [charge Accumulators](docs/charging.md), including in upstream stages. |
 | `--station MODE` | Production logistics: `auto` (ILS, PLS or exposed belts), `ils`, `pls`, [`box`](docs/blueprint-format.md#box-logistics), or `none` (exposed belts). |
+| `--intermediates MODE`, `--intermediaries MODE` | [Transport between recipes](docs/intermediates.md): prefer local links (`auto`), require `belt` or `box`, or use the original layouts (`native`). `--station` still controls external cargo. |
 | `--no-icarus` | Disable two-way Icarus delivery on all boxes, including spray and warper boxes. Box-to-box logistics stay enabled. |
 | `--warpers MODE` | ILS Space Warper supply (`none`, `auto`, `ils`, `belt`, `box`). |
 | `--proliferator 0..3` | Spray belts with Proliferator Mk.I–III (`--spray-target`, `--spray-delivery`, `--self-spray`). |
 | `--spray-mode MODE` | Use extra products wherever supported and speedup otherwise (`prefer-extra`, default). `auto` compares both; `extra` or `speed` forces one. |
-| `--compact`, `--dense` | Fold parallel station arrays toward a square or less empty ground. |
+| `--compact`, `--dense` | Tighten arrays and [combined box factories](docs/compact.md#combined-box-factories). Favor a square with `--compact` or less unused area with `--dense`. |
 | `--latitude DEG`, `--pizza`, `--polar` | Build for a specific latitude, a repeatable wedge (`--slices`), or polar receiver or ejector rings (`--hemisphere`). |
 | `--sail`, `--orbit ID` | Launch Solar Sails instead of manufacturing them. Target a swarm orbit (1–20) or use `auto`. |
 | `--science`, `--matrix LIST` | Generate research-mode labs (`--research-speed`, `--hashes-per-matrix`). |
@@ -180,7 +189,7 @@ print(factory.rate, factory.buildings, factory.power_kw)
 print(factory.combined_blueprint())
 ```
 
-`generate(...)` accepts the same options as the CLI (`optimize`, `max_stations`, `proliferator`, `warpers`, `compact`, `latitude`, `pizza`, etc.). For research-mode labs, use `dsp.generate_science(...)`; for EM-Rail Ejector sites, use `dsp.generate_sail(600, orbit=3)`. Invalid or impossible requests raise `ValueError`.
+`generate(...)` accepts the same options as the CLI (`optimize`, `intermediates`, `max_stations`, `proliferator`, `warpers`, `compact`, `latitude`, `pizza`, etc.). For research-mode labs, use `dsp.generate_science(...)`; for EM-Rail Ejector sites, use `dsp.generate_sail(600, orbit=3)`. Invalid or impossible requests raise `ValueError`.
 
 ## Documentation
 

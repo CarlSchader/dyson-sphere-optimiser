@@ -1,4 +1,4 @@
-"""Optional second pass over *selected* station arrays, never their rates.
+"""Optional second pass over *selected* arrays and box rows, never their rates.
 
 Use the actual codec selection, not the repeat pitch, as the tight rectangle.
 The ground raster measures use of cells, not clearance for future placement.
@@ -142,10 +142,29 @@ def _score(shape: Shape, before: Shape, extra: int, dense: bool) -> int:
     return unused if dense else unused + shape.imbalance ** 2 + max(0, extra)
 
 
+def _box_rows(result: Result, module: Module):
+    """Shorten closed rows without changing sockets, lanes, or depot roles."""
+    from .layout import row
+
+    stage = module.stage
+    spray = stage.spray
+    sideways = spray and spray.delivery == 'box' and not spray.self_spray and stage.spray_rate
+    for approach in ('short', 'side') if sideways else ('short',):
+        try:
+            yield row(stage.recipe, module.machine, module.belt, module.sorter, 'box',
+                      len(module.lab_layers) or module.count, spray=spray, upgrades=result.research.upgrades,
+                      lab_layers=module.lab_layers or None, splitter_boxes=2020 in module.row.counts,
+                      box_fit=approach)
+        except ValueError:
+            continue  # In particular, a sideways spray source needs power.
+
+
 def _options(result: Result, module: Module, array, dense: bool):
     before = measure(module.row)
     options = [_Option(module, before, _score(before, before, 0, dense))]
-    if array is None:
+    box_row = (result.station == 'box' and module.design == 'row' and module.stage.recipe.id != 0
+               and not module.row.ports and len(module.stage.inputs) < 6)
+    if array is None and not box_row:
         return options, 0, "not a parallel array"
 
     from .compact_arrays import COLLIDER_MAX_HEIGHT, candidates
@@ -156,7 +175,8 @@ def _options(result: Result, module: Module, array, dense: bool):
     tested = 0
     roles = _roles(result, module)
     try:
-        variants = (array.compact_rows() if hasattr(array, "compact_rows") else
+        variants = (_box_rows(result, module) if box_row else
+                    array.compact_rows() if hasattr(array, "compact_rows") else
                     candidates(array, warpers=array.warpers, upgrades=result.research.upgrades,
                                allow_tall=tall_allowed))
         for row in variants:
@@ -167,12 +187,14 @@ def _options(result: Result, module: Module, array, dense: bool):
                 # Beyond the normal equatorial strip, merely asking the user
                 # to paste near the equator is not a clearance certificate.
                 center = latitude(0)
-            if center is not None:
-                from .lat_layout import fit_centered
+            if center is not None or box_row:
+                from .lat_layout import check_equatorial, fit_centered
 
-                original = row
                 try:
-                    row = fit_centered(original, center)
+                    if center is None:
+                        check_equatorial(row)
+                    else:
+                        original, row = row, fit_centered(row, center)
                 except ValueError:
                     continue  # Never replace a viable stamp with an invalid fold.
             if row.capacity < module.row.capacity or not (0 < row.width <= MAX_WIDTH and 0 < row.height <= max_height):
@@ -235,14 +257,14 @@ def _choose(groups, budget):
 
 
 def refine(result: Result, solution: Choice, budget: int | None, *, dense: bool = False) -> Result:
-    """Refine only the selected arrays; production rates and order stay fixed."""
+    """Refine selected stamps; production rates and order stay fixed."""
     arrays = {t.recipe_ids[-1]: t.array for t, _ in solution.runs if t.array is not None}
     trials = [_options(result, m, arrays.get(m.stage.recipe.id), dense) for m in result.modules]
     winners = _choose([options for options, _, _ in trials], budget)
     comparisons = []
     for winner, (options, tested, fallback) in zip(winners, trials, strict=True):
         if winner is not options[0]:
-            reason = "folded"
+            reason = 'tightened' if result.station == 'box' else 'folded'
         else:
             reason = "building budget" if len(options) > 1 else fallback
         comparisons.append(Compaction(options[0].shape, winner.shape, tested, reason,

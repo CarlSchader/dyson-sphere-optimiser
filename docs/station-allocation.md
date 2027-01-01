@@ -22,6 +22,17 @@ For example, at −60° the [dense Titanium Alloy example](warpers.md#automatic-
 
 With **no station cap**, `--optimize throughput --warpers auto` can also compare a spray requester when a full ILS would otherwise need a manual warper inlet. It does not add a loose spray belt to that search. For these competing automatic feeds, equally automated plans prefer spray reuse, then a spray requester, then a dedicated spray station. Remaining ties favor fewer buildings. Explicit spray choices skip the spray preference. A fixed target rate still uses its selected objective (buildings, footprint or power) rather than the throughput service order.
 
+## Connected production chains
+
+`--intermediates belt` and `--intermediates box` can fit several recipes behind a single station without reserving ports or storage for every intermediate. The [chain router](intermediates.md) sizes complete stamps separately from the independent-module allocator below. It checks each physical hub, including spray-only stations, tank ports and repeated copies. For example, the following PLS uses four slots: Iron Ore, Copper Ore, Proliferator Mk.III and Circuit Board. Both ingots stay inside the stamp.
+
+```sh
+python -m dsp 'Circuit Board' --inputs raw --rate 120 --proliferator 3 \
+  --station pls --max-stations 1 --intermediates belt
+```
+
+Default joint search can also try this route when the independent layouts exceed the station cap. It does not lower the selected throughput for local links. Use `--intermediates native` to restrict the search to the original station and direct-sorter layouts.
+
 ## What is optimized exactly?
 
 The graph search supplies a finite set of balanced recipe/mode plans and physical stamps. For a **given plan and its stamp families**, the allocator considers every non-overlapping grouping offered by the layout search. A supplier hidden inside a shared module must be exclusive to its parent. This makes the mergeable edges a forest. A choice of module variant for a group can be repeated any positive integer number of times; a different group can choose a different variant, including a different service source. A block uses **one variant** across its repetitions, not a mix of small and large stamps that make the same recipe. Zero-station production is not an alternative in station-capped mode. These limits matter: the result is not a proof of optimality over arbitrary blueprints, mixed variants or all game recipes.

@@ -39,14 +39,21 @@ standby draw, not the variable charging load. Keep logistics drones, vessels
 and bots in your inventory and supply power and warpers as needed.
 Surplus must be consumed or removed to prevent production from backing up.
 
-`--combine` uses the row's safe repeat dimensions, not just the occupied
-coordinates. It places whole station or box rows on shelves, widest first, rebases
-links and translates both sorter ends. The conservative cap is 480 by 84 grid
-cells, **centered on the equator, rows running east–west**. If packing or your
-Mass Construction limit prevents one paste, use the individual blueprints.
-Modules exchange cargo via stations or logistics bots; a shared module may
-also transfer items internally via belts or sorters. Connect each module's
-power network to your grid; combining does not build inter-module power lines.
+`--combine` normally puts whole rows on shelves, reserving their safe repeat
+pitches. With `--optimize footprint`, `--compact` or `--dense`, closed box
+factories can also [nest the actual shapes of the modules](compact.md#combined-box-factories).
+Station exclusion zones and open service inlets keep their original spacing.
+Both packers rebase links and transform both sorter ends. The conservative cap
+is 480 by 84 grid cells, **centered on the equator, in the exported orientation**.
+If packing or your Mass Construction limit prevents one paste, use the
+individual blueprints.
+[Internal routing](intermediates.md) happens before packing. A station-fed
+chain can use one or more hubs just for imports, surplus, final output and
+services. A coated intermediate passes through the original cargo lane,
+not station storage. Splitters can branch or merge cargo of the same type;
+elevated crossings use separate belt nodes at half-height increments.
+`--combine` does not create more links between modules. Connect each bank
+to your power grid.
 
 ## Energy Exchangers
 
@@ -71,7 +78,9 @@ only selects the coater supply. `--station auto` still chooses an ILS, PLS
 or exposed belts. Box mode requires Depot Mk.I and Logistics Distributor
 research, not either type of station.
 
-Each cargo belt gets a filtered Depot Mk.I and a Logistics Distributor.
+External cargo uses filtered Depot Mk.I boxes with Logistics Distributors.
+Compatible ingredient lanes in one stamp can share a requester; the number
+of boxes need not equal the number of rows.
 **Request boxes use 4 slots** (including proliferator and warper requesters),
 and **supply boxes use 10 slots**. This sets the depot's automation limit,
 not an item count. All 30 slots retain the item filter if you raise the limit.
@@ -86,8 +95,10 @@ not an item count. All 30 slots retain the item filter if you raise the limit.
   labs consume matrices and have no product boxes.
 
 The Processor example requests Circuit Boards, Microcrystalline Components
-and Proliferator Mk.III and supplies Processors. For expanded chains the
-upstream boxes supply downstream requesters by bot, even with `--combine`.
+and Proliferator Mk.III and supplies Processors. For expanded chains,
+[intermediate routing](intermediates.md) prefers belted connections within a stamp.
+Use `--intermediates belt` to require them or `--intermediates box` to keep
+all upstream supply boxes and downstream requesters, even with `--combine`.
 Place matching distributors in range on the same planet, bring bots for
 auto-replenishment, and drain each output so full boxes do not block the row.
 Each distributor uses the 9 MW charging limit.
@@ -102,14 +113,22 @@ its demand/supply role (word 1), item filter and bot refill setting are unchange
 
 ### Box transfers
 
+A [paired smelter bank](arrays.md#paired-box-fed-smelters) can use one
+continuous input belt and one input coater for both rows. In a connected
+factory, separate recipes using the same ingredient may instead draw from
+one depot on separate cardinal ports. Each port has its own extractor arm
+or its own belt socket on the supporting splitter. Each branch retains the
+coaters required by its recipe. Sharing never combines canister service
+with ingredient demand, or suppliers with requesters.
+
 The report shows **Box transfers** for each row. With Mk.I–III sorters and
 Splitter research, the optimizer compares two layouts, including any
 proliferator box. The selected objective and limits determine the winner.
 
-- **Sorter:** one filtered, one-grid arm per depot. A single arm must handle
-  the full belt's demand or production, including any bonus products.
+- **Sorter:** one filtered, one-grid arm per belt. Each arm must handle
+  its belt's demand or production, including any bonus products.
 - **Splitter:** the depot sits on a [Splitter](https://dsp-wiki.com/Splitter)
-  with a single belt port. The distributor sits on the depot. The belt
+  with a dedicated socket per belt. The distributor sits on the depot. Each belt
   connects directly to the splitter, trading two extra belt nodes per box
   for an unpowered connection and full unstacked belt speed. The machine
   sorters and any self-spray return arm still apply.
@@ -123,8 +142,9 @@ are not simulated.
 
 Box mode supports `--latitude`, `--combine`, and throughput with `--budget`
 or `--supply`. Single-input smelters can use [opposing rows with a shared
-output belt](arrays.md#paired-box-fed-smelters). Other recipes use separate
-rows, not shared direct transfers or folded station arrays. Boxes do not
+output belt](arrays.md#paired-box-fed-smelters). The optimizer can join these
+and other production rows with cargo belts, independently of the station
+layout search for direct machine-to-machine sorters. Boxes do not
 count as stations. Do not use `--max-stations`,
 explicit warper feeds, `--pizza`, `--polar`, `--sail`, Ray Receivers or
 seeded refinery loops with this mode.
@@ -251,13 +271,15 @@ local coating, the stamp also omits the spray source and self-feed loop.
 Coater power follows the **cargo** stack at that position: station-fed inputs
 can have different stack heights from machine outputs.
 
-For `--station none` rows, follow the reported labels: outputs being
-coated return to the west, while plain outputs normally run east. When two
+For `--station none`, follow the reported labels. Routed chains bring manual
+cargo ends to the north edge of the belt crossings. In individual rows,
+outputs being coated return to the west, while plain outputs normally run east. When two
 Universe Matrix towers unload through opposite ends, each returning belt
 gets its own product coater if requested. Delivery of proliferator is external
 even when the production plan starts from raw materials:
 
-- **ILS or PLS:** if the west production hub has room and is the requested
+- **ILS or PLS:** a routed chain can share a storage slot across multiple
+  coater feed ports. For individual rows, if the west production hub has room and is the requested
   kind, it supplies proliferator through its north-west port. Otherwise a
   separate station requests it and uses its east port. Provide transport as
   for ordinary inputs. Combined stamps allow different auxiliary and production

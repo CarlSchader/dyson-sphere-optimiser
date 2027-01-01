@@ -95,7 +95,7 @@ class FractionationTests(unittest.TestCase):
         self.assertEqual(rods.plan.imports[1120], 120)
         self.assertFalse(rods.stations)
         result = generate(1121, 72, inputs=2, recipes={1120: 32}, fractionator_loop='shared',
-                          spray_recipes=[32], proliferator=3, spray_target='outputs')
+                          spray_recipes=[32], proliferator=3, spray_target='outputs', intermediates='native')
         m = result.modules[-1]
         self.assertEqual((m.stage.spray.mode, m.fractionation.probability), ('speed', Fraction(1, 50)))
         self.assertNotIn(2313, m.row.counts)

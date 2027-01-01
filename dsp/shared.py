@@ -40,6 +40,7 @@ class Candidate(NamedTuple):
     row: layout.Row  # capacity in final products/min, NOT cycles/min
     power_kw: Fraction
     stages: tuple[Part, ...]
+    belt_items: tuple[int, ...] | None = None  # None denotes the original direct-sorter design
 
 
 def _supported(stage: Stage) -> bool:

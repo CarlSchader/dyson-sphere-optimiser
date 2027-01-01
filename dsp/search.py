@@ -36,6 +36,7 @@ class SearchInfo:
     shared: int = 0
     arrays: int = 0
     refineries: int = 0
+    routed: int = 0
     first_failure: str = ""
     unobserved_caps: tuple[int, ...] = ()
     selected_modes: dict[int, Spray] = field(default_factory=dict, repr=False)

@@ -23,6 +23,26 @@ The default `--search joint` compares these designs with ordinary rows.
 Use `--search rows` to keep the single-row layout.
 
 ```sh
+python -m dsp 'Iron Ingot' --rate 360 --optimize footprint --station box --dense \
+  --proliferator 3 --cap belt1 --cap sorter1 --cap 'Arc Smelter'
+```
+
+This uses **one Iron Ore requester**. One belt serves the first row, turns
+around the far end of the bank and feeds the second row on its way back.
+The ore passes through one coater before any pickup. The two rows share a
+separate, coated output belt. The spray requester fits in the unused input
+position. The 16 × 11 selection contains five Arc Smelters, two coaters and
+three distributors. At 360 ingots/min it needs 288 ore/min, within a single
+Mk.I belt's 360/min limit. The return belt, not the ore feed, is full.
+
+Sharing depends on the recipe, pile height, depot connection and equipment,
+not the product name. For example, with the same caps, one Stone belt can
+serve 225 Glass/min but not 226. A splitter under a depot releases unstacked
+cargo; with a sorter-fed depot the extractor's rate and pile limit apply as
+well. A through belt does not itself require Splitter research. The search
+retains independent feeds when they serve more machines or score better.
+
+```sh
 python -m dsp Steel --rate 720 --optimize footprint --station box --dense \
   --proliferator 3 --spray-mode extra --spray-delivery box \
   --cap belt2 --cap sorter2 --cap 'Arc Smelter'
@@ -35,14 +55,16 @@ onto a different belt cell. The machines could make 725 Steel/min with
 Mk.III extra products, but the unstacked Mk.II output belt caps the design
 at **720/min**. Empty the Steel supply box fast enough to keep it moving.
 
-Each row takes Iron Ingots from its own outside belt. At 600 Steel/min,
-two feeds suffice for twelve smelters each. At 720/min the array needs
+With the above caps, one shared feed can make up to 300 Steel/min.
+At 600 Steel/min, two feeds suffice for twelve smelters each. At 720/min the array needs
 1,728 ingots/min, more than two unstacked belts can carry. Each outside
 lane is then split into two separate runs supplied from opposite ends.
 The four requesters serve groups of 8, 7, 7 and 7 smelters; the runs stop
 at their final pickup, without crossing or merging. Only the centre return
 serves both rows. One additional box supplies 40.8 Mk.III proliferator/min
-to the four input coaters and the output coater.
+to the four input coaters and the output coater. Replacing the sorter cap
+with `--use 'Pile Sorter'` at full research lets **one** piled Mk.II feed
+supply all 29 machines and reduces the five coaters to two.
 
 The search tries up to 40 machines per bank, costs each [depot connection](blueprint-format.md#box-transfers)
 and checks the individual feed limits before applying the common output and

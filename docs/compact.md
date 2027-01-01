@@ -6,9 +6,9 @@ and building budgets. Only then does it try other physical routes for each
 selected [parallel array](arrays.md) or [seeded refinery loop](refinery.md).
 The original stamp is always a candidate.
 Neither option is needed to get the full production rate.
-[Box-fed smelter pairs](arrays.md#paired-box-fed-smelters) can also shorten
-their coater approaches and turn the box feed sideways, without changing
-the number of smelters or moving cargo between belts.
+[Box-fed smelter pairs](arrays.md#paired-box-fed-smelters) and ordinary
+closed box rows can also shorten their belts and turn the spray feed
+sideways. `--combine` can then [fit those rows around each other](#combined-box-factories).
 
 ```sh
 python -m dsp 1126 --optimize throughput --station ils --max-stations 1 \
@@ -228,12 +228,50 @@ ordinary input/output routes, distinct from [seeded refinery loops](refinery.md)
   can tighten machine and lane spacing while retaining a fresh top-up before
   every machine and the same circulation paths. Opposed banks keep both
   collectors, the elevated distribution belt and each priority return when
-  shortening the approach and reducing column pitch. Conventional rows and direct-transfer
-  groups keep their original layouts. A service conflict, facility or
+  shortening the approach and reducing column pitch. Conventional station
+  rows and direct-transfer groups keep their original layouts. A service conflict, facility or
   building limit, or no qualifying improvement can also leave a stamp unchanged.
   Ordinary replacements must fit within 480 by 84 cells. Only individually
   checked collider folds can use a taller repeat pitch (up to 120 rows),
   as described above. The normal multi-module packing limit stays unchanged.
+
+## Combined box factories
+
+```sh
+python -m dsp 'Space Warper' --recipe 'Space Warper=79' --rate 60 --inputs 4 \
+  --station box --intermediates box --optimize footprint --proliferator 3 --spray-mode extra \
+  --cap belt3 --cap 'Pile Sorter' --cap assembler2 --cap 'Arc Smelter' \
+  --cap 'Chemical Plant' --warpers auto --dense --combine
+```
+
+This example pins `--intermediates box` to show packing of independent rows.
+Omit it to [connect the seven intermediate products by belt](intermediates.md).
+The eight-stage box-only factory uses **464 buildings**, with a single
+Graphite requester for the Diamond smelters. The `--dense` selection is
+**25 × 43** cells. Replace `--dense` with `--compact` for a more square
+**36 × 32** selection at the same 60 Space Warpers/min. The modules still
+exchange cargo by bot; their belts never connect to one another.
+
+- Within ordinary side-loading box rows, the compact pass tries a shorter
+  approach to the first sorter and leaves just one belt node beyond the last
+  contact. If the spray box can use existing power, its approach can turn
+  sideways instead of adding height. The normal row remains an alternative.
+- Across **closed** box modules, `--combine` with either compact flag or
+  `--optimize footprint` compares the usual padded shelves with several
+  strip widths, placements and quarter-turn orientations. The search reserves
+  building footprints, both ends of sorter arms, raised belts and power-pole
+  spacing, so a neighboring module can occupy a free corner without intruding
+  on the machinery. It checks the combined placement, including the requested
+  latitude. Open service belts and station rows retain shelf spacing.
+- `--dense` and footprint-only packing minimize the exported selection area;
+  `--compact` also penalizes a large width–height difference. This bounded
+  search happens **after** graph selection. Increasing `--search-budget`
+  explores more recipe and spray plans, not more packing positions.
+
+The combined box report gives the actual selection dimensions and area.
+Individual module pitches and Python's `result.footprint` still describe
+separate stamps, not the size of the packed selection. Use the exported
+orientation and check the paste preview on clear ground.
 
 ## How shapes are compared
 

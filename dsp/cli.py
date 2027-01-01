@@ -15,7 +15,8 @@ from .codec import bounds
 from .feedback import feedback
 from .fractionation import LOOP_MODES
 from .optimizer import (
-    DEFAULT_RESEARCH, OBJECTIVES, STARTUPS, STATIONS, WARPERS, Result, generate, generate_science, resolve_research,
+    DEFAULT_RESEARCH, INTERMEDIATES, OBJECTIVES, STARTUPS, STATIONS, WARPERS, Result, generate, generate_science,
+    resolve_research,
 )
 from .photons import LENS_MODES
 from .planet import BANDS, DEGREES_PER_ROW, SUPPORTED_SLICES
@@ -60,6 +61,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--station", choices=STATIONS, default="auto",
                    help="auto prefers ILS, PLS, then none; box requests ingredients and supplies products "
                         "with Logistics Distributors")
+    p.add_argument('--intermediates', '--intermediaries', choices=INTERMEDIATES, default='auto',
+                   help='internal transport: prefer local links (auto), require belts or boxes (belt/box), '
+                        'or keep the original logistics (native). --station controls external cargo')
     p.add_argument('--no-icarus', '--no-icarus-delivery', dest='icarus_delivery', action='store_false',
                    help='disable transfers to and from Icarus on all boxes; keep box-to-box logistics')
     p.add_argument("--warpers", choices=WARPERS, default="none",
@@ -104,9 +108,9 @@ def _parser() -> argparse.ArgumentParser:
                              "choose rows for standard layouts only")
     shape = search.add_mutually_exclusive_group()
     shape.add_argument("--compact", action="store_true",
-                       help="fold selected station arrays toward a square without losing throughput")
+                       help="compact arrays and box rows, favoring a square shape without losing throughput")
     shape.add_argument("--dense", dest="compact", action="store_const", const="dense",
-                       help="prioritize unused ground area over squareness when folding arrays")
+                       help="minimize unused area over squareness, including combined box layouts")
     search.add_argument("--search-budget", type=int, default=DEFAULT_SEARCH_BUDGET, metavar="N",
                         help=f"maximum graph/mode plans to evaluate (default {DEFAULT_SEARCH_BUDGET})")
 
@@ -152,7 +156,7 @@ def _parser() -> argparse.ArgumentParser:
     output.add_argument("--format", choices=("both", "report", "blueprints"), default="both",
                         help="both (default), report only on stderr, or blueprints only on stdout")
     output.add_argument("--combine", action="store_true",
-                        help="pack all station rows into one paste; fails if too large")
+                        help="pack all station or box modules into one paste; fails if too large")
     query = output.add_mutually_exclusive_group()
     query.add_argument("--list", choices=("items", "recipes", "equipment", "techs", "bands"),
                        help="show catalog entries or latitude bands instead of generating blueprints")
@@ -229,6 +233,8 @@ def _search_summary(result: Result) -> list[str]:
     arrays = f", {info.arrays} arrays" if show_arrays else ""
     if info.refineries:
         arrays += f", {info.refineries} feedback layouts"
+    if info.routed:
+        arrays += f", {info.routed} routed chains"
     if result.sail is not None:
         summary_line = f"Solar Sail coating: {'speedup' if modes.get(0) == 'speed' else 'off'}"
     elif result.science is not None:
@@ -446,7 +452,7 @@ def _repeat_instructions(result: Result, combined: bool) -> list[str]:
     return [*lines, note]
 
 
-def report(result: Result, combined: bool = False) -> str:
+def report(result: Result, combined: bool = False, *, packed=None) -> str:
     """Quantities and flows are totals across all stamp repetitions."""
     mode = result.station.upper() if result.station != "none" else "belt-only"
     u = result.research.upgrades
@@ -481,10 +487,34 @@ def report(result: Result, combined: bool = False) -> str:
         ]
     else:
         header = [f"Output: {ITEMS[result.product]} {result.rate}/min | {result.optimize} | {mode}"]
+    footprint = result.footprint
+    routed = any(m.design in ('belt', 'linked-box') for m in result.modules)
+    if combined and (result.station == 'box' or routed):
+        if packed is None:
+            packed = result._packed_buildings()
+        _, _, w, h = bounds(packed)
+        header.append(f'Combined selection: {w} x {h} grid cells. '
+                      f'Separate repeat pitches total {footprint} cells before packing.')
+        footprint = w * h
+    if len(result.plan.stages) > 1:
+        made = {item for stage in result.plan.stages for item in stage.outputs}
+        used = {item for stage in result.plan.stages for item in stage.inputs}
+        linked = {item for m in result.modules for item in m.belt_items}
+        direct = {item for m in result.modules if m.design == 'shared' for s in m.stages[:-1] for item in s.outputs}
+        rest = (made & used) - linked - direct
+        via = 'box' if result.station == 'box' or result.intermediates == 'box' else (
+            'exposed belt ends' if result.station == 'none' else result.station.upper())
+        methods = [f'{len(linked)} item types by belt', f'{len(rest)} by {via}']
+        if direct:
+            methods.append(f'{len(direct)} by direct sorter')
+        header.append(f'Intermediate transport ({result.intermediates}): ' + ', '.join(methods) + '.')
+        if rest:
+            label = 'Intermediate boxes' if via == 'box' else f'Intermediates via {via}'
+            header.append(label + ': ' + ', '.join(ITEMS[i] for i in sorted(rest)))
     if result.charging_mw:
         header.append(f'Accumulator charging: {result.charging_mw} MW of grid surplus at the planned rate '
                       f'({ACCUMULATOR_MJ} MJ per full cell). The kW total includes peak exchanger draw.')
-    if any(m.fractionation for m in result.modules):
+    if any(s.recipe.kind == 'fractionator' for s in result.plan.stages):
         header.append('Fractionation rates are expected averages, not guaranteed production. '
                       'Allow extra Hydrogen for initial loop filling and keep Deuterium outlets clear.')
     lines = [
@@ -494,7 +524,7 @@ def report(result: Result, combined: bool = False) -> str:
         f"Vertical Construction L{u.vertical_construction} (lab height cap {result.max_lab_height})",
         f"External inputs: {_rates(result.plan.imports)}",
         *([] if special else [f"Surplus to remove: {_rates(result.plan.surplus)}"]),
-        f"Total: {result.buildings} buildings, {result.footprint} {area}, "
+        f"Total: {result.buildings} buildings, {footprint} {area}, "
         f"{result.power_kw} kW (active equipment + station/distributor standby)",
         f"Build list: {_items(result.counts)}",
         *_placement(result, combined),
@@ -505,7 +535,7 @@ def report(result: Result, combined: bool = False) -> str:
         lines.append(f"One-time startup stock for all placements (not a steady import): {_items(seeds)}")
     capped = result.max_stations is not None or result.pizza is not None or result.polar is not None
     charging_hub = result.charging_mw and result.station in ('ils', 'pls')
-    if capped or result.warpers != "none" or seeds or charging_hub or (special and result.station != 'none'):
+    if capped or result.warpers != "none" or seeds or charging_hub or routed or (special and result.station != 'none'):
         from . import station_flow
 
         lines.extend(station_flow.lines(result))
@@ -536,11 +566,14 @@ def report(result: Result, combined: bool = False) -> str:
             else:
                 ties = "Remaining" if rank_services else "Equal-throughput"
                 lines.append(f"{ties} ties minimize {cost}.")
+    linked_factory = result.station == 'box' and any(m.belt_items for m in result.modules)
     if result.compaction:
         changed = sum(c.changed for c in result.compaction)
+        action = 'tightened' if result.station == 'box' else 'folded'
+        scope = 'before belt routing' if linked_factory else 'before packing'
         lines.append(f"Compact pass ({result.compaction[0].preference}): "
-                     f"{changed}/{len(result.modules)} module designs folded. "
-                     "Metrics per stamp before packing; rates unchanged.")
+                     f"{changed}/{len(result.compaction)} module designs {action}. "
+                     f"Metrics per stamp {scope}; rates unchanged.")
     if result.pizza is not None:
         lines.append("One paste per slice. Included modules:")
     elif result.polar is not None:
@@ -552,13 +585,20 @@ def report(result: Result, combined: bool = False) -> str:
         if result.pizza is None and result.polar is None:
             pitch += f", {m.row.width} x {m.row.height} grid pitch"
         if m.parts:
-            lines.append(f"{i}. Shared factory: {m.repeat} stamp(s), each {pitch}; "
+            label = ('Belt-connected factory' if m.belt_items else 'Box-connected factory'
+                     if m.design == 'linked-box' else 'Shared factory')
+            lines.append(f"{i}. {label}: {m.repeat} stamp(s), each {pitch}; "
                          f"{ITEMS[m.icon]} capacity {m.row.capacity * m.repeat}/min")
+            if m.belt_items:
+                lines.append('   Internal belts: ' + ', '.join(ITEMS[item] for item in m.belt_items))
             for stage, part in zip(m.stages, m.parts, strict=True):
-                lines.append(f"   {stage.recipe.name} (recipe {stage.recipe.id}): "
+                tag = 'Charge mode' if stage.recipe.kind == 'exchanger' else f'recipe {stage.recipe.id}'
+                lines.append(f"   {stage.recipe.name} ({tag}): "
                              f"{part.count} x {ITEMS[part.machine.id]}, {ITEMS[part.sorter.id]}")
                 lines.append(f"   {_flows(stage, capped)}")
-                if summary := capacity_report.benefit(stage):
+                if stage.recipe.kind == 'exchanger':
+                    lines.append(f'   Charging stores {stage.cycles * ACCUMULATOR_MJ / 60} MW of grid surplus.')
+                elif summary := capacity_report.benefit(stage):
                     lines.append(f"   {summary}")
         else:
             recipe, cycles = m.stage.recipe, m.stage.cycles
@@ -586,8 +626,9 @@ def report(result: Result, combined: bool = False) -> str:
                     f"   {_flows(m.stage, capped)}",
                 ])
                 lines.extend(f"   {line}" for line in capacity_report.lines(m, result))
-        if result.compaction:
-            c = result.compaction[i - 1]
+        if result.compaction and m.design not in ('belt', 'linked-box'):
+            index = result.plan.stages.index(m.stage) if linked_factory else i - 1
+            c = result.compaction[index]
             old, new = c.before, c.after
             lines.append(f"   Compact: {c.reason} ({c.tested} tried); tight selection "
                          f"{old.width} x {old.height} -> {new.width} x {new.height}; "
@@ -617,14 +658,15 @@ def report(result: Result, combined: bool = False) -> str:
                 loops = m.array_lines if f.loop == 'shared' else m.count
                 lines.append(f"   {f.loop.capitalize()} Hydrogen loops: {loops} per stamp, "
                              f"{m.count // loops} Fractionator(s) per loop. Fresh Hydrogen replaces conversions only.")
-        elif m.stage.recipe.kind == 'exchanger':
+        elif m.stage.recipe.kind == 'exchanger' and not m.parts:
             lines.append(f'   {m.array_lines} charging line(s) per stamp. Supply empty Accumulators and '
                          'keep the full-cell returns clear.')
-        elif m.array_lines and result.station == 'box':
+        elif m.array_lines and result.station == 'box' and m.machine.kind == 'smelter':
             item, = m.stage.inputs
             feeds = sum(b.item == 2107 and b.filter_id == item and b.params[1] == 2 for b in m.row.buildings)
-            lines.append(f"   Two opposing smelter rows share one {ITEMS[m.icon]} output belt; "
-                         f"{feeds} independent {ITEMS[item]} feeds per stamp.")
+            supply = (f'one {ITEMS[item]} requester feeds both rows on a single belt' if feeds == 1 else
+                      f'{feeds} independent {ITEMS[item]} feeds per stamp')
+            lines.append(f'   Two opposing smelter rows share one {ITEMS[m.icon]} output belt; {supply}.')
         elif m.array_lines:
             kind_label = "sail feed" if sail else "research" if sci else "photon return" if ph else "production"
             if m.array_lines == 1 and sail:
@@ -638,18 +680,31 @@ def report(result: Result, combined: bool = False) -> str:
                 lines.append(f"   {len(m.lab_layers)} lab {noun} ({heights}); sorters on ground labs only")
             else:
                 lines.append(f"   Lab heights: {', '.join(map(str, m.lab_layers))}; sorters on ground labs only")
-        if result.station == "box":
+        if result.station == 'box' or m.design == 'linked-box':
             on_splitter = any(b.item == 2101 and b.input >= 0 and m.row.buildings[b.input].item == 2020
                               for b in m.row.buildings)
             connection = 'Splitters under depots' if on_splitter else ITEMS[m.sorter.id]
-            lines.append(f"   Box transfers: {connection}")
+            if not m.parts:
+                lines.append(f"   Box transfers: {connection}")
+            else:
+                exits = Counter(b.input for b in m.row.buildings if b.item == m.belt.id or 2011 <= b.item <= 2014)
+                for b in m.row.buildings:
+                    if b.item == 2107 and b.params[1] == 2:
+                        base = m.row.buildings[b.input].input
+                        lanes = exits[base if base >= 0 else b.input]
+                        if lanes > 1:
+                            lines.append(f'   Shared requester: {ITEMS[b.filter_id]} feeds {lanes} cargo belts.')
             for role, label in ((2, 'Request'), (1, 'Supply')):
                 boxes = Counter(b.filter_id for b in m.row.buildings if b.item == 2107 and b.params[1] == role)
                 if boxes:
                     names = (f'{n} × {ITEMS[i]}' if n > 1 else ITEMS[i] for i, n in boxes.items())
                     lines.append(f"   {label} boxes: {', '.join(names)}")
         incoming = u.lane_stack(m.sorter, result.station, True)
-        if m.fractionation:
+        if m.belt_items:
+            lines.append(f'   Connected with {ITEMS[m.belt.id]}; keep each intermediate belt clear.')
+        elif m.design == 'linked-box':
+            lines.append('   Keep intermediate distributors within bot range.')
+        elif m.fractionation:
             f = m.fractionation
             lines.append(f"   Stacks: fresh Hydrogen {f.inlet_stack}, loop target {f.loop_stack}, "
                          f"Deuterium collection {f.output_stack}.")
@@ -666,15 +721,17 @@ def report(result: Result, combined: bool = False) -> str:
         else:
             outgoing = u.lane_stack(m.sorter, result.station, False)
             lines.append(f"   Belt limits: input stacks {incoming}, output stacks {outgoing} items")
-        if not combined and m.row.ports:
+        if (not combined or result.station == 'none') and m.row.ports:
             x, y, _, _ = bounds(m.row.buildings)
             if x or y:
                 lines.append(f"   Ports in tile coordinates; selection SW at tile offset ({x},{y}).")
             lines.extend(f"   {port}" for port in m.row.ports)
-    if combined and any(m.row.ports for m in result.modules):
+    if combined and result.station != 'none' and any(m.row.ports for m in result.modules):
         from .packing import packed_ports
 
-        lines.extend(packed_ports(result.modules, result.research.limit, buildings=result._packed_buildings()))
+        if packed is None:
+            packed = result._packed_buildings()
+        lines.extend(packed_ports(result.modules, result.research.limit, buildings=packed))
     if (result.latitude is None and result.pizza is None and result.polar is None
             and not any(m.fold_center for m in result.modules)):
         if special:
@@ -696,7 +753,10 @@ def report(result: Result, combined: bool = False) -> str:
         lines.append("Ray Receivers draw 0 kW from the power grid and require a Dyson Sphere or swarm "
                      "with continuous line of sight.")
     if result.station == "none":
-        lines.append("Manually route all labeled belt ends, including any exposed intermediates.")
+        if routed:
+            lines.append('Connect the labeled external belt ends. Intermediate transfers are included in each stamp.')
+        else:
+            lines.append("Manually route all labeled belt ends, including any exposed intermediates.")
     elif result.station == "box":
         lines.append("Keep supplying and requesting distributors in bot range on the same planet. "
                      "Rates include box transfer and belt limits, not bot travel or charging.")
@@ -737,6 +797,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     try:
+        if args.intermediates != 'auto' and (args.science or args.list or args.export_research or args.sail):
+            parser.error('--intermediates requires a manufacturing graph')
         if args.charge_power is not None and (args.science or args.list or args.export_research or args.sail):
             parser.error('--charge-power requires an active Accumulator charging stage')
         if args.fractionator_loop != 'auto' and (args.science or args.list or args.export_research or args.sail):
@@ -813,6 +875,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 'Solar Sail' if args.sail else args.product, args.rate,
                 sail_orbit=orbit if args.sail else None, research=research, inputs=depth, station=args.station,
                 startup=args.startup or "manual", icarus_delivery=args.icarus_delivery,
+                intermediates=args.intermediates,
                 optimize=args.optimize, budget=args.budget, max_stations=args.max_stations,
                 warpers=args.warpers, imports=args.imports,
                 supply=_mapping(args.supply, "--supply", str), recipes=_mapping(args.recipe, "--recipe", int),
@@ -828,12 +891,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.startup and not result.seeds:
                 parser.error("--startup requires a running feedback recipe selected with --recipe")
         strings = []
+        packed = None
         if args.combine or args.pizza or args.polar:
-            strings = [result.combined_blueprint()]
+            text, packed = result._combined_export()
+            strings = [text]
         elif args.format != "report":
             strings = [module.blueprint for module in result.modules]
         if args.format != "blueprints":
-            print(report(result, args.combine), file=sys.stderr)
+            print(report(result, args.combine, packed=packed), file=sys.stderr)
         if args.format != "report":
             for text in strings:
                 print(text)

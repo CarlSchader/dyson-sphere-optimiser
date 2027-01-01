@@ -46,6 +46,7 @@ Rate = str | int | float | Fraction
 DEFAULT_RESEARCH = "all"
 OBJECTIVES = ("buildings", "footprint", "power", "throughput")
 STATIONS = ("auto", "ils", "pls", "box", "none")
+INTERMEDIATES = ('auto', 'belt', 'box', 'native')
 STARTUPS = ("manual", "belt", "station")
 
 
@@ -86,7 +87,7 @@ class Module:
     row: layout.Row
     icon: int
     power_kw: int | Fraction  # per stamp
-    design: str  # row, spatial, shared, array, refinery, charger or fractionator
+    design: str  # row, spatial, shared, belt, linked-box, array, refinery, charger or fractionator
     parts: tuple[Part, ...] = ()
     lab_layers: tuple[int, ...] = ()  # height at each horizontal base; count includes every layer
     array_lines: int = 0  # separate production lines sharing the stamp's production hub(s)
@@ -96,6 +97,7 @@ class Module:
     # shelf offset. Keep the pristine geometry in original_row as usual.
     fold_center: planet.Latitude | None = field(default=None, repr=False, compare=False, kw_only=True)
     fractionation: Fractionation | None = field(default=None, kw_only=True)
+    belt_items: tuple[int, ...] = field(default=(), kw_only=True)  # material pools connected within this stamp
 
     @property
     def stage(self) -> Stage:
@@ -141,6 +143,7 @@ class Result:
     polar: Polar | None = None
     sail: Sail | None = None
     icarus_delivery: bool = field(default=True, kw_only=True)
+    intermediates: str = field(default='auto', kw_only=True)
 
     @property
     def hemisphere_rate(self) -> Fraction | None:
@@ -220,6 +223,12 @@ class Result:
     def _packed_buildings(self):
         from .packing import MAX_HEIGHT, MAX_WIDTH, pack
 
+        if self.station == 'none' and len(self.modules) == 1:
+            m, = self.modules
+            if m.design in ('belt', 'linked-box') and m.repeat == 1:
+                # A routed chain already has one set of labeled outside
+                # connections. Don't repack it or project its sockets twice.
+                return m.row.buildings
         if any(m.fold_center is not None for m in self.modules):
             from .compact_arrays import COLLIDER_MAX_HEIGHT
 
@@ -241,7 +250,11 @@ class Result:
                 raise ValueError(f"combined blueprint exceeds Mass Construction limit of {self.research.limit}")
             return row.buildings
 
-        buildings = pack(self._original_modules(), self.research.limit)
+        preference = self.compaction[0].preference if self.compaction else None
+        if not preference and self.optimize == 'footprint':
+            preference = 'dense'
+        buildings = pack(self._original_modules(), self.research.limit,
+                         preference=preference, latitude=self.latitude)
         if self.sail and self.latitude is None:
             _, south, _, height = bounds(buildings)
             sail.check_clearance([(buildings, -south - height // 2, planet.EQUATOR_CELLS)])
@@ -259,7 +272,11 @@ class Result:
         return buildings
 
     def combined_blueprint(self) -> str:
-        """Pack one station factory, or export a multi-area pizza or polar blueprint."""
+        """Pack one factory, or export a multi-area pizza or polar blueprint."""
+        return self._combined_export()[0]
+
+    def _combined_export(self):
+        """Return the wire and its single-area records so the CLI only packs once."""
         label = (self.modules[0].stage.recipe.name
                  if self.science or self.photons or self.sail else ITEMS[self.product])
         if self.pizza is not None:
@@ -267,15 +284,16 @@ class Result:
 
             stamps = [(p.band, p.x, p.y, p.row.buildings) for p in self.placements]
             title = f"{label} 1/{self.pizza.slices} {self.pizza.hemisphere}"
-            return encode_slice(self.pizza, stamps, title, self.product)
+            return encode_slice(self.pizza, stamps, title, self.product), None
         if self.polar is not None:
             from .codec import encode_polar
 
             stamps = [(p.band, p.x, p.y, p.row.buildings) for p in self.placements]
             title = f"{label} {self.polar.hemisphere} polar"
-            return encode_polar(self.polar, stamps, title, self.product)
+            return encode_polar(self.polar, stamps, title, self.product), None
         segments = self.latitude.segments if self.latitude else 200
-        return encode(self._packed_buildings(), label, self.product, segments=segments)
+        buildings = self._packed_buildings()
+        return encode(buildings, label, self.product, segments=segments), buildings
 
 
 def _finish_boxes(result: Result, icarus_delivery: bool) -> Result:
@@ -430,6 +448,9 @@ class _Layouts:
     lenses: str | None = None
     sail_orbit: int | str | None = None
     fractionator_loop: str = "auto"
+    intermediates: str = 'native'
+    product: int | None = None
+    balanced: bool = False
     pizza_cache: object | None = None
     cache: dict[tuple, Family] = field(default_factory=dict)
 
@@ -865,6 +886,7 @@ class _Layouts:
                                     row.width * row.height, power, (recipe.id,), variant, lab_layers=layers,
                                     stations=stations, delivery=source, array=array,
                                     auto_feeds=self._auto_feeds(source, stations, recipe),
+                                    depots=row.counts.get(2101, 0) if self.station == 'box' else 0,
                                     splitter_boxes=(array.request.splitter_boxes if frac else
                                                     self.station == 'box' and 2020 in row.counts),
                                     width=row.width, height=row.height)
@@ -1035,8 +1057,8 @@ class _Layouts:
                     self.cache[key] = self.single(stage)
             if self.cache[key].tiles:
                 groups.append(((i,), stage.cycles, self.cache[key]))
-        # Box routing gives each stage its own physical requesters and
-        # suppliers. Shared direct-transfer layouts have no depot endpoints.
+        # Box banks start with priced depot endpoints. Their belt links are
+        # routed after row selection, separately from slot-to-slot sorters.
         if self.info.method == "joint" and self.station != "box" and len(unit.stages) > 1:
             from . import shared
 
@@ -1052,10 +1074,12 @@ class _Layouts:
 def _select(
     plans: Iterable[Plan], requested: Fraction | None, supplies: dict[int, Fraction],
     budget: int | None, layouts: _Layouts, *, rank_hashes: bool = False, charge_power: Fraction | None = None,
+    price_links: bool = False,
 ) -> tuple[Fraction, Choice, Plan, tuple[Placement, ...]]:
     info = layouts.info
     seen_inputs = set()
-    best = None
+    best = tentative = None
+    link_options = []
     for unit in plans:
         seen_inputs.update(unit.imports)
         cap = min((supplies[i] / needed for i, needed in unit.imports.items() if i in supplies), default=None)
@@ -1077,6 +1101,15 @@ def _select(
                 continue
             power_cap = charge_power / needed
             cap = power_cap if cap is None else min(cap, power_cap)
+        if layouts.intermediates != 'native' and len(unit.stages) > 1:
+            if layouts.sector or layouts.startup != 'manual' or any(s.feedback for s in unit.stages):
+                if layouts.intermediates != 'auto':
+                    info.reject(ValueError('explicit intermediate routing does not support pizza or seeded loops'))
+                    continue
+            else:
+                link_options.append((unit, cap))
+                if layouts.intermediates != 'auto':
+                    continue  # no station or direct-sorter substitution for a forced route
         try:
             groups = layouts.groups(unit, requested if requested is not None else cap)
             if layouts.sector is not None:
@@ -1105,6 +1138,19 @@ def _select(
                 choice = factory.choose(rate, layouts.objective, budget, max_stations=layouts.max_stations)
             except ValueError as exc:
                 info.reject(exc)
+                # A collection of *unlinked* boxes can exceed the budget
+                # even though removing the internal endpoints makes it fit.
+                # Keep a fallback only; the emitted bill must still pass.
+                if price_links and budget is not None and len(unit.stages) > 1:
+                    if requested is None:
+                        rate = min(min(family.rates, key=lambda pair: pair[1])[0] / demand
+                                   for _, demand, family in groups)
+                        if cap is not None:
+                            rate = min(rate, cap)
+                    trial = factory.choose(rate, layouts.objective, None)
+                    key = (-rate, trial)
+                    if tentative is None or key < tentative[0]:
+                        tentative = key, rate, trial, unit, ()
                 continue
         info.feasible += 1
         if rank_hashes:
@@ -1117,6 +1163,20 @@ def _select(
             best = key, rate, choice, unit, tuple(placements)
             info.selected_modes = {s.recipe.id: s.spray for s in unit.stages if s.spray}
 
+    if link_options:
+        from .station_links import select as select_links
+
+        linked = select_links(link_options, best, requested, layouts)
+        if linked:
+            if not best or layouts.intermediates == 'auto' or linked[0] < best[0]:
+                best = linked
+        elif not best and layouts.intermediates != 'auto':
+            detail = f' (first rejection: {info.first_failure})' if info.first_failure else ''
+            raise ValueError(f'cannot route all intermediates by {layouts.intermediates} within the selected limits'
+                             f'{detail}; try --intermediates auto or relax the limits')
+    if best is None and tentative is not None:
+        best = tentative
+        info.feasible += 1
     if best is None:
         reason = info.first_failure or "no feasible factory found"
         if layouts.latitude is not None:
@@ -1188,8 +1248,10 @@ def _build(product: int, rate: Fraction, solution: Choice, unit: Plan, layouts: 
                 row = fit_centered(raw, layouts.latitude)
                 segments = layouts.latitude.segments
         parts = tile.shared.stages if tile.shared is not None else ()
-        frac = tile.array.fractionation if stage.recipe.kind == 'fractionator' else None
-        design = ("charger" if stage.recipe.kind == 'exchanger' else "fractionator" if frac
+        frac = tile.array.fractionation if stage.recipe.kind == 'fractionator' and tile.array else None
+        links = tile.shared.belt_items if tile.shared is not None else None
+        design = ("belt" if links else "linked-box" if links is not None else
+                  "charger" if stage.recipe.kind == 'exchanger' else "fractionator" if frac
                   else "refinery" if stage.feedback else "shared" if parts
                   else "array" if tile.array is not None else "row" if stage.recipe.kind == "receiver"
                   else "spatial" if tile.variant is not None else "row")
@@ -1202,7 +1264,8 @@ def _build(product: int, rate: Fraction, solution: Choice, unit: Plan, layouts: 
         installed = sum(tile.lab_layers) if tile.lab_layers else tile.count
         lines = tile.array.arms if tile.array is not None else 0
         modules.append(Module(stages, tile.machine, layouts.belt, tile.sorter, installed, repeat, row, icon,
-                              tile.power, design, parts, tile.lab_layers, lines, segments, raw, fractionation=frac))
+                              tile.power, design, parts, tile.lab_layers, lines, segments, raw,
+                              fractionation=frac, belt_items=links or ()))
     return actual, tuple(modules)
 
 
@@ -1217,6 +1280,7 @@ def generate(
     recipes: Mapping[Item, int] | None = None,
     station: str = "auto",
     icarus_delivery: bool = True,
+    intermediates: str = 'auto',
     startup: str = "manual",
     optimize: str = "buildings",
     budget: int | None = None,
@@ -1265,8 +1329,9 @@ def generate(
     Level overrides do not unlock equipment.
     `max_lab_height` may lower its lab cap (1 forces single-layer labs).
 
-    `station='box'` requests ingredients and supplies every product via
-    filtered Depot Mk.I boxes with Logistics Distributors, one per cargo belt.
+    `station` controls external cargo. `intermediates='auto'` prefers local
+    transfers and can fall back to the selected logistics. Use 'belt' to
+    require belts, 'box' to require bots, or 'native' for legacy layouts.
     All distributors also provide to and collect from Icarus by default.
     Set `icarus_delivery=False` for box-to-box transfers only.
     `proliferator` 1–3 coats selected recipes' inputs and outputs by default.
@@ -1281,9 +1346,12 @@ def generate(
     The default `search='joint'` compares ordinary rows, routed layouts and
     alternate recipe graphs. With a station cap or pizza geometry it can
     also place multiple six-input Universe Matrix banks on a station pair.
-    `search='rows'` uses only the standard or pinned graph and repeatable rows. `search_budget` limits graph/mode plans.
-    `compact=True` folds winning arrays toward a square without reducing output;
-    `compact='dense'` prioritizes less unused ground instead.
+    `search='rows'` uses only the standard or pinned graph and repeatable rows;
+    request explicit links to join these with station or exposed logistics.
+    `search_budget` limits graph/mode plans.
+    `compact=True` tightens winning arrays and box rows toward a square without reducing output;
+    `compact='dense'` prioritizes less unused ground instead. Combining closed box rows also
+    tries interlocking placements with either compact setting or `optimize='footprint'`.
     `latitude` centers each stamp at the nearest planet row. Alternatively
     `pizza=True` plans one multi-area wedge (default 20 per northern hemisphere);
     rates and budgets are per wedge. Export it with `combined_blueprint()`.
@@ -1337,6 +1405,8 @@ def generate(
     if type(max_lab_height) is not int or not 1 <= max_lab_height <= height_limit:
         raise ValueError(f"maximum lab height must be between 1 and {height_limit}")
 
+    if intermediates not in INTERMEDIATES:
+        raise ValueError('intermediates must be auto, belt, box or native')
     if fractionator_loop not in LOOP_MODES:
         raise ValueError(f"fractionator_loop must be one of {', '.join(LOOP_MODES)}")
     forced = _ids(use)
@@ -1357,6 +1427,8 @@ def generate(
         raise ValueError("box warper delivery requires Depot Mk.I and Logistics Distributor research")
     belt = max(equipment["belt"], key=lambda m: m.speed)
     product = item_id(product)
+    if intermediates not in ('auto', 'native') and (sail_orbit is not None or product == 1208):
+        raise ValueError('--intermediates requires a manufacturing graph')
     surplus_mw = _rate(charge_power) if charge_power is not None else None
     if surplus_mw is not None and (sail_orbit is not None or product == 1208):
         raise ValueError('--charge-power requires an active Accumulator charging stage')
@@ -1430,8 +1502,12 @@ def generate(
     auto_sources = (max_stations is not None or pizza or joint) and spray_delivery == "auto"
     layouts = _Layouts(equipment, belt, station, research, optimize, info, max_lab_height,
                        max_stations, warpers, auto_sources, joint, budget, startup, center, sector,
-                       fractionator_loop=fractionator_loop)
-    rate, choice, unit, placements = _select(plans, requested, supplies, budget, layouts, charge_power=surplus_mw)
+                       fractionator_loop=fractionator_loop, product=product, balanced=compact is True,
+                       intermediates=('native' if station == 'box' or (search == 'rows' and intermediates == 'auto')
+                                      else intermediates))
+    price_links = station == 'box' and intermediates in ('auto', 'belt')
+    rate, choice, unit, placements = _select(plans, requested, supplies, budget, layouts,
+                                             charge_power=surplus_mw, price_links=price_links)
     actual, modules = _build(product, rate, choice, unit, layouts, placements)
     info.selected_modes = {s.recipe.id: s.spray for s in actual.stages if s.spray}
     if layouts.auto_sources and info.selected_modes:
@@ -1445,11 +1521,12 @@ def generate(
         feeds = sum((t.auto_feeds.repeated(n) for t, n in choice.runs), NO_FEEDS)
     result = Result(product, rate, research, station, optimize, actual, modules, policy, info,
                     max_lab_height, max_stations, warpers, startup=startup, auto_feeds=feeds,
-                    latitude=center, pizza=sector, placements=placements)
+                    latitude=center, pizza=sector, placements=placements, intermediates=intermediates)
     if compact:
         from .compactness import refine
 
-        result = refine(result, choice, budget, dense=compact == "dense")
+        budget_fit = budget if budget is not None and result.buildings <= budget else None
+        result = refine(result, choice, budget_fit, dense=compact == "dense")
     loops = [m for m in result.modules if m.stage.feedback]
     for module in loops:
         lines = module.array_lines
@@ -1461,8 +1538,11 @@ def generate(
     if pizza and (not placements or (budget is not None and result.buildings > budget)):
         raise ValueError("pizza placements exceed the per-slice building or research limit")
     charge_hubs = station in STATION_SLOTS and result.charging_mw > 0
-    if max_stations is not None or warpers != "none" or loops or pizza or charge_hubs:
+    routed_hubs = station in STATION_SLOTS and any(m.design in ('belt', 'linked-box') for m in result.modules)
+    if max_stations is not None or warpers != "none" or loops or pizza or charge_hubs or routed_hubs:
         flow = result.station_flow
+        if routed_hubs and (flow.returned != rate or flow.stations != choice.stations):
+            raise ValueError('routed station connections do not match planned product returns')
         if charge_hubs and flow.returned != rate:
             raise ValueError('station returns cannot sustain the selected output with Accumulator charging')
         if (max_stations is not None or pizza) and ((max_stations is not None and flow.stations > max_stations)
@@ -1482,6 +1562,12 @@ def generate(
             for hub in flow.hubs:
                 if hub.kind == "ils" and (hub.warpers == "none" or warpers not in ("auto", hub.warpers)):
                     raise ValueError("a placed ILS is missing the requested warper service")
+    if price_links and len(result.modules) > 1:
+        from .intermediates import optimize as link_intermediates
+
+        result = link_intermediates(result, intermediates, budget, unit, layouts)
+        if budget is not None and result.buildings > budget:
+            raise ValueError('no complete routed factory fits the building budget')
     return _finish_boxes(result, icarus_delivery)
 
 

@@ -208,7 +208,8 @@ class Delivery:
 def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
              stations: tuple[int, ...], reuse: bool, buses: tuple[tuple[int, int, int], ...],
              towers: tuple[tuple[int, int], ...], width: int, upgrades: Upgrades = Upgrades(),
-             cargo_top: int = 0, splitter_boxes: bool = False, east_box: bool = False) -> Delivery:
+             cargo_top: int = 0, splitter_boxes: bool = False, east_box: bool = False,
+             inset_box: bool = False) -> Delivery:
     """Route the feed to one or two (bus x, southern cargo y, northern cargo y) strips.
 
     When reusing, the first host station is building 0 with port 2 assigned
@@ -220,8 +221,8 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
     kind = spray.delivery
     y, powered = _Y, False
     box_slot = 4 if spray.self_spray else 7
-    if east_box and (station != 'box' or kind != 'box' or spray.self_spray):
-        raise ValueError('east-facing approach requires a simple box-fed spray strip')
+    if (east_box or inset_box) and (station != 'box' or kind != 'box' or spray.self_spray):
+        raise ValueError('side approach requires a simple box-fed spray strip')
     pitch = max(STATION_PITCH.get(station, 0), STATION_PITCH.get(kind, 0))
     counts = {}
     # A spray line has its own source. The host production station's stack
@@ -252,12 +253,23 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
         if kind == "box":
             if station == 'box' and spray.self_spray:
                 cargo_top += 2  # the horizontal loop crosses above the outer cargo depots
-            if east_box:
-                # Paired smelters leave a powered strip above the outer feed.
-                # Turn the ramp along that strip instead of extending north.
+            if inset_box:
+                # The host reserves the unused approach of a returning lane.
+                # Rise eastward before turning south over the painted lanes.
+                if len(buses) != 1 or high > 0 or east_box:
+                    raise ValueError('inset spray box needs a free northern approach')
+                y, box_slot = 4, 4
+                source = (x - 4, y)
+                powered = any(max((u - a) ** 2 + (v - y) ** 2 for a in (x - 4, x - 2)) <= 64
+                              for u, v in towers)
+                if not powered:
+                    raise ValueError('no power for inset spray box')
+            elif east_box:
+                # Turn the ramp along a powered strip above the cargo instead
+                # of extending north. Use the same 8.30-cell limit as the fitter.
                 y = max(high, cargo_top) + 3
                 source, box_slot = (x + 6, y), 10
-                powered = any(max((u - a) ** 2 + (v - y) ** 2 for a in (x + 4, x + 6)) <= 64
+                powered = any(max((u - a) ** 2 + (v - y) ** 2 for a in (x + 4, x + 6)) <= 8.30 ** 2
                               for u, v in towers)
                 if not powered:
                     raise ValueError('no power for horizontal spray feed')
@@ -275,6 +287,8 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
             path = [(x - 10, y, 0)]
             if kind == "belt":
                 path.insert(0, (x - 10, y + 3, 0))
+        elif inset_box:
+            path = [(x - 2, y, 0), (x - 1, y, .5), (x, y, 1)]
         elif east_box:
             path = [(x + 4, y, 0), (x + 3, y, 0), (x + 2, y, .5), (x + 1, y, 1), (x, y, 1)]
         else:

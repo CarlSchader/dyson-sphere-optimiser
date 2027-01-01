@@ -123,16 +123,18 @@ class OptimizationTests(unittest.TestCase):
         self.assertEqual(limited.footprint, compact.footprint)
 
     def test_binding_budget_allocated_across_stages(self):
-        fewest = generate("Circuit Board", 200, inputs="raw").buildings
-        unconstrained = generate("Circuit Board", 200, inputs="raw", optimize="power")
+        # Exercise allocation across independent stages, not one joined factory.
+        args = dict(inputs='raw', intermediates='native')
+        fewest = generate("Circuit Board", 200, **args).buildings
+        unconstrained = generate("Circuit Board", 200, optimize="power", **args)
         budget = (fewest + unconstrained.buildings) // 2
-        limited = generate("Circuit Board", 200, inputs="raw", optimize="power", budget=budget)
-        tight = generate("Circuit Board", 200, inputs="raw", optimize="power", budget=fewest)
+        limited = generate("Circuit Board", 200, optimize="power", budget=budget, **args)
+        tight = generate("Circuit Board", 200, optimize="power", budget=fewest, **args)
         self.assertLessEqual(limited.buildings, budget)
         self.assertLess(unconstrained.power_kw, limited.power_kw)
         self.assertLess(limited.power_kw, tight.power_kw)
         with self.assertRaisesRegex(ValueError, "budget"):
-            generate("Circuit Board", 200, inputs="raw", budget=fewest - 1)
+            generate("Circuit Board", 200, budget=fewest - 1, **args)
 
     def test_throughput_exact_input_limit_or_infeasible_target(self):
         supplies = {"Iron Ingot": 100, "Copper Ore": "17/4"}

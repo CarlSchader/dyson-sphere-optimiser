@@ -4,6 +4,9 @@
 specific intermediate directly from its producer's output socket to a consumer's
 input socket. There is **no belt to connect and no logistics trade** for that
 transfer. The stamp can be the whole factory or part of a larger chain.
+`--intermediates auto` keeps a complete direct-transfer factory. For larger
+chains it can instead [route the intermediate belts](intermediates.md).
+Use `--intermediates native` to compare the original groups and independent rows.
 
 ```sh
 python -m dsp 'Circuit Board' --inputs raw --rate 120 --research late --format report
@@ -11,7 +14,7 @@ python -m dsp 'Circuit Board' --inputs raw --rate 180 --research late --station 
 python -m dsp 'Circuit Board' --inputs raw --rate 150 --research late \
   --proliferator 3 --spray-target inputs --spray-mode extra --spray-recipe 1
 python -m dsp Gear --inputs raw --rate 90 --proliferator 3 --spray-target outputs --spray-recipe 5
-python -m dsp Processor --inputs raw --rate 60 --research late --format report
+python -m dsp Processor --inputs raw --rate 60 --research late --intermediates native --format report
 ```
 
 With `--research late`, the first example uses **25 buildings** instead
@@ -57,8 +60,8 @@ not user-supplied connections. A belt-only group can expose ports on any side.
   commitments. A free tower site must cover the hub, machines and arm contacts.
 - **A direct sorter cannot coat its cargo.** If an intermediate must be
   coated as an output or as an input, or the consumer needs a coated supply
-  to earn a bonus, the solver keeps those stages in separate modules. With
-  a tier and the default `--spray-target both` this rules out merging across
+  to earn a bonus, those stages require a belt or an external handoff. With
+  a tier and the default `--spray-target both` this rules out direct sorters across
   any selected intermediate. A scoped input-only policy can still paint ore
   before smelting. A scoped output-only policy can paint completed gears
   after unloading, without awarding their assembler a bonus for doing so.

@@ -17,6 +17,7 @@ from .warpers import WARPER, warper_port
 
 if TYPE_CHECKING:
     from .optimizer import Module
+    from .planet import Latitude
 
 # Center the paste on the equator. Stay under half a circumference and about
 # 15 degrees north/south; these bounds include each row's reserved margins.
@@ -45,11 +46,12 @@ def _pitch(hub: Building) -> int:
     return STATION_PITCH[MACHINES[hub.item].kind]
 
 
-def pack(modules: Iterable[Module], limit: int | None) -> list[Building]:
-    """Pack a single logistics plan on balanced shelves, retaining module order.
+def pack(modules: Iterable[Module], limit: int | None, *, preference: str | None = None,
+         latitude: Latitude | None = None) -> list[Building]:
+    """Pack in module order. Only closed depot layouts may interlock.
 
-    Row width and height are safe tiling pitches, including station clearance.
-    This is a bounded placement heuristic, not an optimal rectangle packer.
+    The shelf fallback reserves full repeat pitches, including station
+    exclusion and the approaches needed by open service belts.
     """
     if limit is not None and (type(limit) is not int or limit < 1):
         raise ValueError("Mass Construction limit must be a positive integer")
@@ -86,7 +88,22 @@ def pack(modules: Iterable[Module], limit: int | None) -> list[Building]:
         groups.append((row, repeat, hubs))
     if not groups:
         raise ValueError("no modules to combine")
+    if (preference in ('dense', 'balanced') and station == 2101
+            and sum(n for _, n, _ in groups) > 1 and not any(row.ports for row, _, _ in groups)):
+        from .box_packing import nest
 
+        try:
+            baseline = _shelves(groups, pitch)
+        except ValueError:
+            baseline = None  # the padded shelves may be too big while the actual buildings fit
+        packed = nest(groups, baseline, preference, latitude)
+        if packed is None:
+            raise ValueError(_TOO_LARGE)
+        return packed
+    return _shelves(groups, pitch)
+
+
+def _shelves(groups, pitch):
     # Pad every shelf seam for the largest station in the *whole* plan. A
     # neighboring row may be PLS-only even when its neighbor has a spray ILS.
     tiles = []

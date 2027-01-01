@@ -183,7 +183,7 @@ class BoxTests(unittest.TestCase):
         self.assertNotIn('Space Warper provider', report(warpers))
 
     def test_raw_intermediate_transfers_and_combined_rebasing(self):
-        r = generate('Circuit Board', 120, inputs='raw', station='box', proliferator=3)
+        r = generate('Circuit Board', 120, inputs='raw', station='box', proliferator=3, intermediates='box')
         self.assertEqual(len(r.modules), 3)
         self.assertFalse(any(m.row.ports for m in r.modules))
         self.assertEqual(r.plan.imports, {1001: Fraction(384, 5), 1002: Fraction(192, 5), 1143: Fraction(158, 25)})
@@ -334,7 +334,9 @@ class BoxTests(unittest.TestCase):
         piled = generate('Steel', 720, **opts)
         self.assertEqual((piled.modules[0].array_lines, piled.modules[0].repeat), (2, 1))
         self.assertEqual(piled.modules[0].row.capacity, 580)
-        self.check_boxes(piled.combined_blueprint(), [1101, 1101, 1143], [1103])
+        # An upgraded extractor piles enough cargo to serve all 29 machines.
+        self.assertEqual(piled.counts[2313], 2)
+        self.check_boxes(piled.combined_blueprint(), [1101, 1143], [1103])
         for angle in (-60, 60):
             target = generate('Steel', 720, latitude=angle, pile_sorter_level=0, **opts)
             self.assertEqual((target.modules[0].count, target.modules[0].repeat), (29, 1))

@@ -246,7 +246,7 @@ def _hubs(index, module, product, upgrades, feed_items=(), feeds=None):
                 if product == item and (item, "supply") in storage and params[192 + 4 * slot] == 2:
                     role = "product"
                     capacity = 60 * min(MACHINES[bs[j].item].speed for j in path)
-            elif item == 1121 and module.fractionation is not None:
+            elif item == 1121 and module.stage.recipe.kind == 'fractionator':
                 direct = not fractionator_out.isdisjoint(path)
                 # A collector arm picks up the second node of a port-zero stub.
                 collected = any(not fractionator_out.isdisjoint(previous.get(s.input, ())) for s in arms)

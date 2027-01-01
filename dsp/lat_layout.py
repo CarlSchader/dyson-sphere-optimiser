@@ -212,6 +212,16 @@ def _extent(bs):
     return floor(min(ys)), ceil(max(ys))
 
 
+def check_equatorial(row: Row) -> None:
+    """Validate a compact equatorial stamp without silently moving its poles."""
+    from .planet import latitude
+
+    fitted = fit_centered(row, latitude(0))
+    if any(b.item == 2201 and (b.x, b.y) != (p.x, p.y)
+           for b, p in zip(row.buildings, fitted.buildings, strict=True)):
+        raise ValueError('equatorial placement requires moving a power tower')
+
+
 def fit_centered(row: Row, latitude: Latitude) -> Row:
     """Place the actual encoded cursor, not the padded tile centre, on the target."""
     south, north = _extent(row.buildings)

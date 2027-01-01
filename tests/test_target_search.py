@@ -23,7 +23,8 @@ class TargetSearchTests(unittest.TestCase):
         self.assertEqual(stage.spray_rate, Fraction(500, 60))
         self.assertTrue(all(not stage.spray.coats(stage.recipe, i) for i in stage.recipe.inputs))
         self.assertTrue(stage.spray.coats(stage.recipe, 1301))
-        self.assertFalse(any(m.parts for m in default.modules))
+        # Coated products require belts, never a slot-to-slot sorter bypass.
+        self.assertEqual(default.modules[0].belt_items, (1101, 1104))
         with self.assertRaisesRegex(ValueError, "Proliferator"):
             generate("Circuit Board", 500, **args, supply={1143: 26})
 
@@ -42,7 +43,8 @@ class TargetSearchTests(unittest.TestCase):
         self.assertEqual(only_producers.spray_rate, 10)
         board = only_producers.modules[-1]
         self.assertEqual((board.stage.spray.mode, board.stage.spray_rate), ("extra", 0))
-        self.assertNotIn(2313, board.row.counts)
+        self.assertFalse(board.stage.spray.needs_supply(board.stage.recipe))
+        self.assertEqual(only_producers.counts[2313], 2)
         self.assertIn("inherited extra", report(only_producers))
         partial = generate("Circuit Board", 500, **args, inputs="raw", spray_recipes=[1])
         self.assertEqual(partial.plan.stages[-1].cycles, 250)

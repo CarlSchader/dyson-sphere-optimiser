@@ -1,8 +1,8 @@
 """Two opposing smelter banks served by boxes, without a logistics station.
 
-The centre belt carries only product. Each outer lane has a west requester
-and can have a second, independent east requester. Opposing inputs stop at
-separate pickups; they never merge or count the same belt capacity twice.
+The centre belt carries only product. A single ingredient belt can run
+around the far end and serve both rows. Independent feeds from the west
+and east remain available when one extractor or belt would be limiting.
 """
 
 from __future__ import annotations
@@ -56,6 +56,7 @@ class _Strip:
     lengths: tuple[int, int]
     west: tuple[int, int]
     capacity: Fraction
+    shared_feed: bool = False
 
     def fit(self, *, short=False, east_box=False) -> Candidate:
         ingredient, = self.recipe.inputs
@@ -84,20 +85,31 @@ class _Strip:
         source = None
         cap = self.capacity
         if coat_in or coat_out:
-            buses = [(2, -4, 4) if coat_in else (2, 0, 0)]
+            # A through feed passes the coater only on its outbound leg.
+            # The unused north approach can house the spray requester.
+            inset = self.shared_feed and spray.delivery == 'box' and not spray.self_spray
+            buses = [(2, -4, 0 if self.shared_feed else 4) if coat_in else (2, 0, 0)]
             if east and coat_in:
                 ys = [4 * b.side for b in banks if b.west < len(b.sites)]
                 buses.append((end - 2, min(ys), max(ys)))
             source = delivery(spray, self.belt, self.sorter, station='box', stations=(), reuse=False,
                               buses=tuple(buses), towers=towers, width=right, upgrades=self.upgrades,
-                              cargo_top=4, splitter_boxes=self.splitters, east_box=east_box)
+                              cargo_top=4, splitter_boxes=self.splitters, east_box=east_box, inset_box=inset)
             cap = min(cap, source.max_rate / spray.per_cycle(self.recipe))
             left, bottom = min(left, source.left), min(bottom, source.bottom)
             right, top = max(right, source.right), max(top, source.top)
         # The return stops at the last machine, not at the eastern boxes.
-        feeds = [lane for bank in banks for _, lane in bank.feeds(end)]
-        cargo = last + 2 + sum(len(lane.run) for lane in feeds)
-        boxes = len(feeds) + 1
+        if self.shared_feed:
+            # South lane through x=end+1, eight northward steps, then
+            # return west only as far as the final pickup. One trunk.
+            turn = end + 1
+            inputs = turn + 1 + 8 + turn - banks[0].sites[0]
+            feeds = 1
+        else:
+            lanes = [lane for bank in banks for _, lane in bank.feeds(end)]
+            inputs, feeds = sum(len(lane.run) for lane in lanes), len(lanes)
+        cargo = last + 2 + inputs
+        boxes = feeds + 1
         count = sum(self.lengths)
         counts = Counter({self.machine.id: count, self.sorter.id: 2 * count, 2201: len(towers),
                           self.belt.id: cargo, 2101: boxes, 2107: boxes})
@@ -108,7 +120,7 @@ class _Strip:
             counts[self.sorter.id] += boxes
         if source:
             counts.update(source.counts)
-            counts[2313] += len(feeds) * int(coat_in) + int(coat_out)
+            counts[2313] += feeds * int(coat_in) + int(coat_out)
         estimate = layout.Estimate(right - left, top - bottom, cap, dict(counts), output_coaters=int(coat_out))
         return Candidate(self, estimate, banks, end, towers, source, left, bottom)
 
@@ -129,9 +141,34 @@ class Candidate:
     def count(self):
         return sum(self.strip.lengths)
 
+    def _inputs(self, bs):
+        """Yield each straight pickup run, preserving its travel direction."""
+        s = self.strip
+        item, = s.recipe.inputs
+        coat = s.spray and s.spray.coats(s.recipe, item, demand=True)
+        if s.shared_feed:
+            north, south = self.banks
+            turn = self.end + 1
+            lower = _lane(-4, range(turn + 1), -1, -2)
+            upper = _lane(4, range(turn, north.sites[0] - 1, -1), 1, -2)
+            tail = [(turn, y, 0) for y in range(-3, 5)]
+            tail.extend((x, 4, 0) for x in upper.run[1:])
+            indices = layout._belt(bs, s.belt, s.sorter, lower, item, True,
+                                   splitter_boxes=s.splitters, tail=tail)[0]
+            if coat:
+                bs.append(coater(3, -4))
+            yield south, south.sites, lower, indices
+            yield north, north.sites, upper, {x: indices[turn] + 8 + turn - x for x in north.sites}
+            return
+        for bank in self.banks:
+            for sites, lane in bank.feeds(self.end):
+                inputs, _ = layout._belt(bs, s.belt, s.sorter, lane, item, True, splitter_boxes=s.splitters)
+                if coat:
+                    bs.append(coater(lane.run[3], lane.y, 90 if lane.run.step == 1 else 270))
+                yield bank, sites, lane, inputs
+
     def row(self) -> layout.Row:
         s = self.strip
-        ingredient, = s.recipe.inputs
         product, = s.recipe.outputs
         last = max(b.sites[-1] for b in self.banks)
         bs = [Building(2201, MACHINES[2201].model, x, y) for x, y in self.towers]
@@ -139,19 +176,16 @@ class Candidate:
         returns, _ = layout._belt(bs, s.belt, s.sorter, output, product, False, splitter_boxes=s.splitters)
         if self.estimate.output_coaters:
             bs.append(coater(3, 0))
-        for bank in self.banks:
+        ingredient, = s.recipe.inputs
+        for bank, sites, lane, inputs in self._inputs(bs):
             side = bank.side
             y = side * 2
             unload = output._replace(slot=7 if side == 1 else 1, dy=-side / layout._GRID)
-            for sites, lane in bank.feeds(self.end):
-                inputs, _ = layout._belt(bs, s.belt, s.sorter, lane, ingredient, True, splitter_boxes=s.splitters)
-                if s.spray and s.spray.coats(s.recipe, ingredient, demand=True):
-                    bs.append(coater(lane.run[3], lane.y, 90 if lane.run.step == 1 else 270))
-                for x in sites:
-                    idx = len(bs)
-                    bs.append(layout.facility(s.recipe, s.machine, x, y, 0, s.spray))
-                    bs.append(layout._arm(s.sorter, lane, idx, inputs, x, y, True, ingredient))
-                    bs.append(layout._arm(s.sorter, unload, idx, returns, x, y, False, product))
+            for x in sites:
+                idx = len(bs)
+                bs.append(layout.facility(s.recipe, s.machine, x, y, 0, s.spray))
+                bs.append(layout._arm(s.sorter, lane, idx, inputs, x, y, True, ingredient))
+                bs.append(layout._arm(s.sorter, unload, idx, returns, x, y, False, product))
         return layout._finish_row(self.estimate, bs, [], self.source, self.left, self.bottom)
 
     def tight_variants(self) -> Iterator[Candidate]:
@@ -159,7 +193,7 @@ class Candidate:
             return
         yield self.strip.fit(short=True)
         spray = self.strip.spray
-        if spray.delivery == 'box' and not spray.self_spray:
+        if not self.strip.shared_feed and spray.delivery == 'box' and not spray.self_spray:
             yield self.strip.fit(short=True, east_box=True)
 
     def compact_rows(self) -> Iterator[layout.Row]:
@@ -184,6 +218,15 @@ def candidates(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
     output = 60 * upgrades.belt_rate(belt, sorter, mode, False) / product
     for count in range(2, 2 * layout.MAX_COUNT + 1):
         lengths = (count + 1) // 2, count // 2
+        # Compare independent banks with a single continuous cargo path.
+        # Charge the extractor, incoming belt and coater only once, and
+        # stop growing this alternative once its single trunk saturates.
+        if count == 2 or (count - 1) * unit < min(feed, output):
+            shared = _Strip(recipe, machine, belt, sorter, spray, upgrades, splitter_boxes,
+                            lengths, lengths, min(count * unit, feed, output), shared_feed=True).fit()
+            yield shared
+            if constrained:
+                yield from shared.tight_variants()
         # Split a lane only if its single feed can actually bind. Balanced
         # segments maximize the sum of independently capped machine rates.
         options = [(n, (n + 1) // 2) if n > 1 and n * unit > feed else (n,) for n in lengths]
@@ -195,9 +238,17 @@ def candidates(recipe: Recipe, machine: Machine, belt: Machine, sorter: Machine,
             if cap <= best:
                 continue
             best = cap
-            candidate = _Strip(recipe, machine, belt, sorter, spray, upgrades, splitter_boxes,
-                               lengths, west, cap).fit()
+            strip = _Strip(recipe, machine, belt, sorter, spray, upgrades, splitter_boxes, lengths, west, cap)
+            candidate = strip.fit()
             yield candidate
+            # Price the low-profile alternative at selection time as well.
+            # Splitting a full bank into more stamps just to move its spray
+            # requester should not beat an equally compact independent feed.
+            if candidate.source and spray.delivery == 'box' and not spray.self_spray:
+                try:
+                    yield strip.fit(east_box=True)
+                except ValueError:
+                    pass  # no powered site for the side inlet
             if constrained:
                 # Under hard caps a shorter approach may be the only feasible
                 # stamp, even before the optional compaction pass.

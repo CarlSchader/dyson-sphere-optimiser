@@ -83,6 +83,7 @@ class Tile:
     box_fallback: bool = False  # request a box only at ILSs without a spare slot
     open_warpers: int | None = None  # exposed tanks; None when not ranking joint services
     splitter_boxes: bool = False  # direct belt ports under the depots instead of transfer arms
+    depots: int = 0  # prefer fewer box transfers at identical production footprints
 
     def price(self, objective: str, *, station_cap: bool, extra: int = 0):
         """Same ordering for pre-fit dominance and final, repeated choices."""
@@ -92,13 +93,14 @@ class Tile:
         primary = {"footprint": self.footprint, "power": self.power}.get(objective, size)
         if objective == "throughput" and station_cap:
             primary = self.footprint
-        return (self.open_warpers or 0) + feeds.exposed, feeds, primary, size, self.footprint
+        depots = self.depots if objective == 'footprint' else 0
+        return (self.open_warpers or 0) + feeds.exposed, feeds, primary, depots, size, self.footprint
 
     def run(self, demand: Fraction, objective: str, *, station_cap: bool = False) -> Choice:
         n = math.ceil(demand / self.capacity)
-        inlets, feeds, primary, size, area = self.price(objective, station_cap=station_cap)
+        inlets, feeds, primary, depots, size, area = self.price(objective, station_cap=station_cap)
         return Choice(n * primary, n * size, n * area, n, ((self, n),), n * self.stations,
-                      open_inlets=n * inlets, feeds=feeds.repeated(n))
+                      open_inlets=n * inlets, feeds=feeds.repeated(n), depots=n * depots)
 
 
 @dataclass(frozen=True, order=True)
@@ -110,6 +112,7 @@ class Choice:
     open_inlets: int = field(default=0, kw_only=True)
     feeds: SprayFeeds = field(default=NO_FEEDS, kw_only=True)
     primary: int | Fraction = 0
+    depots: int = field(default=0, kw_only=True)
     buildings: int = 0
     footprint: int = 0
     placements: int = 0
@@ -120,7 +123,8 @@ class Choice:
         return Choice(self.primary + other.primary, self.buildings + other.buildings,
                       self.footprint + other.footprint, self.placements + other.placements,
                       self.runs + other.runs, self.stations + other.stations,
-                      open_inlets=self.open_inlets + other.open_inlets, feeds=self.feeds + other.feeds)
+                      open_inlets=self.open_inlets + other.open_inlets, feeds=self.feeds + other.feeds,
+                      depots=self.depots + other.depots)
 
 
 def _frontier(states: Iterable[Choice]) -> list[Choice]:

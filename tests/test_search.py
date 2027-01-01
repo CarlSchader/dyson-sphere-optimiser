@@ -141,7 +141,7 @@ class JointSearchTests(unittest.TestCase):
         self.assertLessEqual(capped.buildings, 500)
 
     def test_multiple_shared_modules_keep_exclusive_transfers_and_topology(self):
-        result = generate("Processor", 30, inputs="raw", search="joint", research="late")
+        result = generate("Processor", 30, inputs="raw", search="joint", research="late", intermediates='native')
         self.assertGreaterEqual(sum(bool(m.parts) for m in result.modules), 2)
         self.assertEqual(result.plan.imports, {1001: 60, 1002: 90, 1003: 240})
         self.assertEqual(Counter(s.recipe.id for m in result.modules for s in m.stages),

@@ -130,18 +130,20 @@ class ChargingPlanTests(unittest.TestCase):
             self.assertEqual(m.stage.spray.mode, 'off' if output else 'speed')
             # An unstacked full-cell port does not inherit station stacking.
             self.assertEqual(r.power_kw, 108000 + 60 + 144 * m.count + (90 if output else 360))
-        made = generate(FULL, 12, inputs=2, proliferator=3, spray_target='outputs', spray_recipes=76)
+        made = generate(FULL, 12, inputs=2, proliferator=3, spray_target='outputs', spray_recipes=76,
+                        intermediates='native')
         charger = made.modules[-1]
         self.assertEqual((charger.count, charger.stage.spray.mode, charger.stage.spray_rate), (1, 'speed', 0))
         self.assertNotIn(2313, charger.row.counts)
         self.assertEqual(made.spray_rate, Fraction(1, 5))
         local = generate(FULL, 12, inputs=2, proliferator=3, spray_recipes=0)
         self.assertEqual(local.spray_rate, Fraction(1, 5))
-        self.assertEqual(local.modules[-1].row.counts[2313], 1)
-        self.assertNotIn(2313, local.modules[0].row.counts)
+        self.assertEqual(local.counts[2313], 1)
+        self.assertEqual(local.plan.stages[0].spray_rate, 0)
+        self.assertEqual(local.plan.stages[-1].spray_rate, Fraction(1, 5))
         downstream = generate(2105, 1, inputs=2, proliferator=3, spray_target='inputs')
-        producer = next(m for m in downstream.modules if m.machine.id == EXCHANGER)
-        self.assertEqual(producer.stage.spray_rate, Fraction(20, 60))
+        producer = next(s for s in downstream.plan.stages if s.recipe.kind == 'exchanger')
+        self.assertEqual(producer.spray_rate, Fraction(20, 60))
         consumer = downstream.plan.stages[-1]
         self.assertFalse(consumer.spray.coats(consumer.recipe, FULL))
         self.assertEqual(consumer.spray_rate, Fraction(71, 60))
