@@ -34,7 +34,8 @@ class Band:
 
 # Per hemisphere, ring heights exclude the separate, common equator line.
 # The inner side owns the tropic: e.g. row 80 is still equatorial; 81 isn't.
-# The final five rows of the polar disk are deliberately not modeled.
+# Ordinary factories stop before the polar disk. Standalone solar panels
+# use its native area separately, since longitudes coincide at the pole.
 _RING_SIZES = ((80, 200), (50, 160), (25, 120), (25, 100), (15, 80), (15, 60),
                (10, 40), (10, 32), (5, 20), (5, 16), (5, 8))
 
@@ -131,8 +132,8 @@ class Latitude:
 _ANGLE = re.compile(r'[+-]?(?:[0-9]+/[0-9]+|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]{1,2})?)')
 
 
-def latitude(value: str | int | float | Fraction) -> Latitude:
-    """Resolve a requested angle to the nearest native row; half cells snap poleward."""
+def latitude_angle(value: str | int | float | Fraction) -> Fraction:
+    """Parse a finite signed angle; the placement mode sets its permitted range."""
     if type(value) is int or isinstance(value, Fraction):
         angle = Fraction(value)
     elif isinstance(value, (str, float)):
@@ -145,13 +146,52 @@ def latitude(value: str | int | float | Fraction) -> Latitude:
             raise ValueError('latitude denominator cannot be zero') from None
     else:
         raise ValueError('latitude must be finite signed degrees')
-    if abs(angle) > MAX_LATITUDE:
-        raise ValueError('latitude must be within −88.2°..88.2° on a standard planet; polar disk not supported')
     if max(angle.numerator.bit_length(), angle.denominator.bit_length()) > 256:
         raise ValueError('latitude must fit in a 256-bit fraction')
+    return angle
+
+
+def _nearest_row(angle: Fraction) -> int:
     grid = angle / DEGREES_PER_ROW
-    row = math.floor(abs(grid) + Fraction(1, 2)) * (-1 if grid < 0 else 1)
+    return math.floor(abs(grid) + Fraction(1, 2)) * (-1 if grid < 0 else 1)
+
+
+def latitude(value: str | int | float | Fraction) -> Latitude:
+    """Resolve a requested angle to the nearest native row; half cells snap poleward."""
+    angle = latitude_angle(value)
+    if abs(angle) > MAX_LATITUDE:
+        raise ValueError('latitude must be within −88.2°..88.2° on a standard planet; polar disk not supported')
+    row = _nearest_row(angle)
     return Latitude(angle, row, band_at_row(row))
+
+
+POLE_ROW = EQUATOR_CELLS // 4
+POLAR_DISK = Band(len(BANDS), MAX_ROW + 1, POLE_ROW, 4)
+
+
+def solar_row(value: str | int | float | Fraction) -> int:
+    """Nearest signed panel row, including the polar disk and the pole itself."""
+    angle = latitude_angle(value)
+    if abs(angle) > 90:
+        raise ValueError('solar latitude must be within −90°..90°')
+    return _nearest_row(angle)
+
+
+def solar_interval(south, north) -> tuple[int, int]:
+    """Whole panel centre rows inside the specified inclusive interval."""
+    lo, hi = latitude_angle(south), latitude_angle(north)
+    if not -90 <= lo <= hi <= 90:
+        raise ValueError('latitude band must be ordered south to north within −90°..90°')
+    first, last = math.ceil(lo / DEGREES_PER_ROW), math.floor(hi / DEGREES_PER_ROW)
+    if first > last:
+        raise ValueError('latitude band contains no grid row')
+    return first, last
+
+
+def solar_band(row: int) -> Band:
+    if type(row) is not int or abs(row) > POLE_ROW:
+        raise ValueError('invalid solar panel row')
+    return POLAR_DISK if abs(row) > MAX_ROW else band_at_row(row)
 
 
 @dataclass(frozen=True)
@@ -251,6 +291,21 @@ class PolarBand:
     def width(self) -> int:
         """Full circumference in small build cells around this ring."""
         return self.band.cells
+
+
+def solar_areas(south: int, north: int) -> tuple[PolarBand, ...]:
+    """Native areas in wire order, clipping only the two outside edges."""
+    if type(south) is not int or type(north) is not int or not -POLE_ROW <= south <= north <= POLE_ROW:
+        raise ValueError('invalid solar latitude interval')
+    rings = []
+    lo = south
+    while lo <= north:
+        band = solar_band(lo)
+        edge = -band.first_row if lo < 0 and band.index else band.last_row
+        hi = min(north, edge)
+        rings.append(PolarBand(band, lo, hi))
+        lo = hi + 1
+    return tuple(rings)
 
 
 @dataclass(frozen=True)

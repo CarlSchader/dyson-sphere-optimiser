@@ -6,10 +6,13 @@ from dataclasses import dataclass
 import gzip
 import math
 import struct
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 from urllib.parse import quote
 
-from .planet import BANDS, Pizza, Polar, pizza_spec, polar_spec
+from .planet import BANDS, POLE_ROW, Pizza, Polar, pizza_spec, polar_spec
+
+if TYPE_CHECKING:
+    from .solar import Solar
 
 
 @dataclass(slots=True)
@@ -242,6 +245,47 @@ def encode_slice(spec: Pizza, placements: Iterable[_Stamp], title: str, icon: in
         root = len(areas) - 1
     cursor = (0, areas[root].height - 1 if spec.hemisphere == 'south' else 0)
     return _encode(areas, root, cursor, _slice_stamps(spec, placements), title, icon, description)
+
+
+def encode_solar(site: 'Solar') -> str:
+    """Encode a connected field with explicit band ownership and one common meridian."""
+    from .solar import PANEL
+    from .solar_layout import validate
+
+    validate(site.rings)
+    if site.rings[0].row < site.south or site.rings[-1].row > site.north:
+        raise ValueError('solar field extends outside the requested latitude interval')
+    if site.limit is not None and site.panels > site.limit:
+        raise ValueError('solar field exceeds the building or Mass Construction limit')
+    bands = site.areas
+    root = max(range(len(bands)), key=lambda i: bands[i].cells)
+    areas = [_Area(b.segments, b.cells, b.height) for b in bands]
+    cursor_row = site.cursor_row
+    if len(areas) == 1 and not any(r.closed for r in site.rings):
+        # A partial arc need not select empty land all the way around the planet.
+        end = max(r.xs[-1] for r in site.rings)
+        areas[0] = areas[0]._replace(width=min(bands[0].cells, math.ceil(end) + 1))
+    # Offsets are relative to the target area's SW corner, NOT the SW
+    # corner of the complete selection. South caps have a negative cursor Y.
+    cursor = areas[root].width // 2, cursor_row - bands[root].min_row
+
+    def stamps():
+        i = 0
+        for ring in site.rings:
+            while i < len(bands) and ring.row > bands[i].max_row:
+                i += 1
+            if i >= len(bands) or ring.row < bands[i].min_row or ring.cells != bands[i].cells:
+                raise ValueError('solar ring outside its native area')
+            if ring.xs[-1] >= areas[i].width:
+                raise ValueError('solar ring exceeds its native circumference')
+            yield i, 0, ring.row - bands[i].min_row, [Building(PANEL.id, PANEL.model, x, 0) for x in ring.xs]
+
+    label = f'{site.panels} Solar Panel{"s" if site.panels != 1 else ""}'
+    if abs(cursor_row) == POLE_ROW:
+        target = 'North Pole' if cursor_row > 0 else 'South Pole'
+    else:
+        target = f'row {cursor_row:+d}'
+    return _encode(areas, root, cursor, stamps(), label, PANEL.id, f'Place cursor on {target}. Connect to grid.')
 
 
 def _polar_stamps(spec: Polar, placements: Iterable[_Stamp]) -> Iterable[_Stamp]:

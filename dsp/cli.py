@@ -6,7 +6,7 @@ from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
-from . import capacity_report
+from . import capacity_report, solar
 from .catalog import (
     ACCUMULATOR_MJ, AUX_MACHINES, ITEMS, MACHINES, MASS_LIMITS, RECIPES, RESEARCH, TECH_IDS, TECHNOLOGIES,
     UPGRADE_TITLES, item_id,
@@ -39,7 +39,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     p.add_argument("product", nargs="?", help="output item name or ID")
     p.add_argument("--rate", help="target items or launches/min, decimal or fraction (default 60; omit for throughput)")
-    p.add_argument("--optimize", choices=OBJECTIVES, default="buildings", help="default: buildings")
+    p.add_argument("--optimize", choices=(*OBJECTIVES, 'continuous', 'density'),
+                   help='default: buildings, or footprint for --solar; solar power = mean generation, '
+                        'continuous = minimum generation, density = mean generation per area')
     p.add_argument("--budget", type=int, help="max total buildings, including belts and repeat stamps")
     p.add_argument('--charge-power', metavar='MW',
                    help='surplus grid power available to charge Accumulators, excluding other loads')
@@ -72,6 +74,15 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--lenses", choices=LENS_MODES, default="auto",
                    help="Ray Receiver lens mode for Critical Photon generation (default: auto = graviton if unlocked)")
 
+    sun = p.add_argument_group('photovoltaic generation (no product)')
+    sun.add_argument('--solar', action='store_true',
+                     help='place operational Solar Panels; default: one equatorial ring, one paste')
+    sun.add_argument('--panels', type=int, metavar='N', help='place exactly N panels; --budget is only a ceiling')
+    sun.add_argument('--polar-edge', metavar='DEG', help='equatorward edge of a solar cap, unsigned (default 65.16)')
+    sun.add_argument('--solar-efficiency', metavar='PERCENT', help='planet solar energy ratio (default 100)')
+    sun.add_argument('--axial-tilt', metavar='DEG', help='planet axial tilt in degrees (default 0)')
+    sun.add_argument('--day-length', metavar='SECONDS', help='solar day length, for the energy-per-day report')
+
     sail = p.add_argument_group("Solar Sail ejectors")
     sail.add_argument("--sail", action="store_true",
                       help="place operational EM-Rail Ejectors supplied by an ILS or PLS (omit product)")
@@ -91,12 +102,15 @@ def _parser() -> argparse.ArgumentParser:
     site = p.add_argument_group("placement on a standard planet")
     location = site.add_mutually_exclusive_group()
     location.add_argument("--latitude", metavar="DEGREES",
-                          help="center each stamp on this signed latitude (north positive)")
+                          help="center each stamp or solar ring on this signed latitude (north positive)")
+    location.add_argument('--equator', action='store_true', help='equatorial solar belt (default for --solar)')
+    location.add_argument('--latitude-band', nargs=2, metavar=('SOUTH', 'NORTH'),
+                          help='solar field between two signed latitudes, e.g. --latitude-band -5 5')
     location.add_argument("--pizza", action="store_true",
                           help="plan one station wedge; one paste, rates and limits per slice, "
                                "no exposed belts or compact pass")
     location.add_argument("--polar", action="store_true",
-                          help="concentric rings for Critical Photon or --sail (Bands 4-7; one paste)")
+                          help='solar cap through the pole, or Critical Photon / --sail rings in Bands 4–7')
     site.add_argument("--slices", type=int, choices=SUPPORTED_SLICES,
                       help="pizza slices in one hemisphere (default: 20)")
     site.add_argument("--hemisphere", choices=("north", "south"),
@@ -110,9 +124,9 @@ def _parser() -> argparse.ArgumentParser:
     shape.add_argument("--compact", action="store_true",
                        help="compact arrays and box rows, favoring a square shape without losing throughput")
     shape.add_argument("--dense", dest="compact", action="store_const", const="dense",
-                       help="minimize unused area over squareness, including combined box layouts")
+                       help='minimize unused area over squareness; allow tighter solar ring spacing')
     search.add_argument("--search-budget", type=int, default=DEFAULT_SEARCH_BUDGET, metavar="N",
-                        help=f"maximum graph/mode plans to evaluate (default {DEFAULT_SEARCH_BUDGET})")
+                        help=f'maximum graph/mode plans or continuous solar profiles (default {DEFAULT_SEARCH_BUDGET})')
 
     spray = p.add_argument_group("proliferation")
     spray.add_argument("--proliferator", choices=(0, 1, 2, 3), type=int, default=0,
@@ -185,14 +199,16 @@ def _listing(kind, research):
             lo, hi = band.first_row, band.last_row
             print(f"{float(lo * DEGREES_PER_ROW):g}°..{float(hi * DEGREES_PER_ROW):g}° | "
                   f"{lo}..{hi} | {band.segments} | {band.cells}")
+        print('88.56°..90° | 246..250 | 4 | 20 (solar only; one physical point at the pole)')
         print("Grid centers in either hemisphere; footprint and power checks still apply.")
     elif kind == "items":
         for i in sorted(ITEMS):
             print(i, ITEMS[i])
     elif kind == "equipment":
-        for i, machine in sorted((MACHINES | AUX_MACHINES).items()):
+        recipe_gated = AUX_MACHINES | {solar.PANEL.id: solar.PANEL}
+        for i, machine in sorted((MACHINES | recipe_gated).items()):
             unlocked = i in research.machines
-            if i in AUX_MACHINES:
+            if i in recipe_gated:
                 unlocked = any(i in RECIPES[rid].outputs for rid in research.recipes)
             state = "unlocked" if unlocked else "locked"
             print(i, ITEMS[i], f"({machine.kind}, {state})")
@@ -452,8 +468,10 @@ def _repeat_instructions(result: Result, combined: bool) -> list[str]:
     return [*lines, note]
 
 
-def report(result: Result, combined: bool = False, *, packed=None) -> str:
+def report(result: Result | solar.Solar, combined: bool = False, *, packed=None) -> str:
     """Quantities and flows are totals across all stamp repetitions."""
+    if isinstance(result, solar.Solar):
+        return solar.report(result)
     mode = result.station.upper() if result.station != "none" else "belt-only"
     u = result.research.upgrades
     sci = result.science
@@ -793,10 +811,46 @@ def report(result: Result, combined: bool = False, *, packed=None) -> str:
     return "\n".join(lines)
 
 
+def _solar_command(args, research):
+    if args.product or args.science or args.sail or args.list or args.export_research:
+        raise ValueError('--solar takes no product and cannot be combined with --science, --sail or catalog queries')
+    if args.rate is not None:
+        raise ValueError('--solar places panels, not items/min; use --panels or --budget instead of --rate')
+    if args.pizza or args.slices is not None or args.compact is True:
+        raise ValueError('--solar uses connected rings, not --pizza, --slices or --compact; try --dense')
+    if (args.station not in ('auto', 'none') or args.max_stations is not None or args.warpers != 'none'
+            or args.proliferator or args.spray_recipes or args.spray_delivery != 'auto' or args.self_spray
+            or args.spray_mode != DEFAULT_SPRAY_MODE or args.spray_target != 'both' or not args.icarus_delivery
+            or args.inputs != 'direct' or args.imports or args.supply or args.recipe or args.startup
+            or args.intermediates != 'auto' or args.fractionator_loop != 'auto' or args.charge_power is not None
+            or args.lenses != 'auto' or args.use or args.cap or args.max_lab_height is not None
+            or args.search != DEFAULT_SEARCH):
+        raise ValueError('--solar does not use manufacturing, logistics, spray or equipment options')
+    site = solar.generate_solar(research=research, polar=args.polar, hemisphere=args.hemisphere,
+                                polar_edge=args.polar_edge, latitude=args.latitude, latitude_band=args.latitude_band,
+                                panels=args.panels, budget=args.budget, optimize=args.optimize,
+                                dense=args.compact == 'dense', search_budget=args.search_budget,
+                                solar_efficiency=args.solar_efficiency if args.solar_efficiency is not None else 100,
+                                axial_tilt=args.axial_tilt if args.axial_tilt is not None else 0,
+                                day_length=args.day_length)
+    text = site.combined_blueprint() if args.format != 'report' else None
+    if args.format != 'blueprints':
+        print(solar.report(site), file=sys.stderr)
+    if text is not None:
+        print(text)
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     try:
+        if args.optimize is None:
+            args.optimize = 'footprint' if args.solar else 'buildings'
+        if not args.solar and (args.equator or args.latitude_band is not None or args.optimize not in OBJECTIVES
+                               or any(v is not None for v in (args.panels, args.polar_edge, args.solar_efficiency,
+                                                             args.axial_tilt, args.day_length))):
+            parser.error('solar placement and generation options require --solar')
         if args.intermediates != 'auto' and (args.science or args.list or args.export_research or args.sail):
             parser.error('--intermediates requires a manufacturing graph')
         if args.charge_power is not None and (args.science or args.list or args.export_research or args.sail):
@@ -828,6 +882,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         research = resolve_research(research, mass_construction=args.mass_construction,
                                     pile_sorter_level=args.pile_sorter_level, station_stacking=args.station_stacking,
                                     vertical_construction=args.vertical_construction)
+        if args.solar:
+            return _solar_command(args, research)
         if args.export_research:
             if args.product:
                 parser.error("omit the product when using --export-research")
@@ -868,7 +924,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         else:
             if not args.product and not args.sail:
-                parser.error("provide an output product or use --list, --sail or --science")
+                parser.error("provide an output product or use --list, --solar, --sail or --science")
             depth = int(args.inputs) if args.inputs.isdecimal() else args.inputs
             orbit = 'auto' if args.orbit == 'auto' else int(args.orbit or 1)
             result = generate(

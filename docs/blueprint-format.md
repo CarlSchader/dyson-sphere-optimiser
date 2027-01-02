@@ -185,6 +185,17 @@ start at local Y 1. The southern root starts on planet row −80 and its cursor
 is at local Y 80. A full 20-slice sector selects 51 × 181 positions, including
 these shared boundaries. The 40-slice variant stops after the third band.
 
+[Solar fields](solar.md) use `encode_solar` with upright model-55 panels,
+no recipe, parameters or cargo links, and explicit area ownership. The
+inner disk has 4 longitude segments (20 columns) over absolute rows
+246–250. All longitudes coincide at the pole; at most one panel occupies
+that point. The full 65.16° cap has eight native areas. The cursor offset
+is relative to the *primary* area's southern edge: Y is 69 for the north
+cap and **−55** for the south. Both are pasted by clicking the pole. A
+small cap entirely in the disk includes an empty adjacent area at row
+245 for unambiguous snapping. Single-area solar belts instead use the
+southwest anchor and the reported placement row.
+
 For [concentric polar rings](photons.md) (`--polar`), `encode_polar` uses the
 same south-to-north area-table convention over contiguous Bands 4–7 (segments
 `80, 60, 40, 32`, full circumferences `400, 300, 200, 160`, heights `15, 15,

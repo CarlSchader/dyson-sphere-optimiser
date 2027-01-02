@@ -24,6 +24,9 @@ python -m dsp 'Circuit Board' --rate 120 > circuit.txt 2> report.txt
 # Build from raw ores instead of importing ingots (25 buildings)
 python -m dsp 'Circuit Board' --rate 120 --inputs raw
 
+# Place a dense solar farm in one paste, anchored on the North Pole
+python -m dsp --solar --polar --hemisphere north --optimize footprint --dense
+
 # One PLS for the two ores, spray and boards; move coated ingots by belt
 python -m dsp 'Circuit Board' --inputs raw --rate 120 --station pls --max-stations 1 \
   --proliferator 3 --intermediates belt
@@ -116,6 +119,18 @@ Example single-paste outputs with `--optimize throughput --station ils --researc
   python -m dsp --sail --polar --orbit auto --optimize throughput --proliferator 3
   ```
 
+- **Solar power** ([solar guide](docs/solar.md)): `--solar` places operating Solar Panels, not assemblers. Build an equatorial belt, a signed latitude band or a polar cap all the way to 90°. Supply the planet's solar energy percentage and axial tilt to estimate seasonal output. The default dense polar footprint fits 1,727 panels on a standard planet at full research.
+
+  ```sh
+  # Spread 150 panels for the best sampled minimum on a tilted planet
+  python -m dsp --solar --polar --hemisphere south --panels 150 --dense \
+    --solar-efficiency 110 --axial-tilt 23.5 --optimize continuous
+
+  # One full equatorial belt, or fill a strip spanning several latitudes
+  python -m dsp --solar --equator --dense
+  python -m dsp --solar --latitude-band -5 5 --budget 800 --optimize power
+  ```
+
 - **Critical Photons & polar caps** ([photons guide](docs/photons.md)): request `Critical Photon` to place Ray Receivers in Photon Generation mode (optional `--lenses auto|graviton|none|dark-fog`, 0 kW grid draw). Add `--polar` (`--hemisphere north|south`) for concentric polar-ring blueprints across Bands 4–7.
 
   ```sh
@@ -170,7 +185,9 @@ Run `python -m dsp --help` for all options, or `--list items|recipes|equipment|t
 | `--proliferator 0..3` | Spray belts with Proliferator Mk.I–III (`--spray-target`, `--spray-delivery`, `--self-spray`). |
 | `--spray-mode MODE` | Use extra products wherever supported and speedup otherwise (`prefer-extra`, default). `auto` compares both; `extra` or `speed` forces one. |
 | `--compact`, `--dense` | Tighten arrays and [combined box factories](docs/compact.md#combined-box-factories). Favor a square with `--compact` or less unused area with `--dense`. |
-| `--latitude DEG`, `--pizza`, `--polar` | Build for a specific latitude, a repeatable wedge (`--slices`), or polar receiver or ejector rings (`--hemisphere`). |
+| `--latitude DEG`, `--pizza`, `--polar` | Build for a specific latitude, a repeatable wedge (`--slices`), or polar receiver, ejector or solar rings (`--hemisphere`). |
+| `--solar` | Place [Solar Panels](docs/solar.md). Choose `--equator`, `--latitude`, `--latitude-band SOUTH NORTH` or `--polar`. Set `--panels N` for an exact count. |
+| `--solar-efficiency PERCENT`, `--axial-tilt DEG`, `--day-length SECONDS` | Model the planet for `--solar`. Optimize `footprint`, `power` (mean), `continuous` (sampled minimum) or `density` (mean per area). |
 | `--sail`, `--orbit ID` | Launch Solar Sails instead of manufacturing them. Target a swarm orbit (1–20) or use `auto`. |
 | `--science`, `--matrix LIST` | Generate research-mode labs (`--research-speed`, `--hashes-per-matrix`). |
 | `--lenses MODE` | Ray Receiver lens mode for `Critical Photon` (`auto`, `graviton`, `none`, `dark-fog`). |
@@ -189,13 +206,13 @@ print(factory.rate, factory.buildings, factory.power_kw)
 print(factory.combined_blueprint())
 ```
 
-`generate(...)` accepts the same options as the CLI (`optimize`, `intermediates`, `max_stations`, `proliferator`, `warpers`, `compact`, `latitude`, `pizza`, etc.). For research-mode labs, use `dsp.generate_science(...)`; for EM-Rail Ejector sites, use `dsp.generate_sail(600, orbit=3)`. Invalid or impossible requests raise `ValueError`.
+`generate(...)` accepts the same options as the CLI (`optimize`, `intermediates`, `max_stations`, `proliferator`, `warpers`, `compact`, `latitude`, `pizza`, etc.). For deployed solar power, use `dsp.generate_solar(polar=True, dense=True)`. For research-mode labs, use `dsp.generate_science(...)`; for EM-Rail Ejector sites, use `dsp.generate_sail(600, orbit=3)`. Invalid or impossible requests raise `ValueError`.
 
 ## Documentation
 
 - [Parallel station arrays](docs/arrays.md) · [Paired box-fed smelters](docs/arrays.md#paired-box-fed-smelters) · [Folding arrays (`--compact` / `--dense`)](docs/compact.md)
 - [Universe Matrix arrays](docs/universe.md) · [Research-mode labs (`--science`)](docs/science.md) · [Critical Photons (`--polar`)](docs/photons.md)
-- [Solar Sail ejector arrays](docs/sail.md) · [Planet latitude bands](docs/latitude.md) · [Repeatable pizza slices](docs/pizza.md)
+- [Solar power](docs/solar.md) · [Solar Sail ejector arrays](docs/sail.md) · [Planet latitude bands](docs/latitude.md) · [Repeatable pizza slices](docs/pizza.md)
 - [Station-capped optimization](docs/station-allocation.md) · [Space Warper delivery](docs/warpers.md)
 - [Seeded refinery loops](docs/refinery.md) · [Routed layouts](docs/spatial.md) · [Direct-transfer modules](docs/shared.md)
 - [Research presets & data](docs/research.md) · [Game saves & JSON research profiles](docs/profiles.md) · [Blueprint format & notices](docs/blueprint-format.md)
