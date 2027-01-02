@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
-from . import layout, planet, sail
+from . import charging, layout, planet, sail
 from .allocation import NO_FEEDS, Choice, Factory, Family, SprayFeeds, Tile
 from .catalog import (
     AUX_MACHINES, ITEMS, MACHINES, MASS_LIMITS, RESEARCH, STATION_SLOTS, Machine, Recipe, Research, item_id,
@@ -87,7 +87,7 @@ class Module:
     row: layout.Row
     icon: int
     power_kw: int | Fraction  # per stamp
-    design: str  # row, spatial, shared, belt, linked-box, array, refinery, charger or fractionator
+    design: str  # row, spatial, shared, belt, linked-box, array, refinery, charger, discharger, balanced or fractionator
     parts: tuple[Part, ...] = ()
     lab_layers: tuple[int, ...] = ()  # height at each horizontal base; count includes every layer
     array_lines: int = 0  # separate production lines sharing the stamp's production hub(s)
@@ -115,6 +115,8 @@ class Module:
         if self.segments is None:
             raise ValueError("multi-area pizza and polar modules require the full paste; use result.combined_blueprint()")
         name = f"{ITEMS[self.icon]} factory" if self.parts else f"{self.stage.recipe.name} x{self.count}"
+        if self.design == 'balanced':
+            name = f'Balanced Energy Exchangers x{self.count // 2} pairs'
         return encode(self.row.buildings, name, self.icon, segments=self.segments)
 
 
@@ -212,6 +214,23 @@ class Result:
         return self.plan.charging_mw
 
     @property
+    def discharge_mw(self) -> Fraction:
+        """Power supplied at the planned cell rate before auxiliary loads."""
+        return self.plan.discharge_mw
+
+    @property
+    def discharge_capacity_mw(self) -> Fraction:
+        """Installed sustained discharge ceiling, including transport limits."""
+        return sum((m.row.capacity * m.repeat * charging.MW_PER_CELL_MIN for m in self.modules
+                    if m.design in ('discharger', 'balanced')), Fraction(0))
+
+    @property
+    def exchanger_mode(self) -> str | None:
+        if self.discharge_mw:
+            return 'balanced' if self.modules[0].design == 'balanced' else 'discharge'
+        return 'charge' if self.charging_mw else None
+
+    @property
     def spray_rate(self) -> Fraction:
         return sum((s.spray_rate for s in self.plan.stages), Fraction(0))
 
@@ -225,7 +244,7 @@ class Result:
 
         if self.station == 'none' and len(self.modules) == 1:
             m, = self.modules
-            if m.design in ('belt', 'linked-box') and m.repeat == 1:
+            if m.design in ('belt', 'linked-box', 'discharger', 'balanced') and m.repeat == 1:
                 # A routed chain already has one set of labeled outside
                 # connections. Don't repack it or project its sockets twice.
                 return m.row.buildings
@@ -278,7 +297,9 @@ class Result:
     def _combined_export(self):
         """Return the wire and its single-area records so the CLI only packs once."""
         label = (self.modules[0].stage.recipe.name
-                 if self.science or self.photons or self.sail else ITEMS[self.product])
+                 if self.science or self.photons or self.sail or self.discharge_mw else ITEMS[self.product])
+        if self.exchanger_mode == 'balanced':
+            label = 'Balanced Energy Exchangers'
         if self.pizza is not None:
             from .codec import encode_slice
 
@@ -448,6 +469,7 @@ class _Layouts:
     lenses: str | None = None
     sail_orbit: int | str | None = None
     fractionator_loop: str = "auto"
+    balance_exchange: bool = False
     intermediates: str = 'native'
     product: int | None = None
     balanced: bool = False
@@ -693,7 +715,8 @@ class _Layouts:
 
             limit = min((c for c in (self.limit, self.building_budget) if c is not None), default=None)
             constrained = limit is not None or self.latitude is not None or self.sector is not None
-            for bank in chargers(stage, self.belt, sorter, self.station, self.research,
+            for bank in chargers(stage, self.belt, sorter, self.station, self.research, balanced=self.balance_exchange,
+                                 projected=self.latitude is not None or self.sector is not None,
                                  warpers=self.warpers, multi=multi, limit=limit, constrained=constrained):
                 yield bank.count, None, (), bank.estimate, bank
             return
@@ -869,6 +892,11 @@ class _Layouts:
                         if frac:
                             # Full-circulation working draw, including any speedup power penalty.
                             power += count * (frac.machine_kw - machine.kw)
+                        elif recipe == charging.DISCHARGING:
+                            # Transfer is generation, not consumption. At the rated
+                            # deficit the matched recharge bank is idle. Report
+                            # both capacities apart from the auxiliary load.
+                            power -= machine.kw * row.counts[machine.id]
                         elif spray and recipe.kind != 'ejector':
                             # Charging accelerates energy transfer without a manufacturing penalty.
                             factor = spray.speed_factor if recipe.kind == 'exchanger' else spray.power_factor
@@ -887,7 +915,8 @@ class _Layouts:
                                     stations=stations, delivery=source, array=array,
                                     auto_feeds=self._auto_feeds(source, stations, recipe),
                                     depots=row.counts.get(2101, 0) if self.station == 'box' else 0,
-                                    splitter_boxes=(array.request.splitter_boxes if frac else
+                                    splitter_boxes=(array.request.splitter_boxes
+                                                    if frac or recipe.kind == 'exchanger' else
                                                     self.station == 'box' and 2020 in row.counts),
                                     width=row.width, height=row.height)
                         if stage.feedback:
@@ -1251,6 +1280,7 @@ def _build(product: int, rate: Fraction, solution: Choice, unit: Plan, layouts: 
         frac = tile.array.fractionation if stage.recipe.kind == 'fractionator' and tile.array else None
         links = tile.shared.belt_items if tile.shared is not None else None
         design = ("belt" if links else "linked-box" if links is not None else
+                  'balanced' if layouts.balance_exchange else 'discharger' if stage.recipe == charging.DISCHARGING else
                   "charger" if stage.recipe.kind == 'exchanger' else "fractionator" if frac
                   else "refinery" if stage.feedback else "shared" if parts
                   else "array" if tile.array is not None else "row" if stage.recipe.kind == "receiver"
@@ -1311,6 +1341,9 @@ def generate(
     sail_orbit: int | str | None = None,
     fractionator_loop: str = "auto",
     charge_power: Rate | None = None,
+    discharge_power: Rate | None = None,
+    exchanger: str | None = None,
+    precoated_cells: int = 0,
 ) -> Result:
     """Generate blueprints for `rate` products/min (default 60).
 
@@ -1361,6 +1394,10 @@ def generate(
     to 'individual', 'shared' or 'opposed' pins 115 and that circulation topology.
     `charge_power` sets MW of surplus grid power available to Energy Exchangers
     for charging Accumulators, including upstream stages of Orbital Collector plans.
+    `discharge_power` sizes dischargers by gross MW instead of cells/min and
+    implies `exchanger='discharge'`. Choose `exchanger='balanced'` for matched
+    recharging on the same grid. Both produce empty Accumulators at full load.
+    `precoated_cells` 1–3 promises a uniform imported coating instead of a local coater.
     """
     if type(pizza) is not bool:
         raise ValueError("pizza must be a boolean")
@@ -1427,7 +1464,30 @@ def generate(
         raise ValueError("box warper delivery requires Depot Mk.I and Logistics Distributor research")
     belt = max(equipment["belt"], key=lambda m: m.speed)
     product = item_id(product)
-    if intermediates not in ('auto', 'native') and (sail_orbit is not None or product == 1208):
+    if exchanger is None and discharge_power is not None:
+        exchanger = 'discharge'
+    if exchanger is not None and exchanger not in charging.MODES:
+        raise ValueError('exchanger must be charge, discharge or balanced')
+    discharging = exchanger in ('discharge', 'balanced')
+    if type(precoated_cells) is not int or precoated_cells not in (0, 1, 2, 3):
+        raise ValueError('precoated_cells must be 0, 1, 2 or 3')
+    if precoated_cells and (not discharging or proliferator or self_spray or spray_recipes
+                            or spray_delivery != 'auto' or spray_target != 'both' or spray_mode != DEFAULT_SPRAY_MODE):
+        raise ValueError('--precoated-cells requires discharge or balanced mode without local spray options')
+    if exchanger == 'charge' and (product != charging.FULL or discharge_power is not None):
+        raise ValueError('Charge mode produces Accumulator (full) and cannot use --discharge-power')
+    if discharging:
+        if product != charging.EMPTY or sail_orbit is not None:
+            raise ValueError('discharge produces empty Accumulators; omit the product or select Accumulator')
+        if charge_power is not None:
+            raise ValueError('--charge-power is a surplus limit for charging, not a discharge target')
+        if inputs != 'direct' or _ids(imports) or recipes or startup != 'manual' or fractionator_loop != 'auto':
+            raise ValueError('discharge imports full Accumulators directly; omit crafting and startup options')
+        if exchanger == 'balanced' and 87 not in research.recipes:
+            raise ValueError('balanced Energy Exchangers require Splitter research (recipe 87)')
+        if discharge_power is not None and rate is not None:
+            raise ValueError('choose --discharge-power in MW or --rate in cells/min, not both')
+    if intermediates not in ('auto', 'native') and (sail_orbit is not None or product == 1208 or discharging):
         raise ValueError('--intermediates requires a manufacturing graph')
     surplus_mw = _rate(charge_power) if charge_power is not None else None
     if surplus_mw is not None and (sail_orbit is not None or product == 1208):
@@ -1467,6 +1527,12 @@ def generate(
     if polar and sail_orbit is None:
         raise ValueError("--polar applies only to Critical Photon generation or --sail")
     supplies = {i: _rate(v) for i, v in _by_id(supply).items()}
+    if discharge_power is not None:
+        cells = _rate(discharge_power) / charging.MW_PER_CELL_MIN
+        if optimize == 'throughput':
+            supplies[charging.FULL] = min(cells, supplies.get(charging.FULL, cells))
+        else:
+            rate = cells
     if optimize == "throughput":
         if rate is not None:
             raise ValueError("omit the target rate when optimizing throughput")
@@ -1497,12 +1563,14 @@ def generate(
         route = 40
     if route and pins.setdefault(DEUTERIUM, route) != route:
         raise ValueError('conflicting Deuterium recipe, loop or machine selections')
-    plans = unit_plans(product, research, inputs, frozenset(_ids(imports)), supplies, pins, policy, info)
+    plans = (charging.discharge_plans(policy, research, info, precoated_cells=precoated_cells) if discharging else
+             unit_plans(product, research, inputs, frozenset(_ids(imports)), supplies, pins, policy, info))
     joint = _rank_warpers(station, optimize, warpers, sector)
     auto_sources = (max_stations is not None or pizza or joint) and spray_delivery == "auto"
     layouts = _Layouts(equipment, belt, station, research, optimize, info, max_lab_height,
                        max_stations, warpers, auto_sources, joint, budget, startup, center, sector,
                        fractionator_loop=fractionator_loop, product=product, balanced=compact is True,
+                       balance_exchange=exchanger == 'balanced',
                        intermediates=('native' if station == 'box' or (search == 'rows' and intermediates == 'auto')
                                       else intermediates))
     price_links = station == 'box' and intermediates in ('auto', 'belt')
@@ -1537,14 +1605,27 @@ def generate(
             raise ValueError("feedback layout is missing a dedicated startup belt")
     if pizza and (not placements or (budget is not None and result.buildings > budget)):
         raise ValueError("pizza placements exceed the per-slice building or research limit")
-    charge_hubs = station in STATION_SLOTS and result.charging_mw > 0
+    if exchanger == 'balanced':
+        from .exchange_loop import circuits
+
+        for m in result.modules:
+            returns = circuits(m.row.buildings)
+            if len(returns) != m.array_lines or 2 * sum(returns.values()) != m.count:
+                raise ValueError('balanced exchangers require a complete priority loop per line')
+    exchange_hubs = station in STATION_SLOTS and result.exchanger_mode is not None
     routed_hubs = station in STATION_SLOTS and any(m.design in ('belt', 'linked-box') for m in result.modules)
-    if max_stations is not None or warpers != "none" or loops or pizza or charge_hubs or routed_hubs:
+    if max_stations is not None or warpers != "none" or loops or pizza or exchange_hubs or routed_hubs:
         flow = result.station_flow
         if routed_hubs and (flow.returned != rate or flow.stations != choice.stations):
             raise ValueError('routed station connections do not match planned product returns')
-        if charge_hubs and flow.returned != rate:
-            raise ValueError('station returns cannot sustain the selected output with Accumulator charging')
+        if exchange_hubs and flow.returned != rate:
+            raise ValueError('station returns cannot sustain the selected Energy Exchanger output')
+        if exchange_hubs and discharging:
+            lines = sum(m.array_lines * m.repeat for m in result.modules)
+            feeds = sum(h.repeat for h in flow.hubs for p in h.ports
+                        if p.role == 'ingredient' and p.item == charging.FULL)
+            if feeds != lines or flow.product_ports != lines or flow.stations != choice.stations:
+                raise ValueError('each discharge line needs a full-cell feed and an empty-cell return')
         if (max_stations is not None or pizza) and ((max_stations is not None and flow.stations > max_stations)
                                                     or flow.returned != rate or flow.stations != choice.stations):
             raise ValueError("station connections cannot sustain the selected product rate within the cap")
@@ -1569,6 +1650,15 @@ def generate(
         if budget is not None and result.buildings > budget:
             raise ValueError('no complete routed factory fits the building budget')
     return _finish_boxes(result, icarus_delivery)
+
+
+def generate_discharge(rate: Rate | None = None, *, discharge_power: Rate | None = None,
+                       balanced: bool = False, **options) -> Result:
+    """Size discharge or balanced backup by full cells/min or gross MW."""
+    if type(balanced) is not bool:
+        raise ValueError('balanced must be a boolean')
+    return generate(charging.EMPTY, rate, discharge_power=discharge_power,
+                    exchanger='balanced' if balanced else 'discharge', **options)
 
 
 def generate_sail(rate: Rate | None = None, *, orbit: int | str = 1, **options) -> Result:

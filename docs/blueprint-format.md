@@ -57,13 +57,15 @@ to your power grid.
 
 ## Energy Exchangers
 
-[Accumulator charging](charging.md) uses the native Charge parameter, not
-crafting recipe 77. The exchanger itself acts as a power node; an intake
-sorter connects two belts, and the opposite port discharges onto a shared
-full-cell collector. The output is rated unstacked. The 11.7 m upper
-housing sets the minimum pitch, while the narrower 7.8 m ground body
-allows belts to run closer. The charger uses surplus power independently
-of the logistics charging limits above.
+[Energy exchange](charging.md) uses item 2209, model 45 and one mode word:
+`1` charges, `-1` discharges. Neither uses crafting recipe 77. The exchanger
+is a power node. A filtered sorter transfers cells between belts; the input
+spur enters local port 2 and the opposite port 0 feeds an unstacked
+collector. The 11.7 m upper housing sets the minimum pitch, while the
+narrower 7.8 m ground body allows belts to run closer. In a balanced arm,
+two unfiltered splitters give priority to the output feeding local chargers
+and the input from their full-cell return. Only the empty-cell overflow
+reaches external storage. Both priorities turn with a west-facing bank.
 
 ## Box logistics
 

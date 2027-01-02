@@ -446,7 +446,7 @@ def _belt(buildings, belt, sorter, lane, item, demand, *, splitter_boxes=False, 
     path = list(lane.lead)
     path.extend((x, lane.y, 0) for x in lane.run)
     path.extend(tail)
-    if lane.lead and not demand:
+    if (lane.lead or tail) and not demand:
         path.reverse()
     hub, port = (lane.station if lane.lead else -1), lane.port
     if splitter_boxes:

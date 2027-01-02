@@ -139,7 +139,12 @@ def _hubs(index, module, product, upgrades, feed_items=(), feeds=None):
     pickups = defaultdict(set)
     split_in, split_out = defaultdict(list), defaultdict(list)
     receiver_in, receiver_out = set(), set()
-    charger_out, fractionator_out = set(), set()
+    charger_out, discharger_out, fractionator_out = set(), set(), set()
+    balanced_returns = {}
+    if module.design == 'balanced':
+        from .exchange_loop import circuits
+
+        balanced_returns = circuits(bs)
     belt_sorters = []
     for i, b in enumerate(bs):
         if i in belts:
@@ -151,8 +156,11 @@ def _hubs(index, module, product, upgrades, feed_items=(), feeds=None):
                 split_out[b.input].append(i)
             elif b.input >= 0 and _photon_receiver(bs[b.input]):
                 receiver_out.add(i)
-            elif b.input >= 0 and bs[b.input].item == 2209 and bs[b.input].params == (1,):
-                charger_out.add(i)
+            elif b.input >= 0 and bs[b.input].item == 2209 and b.input_from_slot == 0:
+                if bs[b.input].params == (1,):
+                    charger_out.add(i)
+                elif bs[b.input].params == (-1,) and module.design != 'balanced':
+                    discharger_out.add(i)
             elif b.input >= 0 and bs[b.input].item == 2314 and b.input_from_slot == 0:
                 # Only port zero produces Deuterium. The two side ports
                 # circulate Hydrogen and never count toward station returns.
@@ -240,8 +248,9 @@ def _hubs(index, module, product, upgrades, feed_items=(), feeds=None):
                         and all(bs[s.input].recipe == module.stage.recipe.id for s in producers)):
                     role = "product"
                     capacity = 60 * stack * min(MACHINES[bs[j].item].speed for j in path)
-            elif not receiver_out.isdisjoint(path) or not charger_out.isdisjoint(path):
-                item = 1208 if not receiver_out.isdisjoint(path) else 2207
+            elif (not receiver_out.isdisjoint(path) or not charger_out.isdisjoint(path)
+                  or not discharger_out.isdisjoint(path) or edge in balanced_returns):
+                item = 1208 if not receiver_out.isdisjoint(path) else 2207 if not charger_out.isdisjoint(path) else 2206
                 stack = 1  # Direct port taps do not have a piling arm.
                 if product == item and (item, "supply") in storage and params[192 + 4 * slot] == 2:
                     role = "product"

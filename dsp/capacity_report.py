@@ -187,7 +187,17 @@ def lines(module: Module, result: Result) -> list[str]:
         per = charging.rate(stage.spray)
         count = module.count * module.repeat
         capacity = module.row.capacity * module.repeat
-        mw = per * charging.ACCUMULATOR_MJ / 60
+        mw = per * charging.MW_PER_CELL_MIN
+        if module.design in ('discharger', 'balanced'):
+            paired = module.design == 'balanced'
+            units = count // 2 if paired else count
+            limit = 'exchange speed' if capacity == units * per else 'cargo or spray delivery'
+            text = [f'Per Energy Exchanger: {per} cells/min at {mw} MW. Exchange preserves spray marks.',
+                    f'Installed discharge capacity: {capacity}/min; {units * mw} MW peak. Limit: {limit}.']
+            if paired:
+                text.append(f'Matched recharge capacity: {units * mw} MW peak. '
+                            'Circulating cells do not need fresh spray.')
+            return text
         limit = 'charging speed' if capacity == count * per else 'cargo or spray delivery'
         text = [f'Per Energy Exchanger: {per} full cells/min at {mw} MW. '
                 f'Installed charging capacity: {capacity}/min; {count * mw} MW peak. Limit: {limit}.']

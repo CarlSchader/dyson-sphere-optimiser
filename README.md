@@ -143,11 +143,14 @@ Example single-paste outputs with `--optimize throughput --station ils --researc
     --research all-no-fog-machines --proliferator 3 --warpers auto
   ```
 
-- **Full Accumulators** ([charging guide](docs/charging.md)): `Accumulator (full)` places Energy Exchangers in Charge mode. Charging uses 9 MW of surplus power per full cell/min. Orbital Collector chains include it automatically when expanding beyond direct ingredients.
+- **Energy Exchangers** ([charging and discharge guide](docs/charging.md)): `Accumulator (full)` places chargers. Orbital Collector chains include charging automatically when expanding beyond direct ingredients. `--discharge-power` sizes a bank of dischargers in MW. Add `--balanced` for backup power: paired chargers absorb surplus so the net drain on imported cells tracks the grid deficit.
 
   ```sh
   python -m dsp 'Accumulator (full)' --station box --rate 60 --proliferator 3 --dense
   python -m dsp 'Accumulator (full)' --optimize throughput --charge-power 270 --station pls
+  python -m dsp --discharge-power 270 --station box --proliferator 3 --dense --combine
+  python -m dsp --balanced --discharge-power 540 --precoated-cells 3 \
+    --station ils --max-stations 1 --warpers auto --optimize footprint --dense --combine
   ```
 
 - **Deuterium** ([fractionation guide](docs/fractionation.md)): joint search compares the collider (recipe 40) with individual, shared and opposing Hydrogen loops (115). Fractionation uses one fresh Hydrogen per Deuterium, but output is an **expected average**. With Mk.II belts and sorters capped, Automatic Pilers can still fill four-high loops:
@@ -177,7 +180,10 @@ Run `python -m dsp --help` for all options, or `--list items|recipes|equipment|t
 | `--recipe ITEM=ID` | Force a specific recipe ID (rare recipes, alternate routes, or refinery loops). |
 | `--fractionator-loop MODE` | `opposed`, `individual` or `shared` forces that [Hydrogen loop](docs/fractionation.md); `auto` leaves the route open. |
 | `--max-stations N`, `--budget N` | Limit total logistics stations or total buildings across the whole factory. |
+| `--exchanger MODE` | Place `charge`, `discharge` or `balanced` Energy Exchangers. `--discharge` and `--balanced` are shortcuts. |
 | `--charge-power MW` | Limit the grid surplus available to [charge Accumulators](docs/charging.md), including in upstream stages. |
+| `--discharge-power MW` | Size discharge or balanced backup by gross power instead of `--rate` (cells/min). A ceiling with `--optimize throughput`. |
+| `--precoated-cells 1..3` | Assume every incoming full Accumulator is already coated at that tier, instead of using `--proliferator` locally. |
 | `--station MODE` | Production logistics: `auto` (ILS, PLS or exposed belts), `ils`, `pls`, [`box`](docs/blueprint-format.md#box-logistics), or `none` (exposed belts). |
 | `--intermediates MODE`, `--intermediaries MODE` | [Transport between recipes](docs/intermediates.md): prefer local links (`auto`), require `belt` or `box`, or use the original layouts (`native`). `--station` still controls external cargo. |
 | `--no-icarus` | Disable two-way Icarus delivery on all boxes, including spray and warper boxes. Box-to-box logistics stay enabled. |
@@ -206,7 +212,7 @@ print(factory.rate, factory.buildings, factory.power_kw)
 print(factory.combined_blueprint())
 ```
 
-`generate(...)` accepts the same options as the CLI (`optimize`, `intermediates`, `max_stations`, `proliferator`, `warpers`, `compact`, `latitude`, `pizza`, etc.). For deployed solar power, use `dsp.generate_solar(polar=True, dense=True)`. For research-mode labs, use `dsp.generate_science(...)`; for EM-Rail Ejector sites, use `dsp.generate_sail(600, orbit=3)`. Invalid or impossible requests raise `ValueError`.
+`generate(...)` accepts the same options as the CLI (`optimize`, `intermediates`, `max_stations`, `proliferator`, `warpers`, `compact`, `latitude`, `pizza`, etc.). For battery backup, use `dsp.generate_discharge(discharge_power=540, balanced=True)`. For deployed solar power, use `dsp.generate_solar(polar=True, dense=True)`. For research-mode labs, use `dsp.generate_science(...)`; for EM-Rail Ejector sites, use `dsp.generate_sail(600, orbit=3)`. Invalid or impossible requests raise `ValueError`.
 
 ## Documentation
 

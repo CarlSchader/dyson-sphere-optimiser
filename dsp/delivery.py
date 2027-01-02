@@ -215,7 +215,10 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
     When reusing, the first host station is building 0 with port 2 assigned
     to the spray item. Otherwise the source is entirely part of this bill.
     """
-    if len(buses) not in (1, 2) or any(not -6 <= lo <= hi <= 6 for _, lo, hi in buses):
+    # A single strip may span the two outer belts of a balanced exchanger.
+    # A two-strip feed needs the y=-7 crossover clear of all coaters.
+    reach = 7 if len(buses) == 1 else 6
+    if len(buses) not in (1, 2) or any(not -reach <= lo <= hi <= reach for _, lo, hi in buses):
         raise ValueError("spray needs one or two unobstructed transverse buses")
     x, low, high = buses[0]
     kind = spray.delivery

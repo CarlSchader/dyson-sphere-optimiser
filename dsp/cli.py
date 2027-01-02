@@ -6,7 +6,7 @@ from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
-from . import capacity_report, solar
+from . import capacity_report, charging, solar
 from .catalog import (
     ACCUMULATOR_MJ, AUX_MACHINES, ITEMS, MACHINES, MASS_LIMITS, RECIPES, RESEARCH, TECH_IDS, TECHNOLOGIES,
     UPGRADE_TITLES, item_id,
@@ -43,8 +43,20 @@ def _parser() -> argparse.ArgumentParser:
                    help='default: buildings, or footprint for --solar; solar power = mean generation, '
                         'continuous = minimum generation, density = mean generation per area')
     p.add_argument("--budget", type=int, help="max total buildings, including belts and repeat stamps")
-    p.add_argument('--charge-power', metavar='MW',
-                   help='surplus grid power available to charge Accumulators, excluding other loads')
+    exchange = p.add_argument_group('operational Energy Exchangers')
+    mode = exchange.add_mutually_exclusive_group()
+    mode.add_argument('--exchanger', choices=charging.MODES,
+                      help='place chargers, dischargers or balanced pairs; omit the product')
+    mode.add_argument('--discharge', dest='exchanger', action='store_const', const='discharge',
+                      help='import full Accumulators and export empties')
+    mode.add_argument('--balanced', dest='exchanger', action='store_const', const='balanced',
+                      help='pair dischargers with priority-fed chargers on the same grid')
+    exchange.add_argument('--charge-power', metavar='MW',
+                          help='surplus grid power available to charge Accumulators, excluding other loads')
+    exchange.add_argument('--discharge-power', metavar='MW',
+                          help='gross power target instead of --rate (ceiling with throughput); implies --discharge')
+    exchange.add_argument('--precoated-cells', type=int, choices=(1, 2, 3), default=0,
+                          help='discharge full cells already coated at this tier; omit local spray equipment')
     p.add_argument("--max-stations", type=int, metavar="N",
                    help="limit all ILS and PLS, including spray hubs and repeats; can bound throughput alone")
     p.add_argument("--inputs", default="direct", metavar="direct|raw|N",
@@ -224,6 +236,7 @@ def _listing(kind, research):
                   _items(recipe.inputs), "->", _items(recipe.outputs))
         state = 'unlocked' if 77 in research.recipes and 2209 in research.machines else 'locked'
         print(f'Charge (Energy Exchanger mode, {state}, speed only): 1 x Accumulator -> 1 x Accumulator (full)')
+        print(f'Discharge (Energy Exchanger mode, {state}, speed only): 1 x Accumulator (full) -> 1 x Accumulator')
     else:
         ids = {name: i for i, name in (TECH_IDS | UPGRADE_TITLES).items()}
         for name in sorted(TECHNOLOGIES.keys() | ids.keys()):
@@ -244,14 +257,17 @@ def _search_summary(result: Result) -> list[str]:
         return []
     coverage = "search budget reached; plans remain untested" if info.truncated else "graph/mode choices exhausted"
     modes = {s.recipe.id: s.spray.mode if s.spray else "off" for s in result.plan.stages}
-    graph = ", ".join(f"{i or 'charge'}:{modes.get(i, 'idle')}" for i in result.plan.recipe_ids)
+    operation = result.exchanger_mode or 'charge'
+    graph = ", ".join(f"{i or operation}:{modes.get(i, 'idle')}" for i in result.plan.recipe_ids)
     show_arrays = info.arrays or result.max_stations is not None or result.pizza or result.sail
     arrays = f", {info.arrays} arrays" if show_arrays else ""
     if info.refineries:
         arrays += f", {info.refineries} feedback layouts"
     if info.routed:
         arrays += f", {info.routed} routed chains"
-    if result.sail is not None:
+    if result.discharge_mw:
+        summary_line = f"Energy Exchanger mode: {operation}; coating effect: {modes.get(0, 'off')}"
+    elif result.sail is not None:
         summary_line = f"Solar Sail coating: {'speedup' if modes.get(0) == 'speed' else 'off'}"
     elif result.science is not None:
         summary_line = f"Research mode effect: {'extra hashes' if modes.get(0) == 'extra' else 'off'}"
@@ -454,6 +470,8 @@ def _repeat_instructions(result: Result, combined: bool) -> list[str]:
             label, units = 'matrix consumption per type', 1
         elif result.sail:
             label, units = 'nominal Solar Sail launches', 1
+        elif result.discharge_mw:
+            label, units = 'discharged cells', 1
         else:
             label, units = ITEMS[module.icon], stage.outputs[module.icon]
         # Shared stamp capacities are already measured in terminal products.
@@ -479,7 +497,24 @@ def report(result: Result | solar.Solar, combined: bool = False, *, packed=None)
     sail = result.sail
     special = sci is not None or ph is not None or sail is not None
     area = "nominal repeat-pitch cells" if result.pizza else "grid cells"
-    if sail is not None:
+    if result.discharge_mw:
+        balanced = result.exchanger_mode == 'balanced'
+        title = 'Balanced Energy Exchangers' if balanced else 'Accumulator discharge'
+        header = [f'{title}: {result.discharge_mw} MW gross | {result.optimize} | {mode}',
+                  f'Sustained discharge capacity: {result.discharge_capacity_mw} MW. '
+                  f'At the design load: {result.rate} full cells/min in, {result.rate} empty cells/min out '
+                  f'({ACCUMULATOR_MJ} MJ per cell).',
+                  'Sizing is not a throttle. The kW total covers auxiliary equipment and standby only.',
+                  'Provide startup power for logistics and sorters, or load a discharger manually.']
+        if balanced:
+            header.append('Put both banks on the same grid. Recharging absorbs surplus; net imports cover '
+                          'the grid deficit after startup. Both banks can run at full rate even at zero deficit.')
+        else:
+            header.append('Discharge takes priority over ordinary generation. Use --balanced for backup power.')
+        spray = result.modules[0].stage.spray
+        if spray and spray.precoated:
+            header.append(f'All imported full Accumulators must already carry {ITEMS[spray.item]}; no local coater.')
+    elif sail is not None:
         orbit = 'Auto Orbit' if sail.orbit == 'auto' else f'swarm orbit {sail.orbit}'
         header = [
             f"Solar Sail launch: {result.rate}/min nominal | {result.optimize} | {mode} | {orbit}",
@@ -540,7 +575,7 @@ def report(result: Result | solar.Solar, combined: bool = False, *, packed=None)
         *_repeat_instructions(result, combined),
         f"Upgrades: Pile Sorter L{u.pile_sorter}, station stacking L{u.station_stacking}, "
         f"Vertical Construction L{u.vertical_construction} (lab height cap {result.max_lab_height})",
-        f"External inputs: {_rates(result.plan.imports)}",
+        f"External inputs: {_rates(result.plan.imports)}" + (' at design load' if result.discharge_mw else ''),
         *([] if special else [f"Surplus to remove: {_rates(result.plan.surplus)}"]),
         f"Total: {result.buildings} buildings, {footprint} {area}, "
         f"{result.power_kw} kW (active equipment + station/distributor standby)",
@@ -552,8 +587,8 @@ def report(result: Result | solar.Solar, combined: bool = False, *, packed=None)
     if seeds:
         lines.append(f"One-time startup stock for all placements (not a steady import): {_items(seeds)}")
     capped = result.max_stations is not None or result.pizza is not None or result.polar is not None
-    charging_hub = result.charging_mw and result.station in ('ils', 'pls')
-    if capped or result.warpers != "none" or seeds or charging_hub or routed or (special and result.station != 'none'):
+    exchange_hub = result.exchanger_mode and result.station in ('ils', 'pls')
+    if capped or result.warpers != "none" or seeds or exchange_hub or routed or (special and result.station != 'none'):
         from . import station_flow
 
         lines.extend(station_flow.lines(result))
@@ -634,7 +669,8 @@ def report(result: Result | solar.Solar, combined: bool = False, *, packed=None)
                 tag = "sail mode" if sail else "research mode" if sci is not None else f"recipe {recipe.id}"
                 unit_label = " conversions/min" if m.fractionation else "/min" if sci or sail else " cycles/min"
                 if recipe.kind == 'exchanger':
-                    tag, unit_label = 'Charge mode', ' cells/min'
+                    tag = {'discharger': 'Discharge mode', 'balanced': 'Balanced mode'}.get(m.design, 'Charge mode')
+                    unit_label = ' cells/min'
                 sorter_name = 'no sorters' if m.fractionation and not m.row.counts.get(m.sorter.id) else ITEMS[m.sorter.id]
                 transport = f"{ITEMS[m.belt.id]}, {sorter_name}"
                 lines.extend([
@@ -677,8 +713,17 @@ def report(result: Result | solar.Solar, combined: bool = False, *, packed=None)
                 lines.append(f"   {f.loop.capitalize()} Hydrogen loops: {loops} per stamp, "
                              f"{m.count // loops} Fractionator(s) per loop. Fresh Hydrogen replaces conversions only.")
         elif m.stage.recipe.kind == 'exchanger' and not m.parts:
-            lines.append(f'   {m.array_lines} charging line(s) per stamp. Supply empty Accumulators and '
-                         'keep the full-cell returns clear.')
+            if m.design == 'balanced':
+                lines.append(f'   {m.count // 2} discharge + {m.count // 2} charge per stamp, '
+                             f'{m.array_lines} priority loop(s). Empty cells feed chargers before export; '
+                             'recharged cells feed dischargers before imports.')
+                lines.append('   Supply full cells for startup and leave space for empty-cell overflow.')
+            elif m.design == 'discharger':
+                lines.append(f'   {m.array_lines} discharge line(s) per stamp. Supply full Accumulators and '
+                             'keep the empty-cell returns clear.')
+            else:
+                lines.append(f'   {m.array_lines} charging line(s) per stamp. Supply empty Accumulators and '
+                             'keep the full-cell returns clear.')
         elif m.array_lines and result.station == 'box' and m.machine.kind == 'smelter':
             item, = m.stage.inputs
             feeds = sum(b.item == 2107 and b.filter_id == item and b.params[1] == 2 for b in m.row.buildings)
@@ -795,7 +840,7 @@ def report(result: Result | solar.Solar, combined: bool = False, *, packed=None)
     chargers = ((2103, "PLS"), (2104, "ILS"), (2107, "distributor"))
     limits = [f"{label} {MAX_CHARGE_MW[item]} MW" for item, label in chargers if counts[item]]
     if limits:
-        label = 'Logistics charging limits' if result.charging_mw else 'Charging limits'
+        label = 'Logistics charging limits' if result.exchanger_mode else 'Charging limits'
         lines.append(f"{label} per building: {', '.join(limits)}. "
                      "Actual draw varies and is excluded from the kW total.")
     sources = {s.spray.delivery for s in result.plan.stages if s.spray_rate}
@@ -851,6 +896,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                                or any(v is not None for v in (args.panels, args.polar_edge, args.solar_efficiency,
                                                              args.axial_tilt, args.day_length))):
             parser.error('solar placement and generation options require --solar')
+        if args.discharge_power is not None and args.exchanger is None:
+            args.exchanger = 'discharge'
+        if args.precoated_cells and not args.exchanger:
+            parser.error('--precoated-cells requires discharge or balanced mode')
+        if args.exchanger:
+            if args.science or args.list or args.export_research or args.sail or args.solar:
+                parser.error('Energy Exchanger modes require a standalone Accumulator operation')
+            if args.product is None:
+                args.product = charging.FULL if args.exchanger == 'charge' else charging.EMPTY
         if args.intermediates != 'auto' and (args.science or args.list or args.export_research or args.sail):
             parser.error('--intermediates requires a manufacturing graph')
         if args.charge_power is not None and (args.science or args.list or args.export_research or args.sail):
@@ -942,7 +996,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 search=args.search, search_budget=args.search_budget, compact=args.compact,
                 latitude=args.latitude, pizza=args.pizza, slices=args.slices, hemisphere=args.hemisphere,
                 lenses=args.lenses, polar=args.polar, fractionator_loop=args.fractionator_loop,
-                charge_power=args.charge_power,
+                charge_power=args.charge_power, discharge_power=args.discharge_power, exchanger=args.exchanger,
+                precoated_cells=args.precoated_cells,
             )
             if args.startup and not result.seeds:
                 parser.error("--startup requires a running feedback recipe selected with --recipe")

@@ -93,7 +93,7 @@ class Spray:
         return _ZERO
 
     def _retained(self, recipe: Recipe) -> int:
-        # Charging changes the cell's state, not its spray marks.
+        # Exchanging energy changes the cell's state, not its spray marks.
         if recipe.kind == 'exchanger' and self.mode == 'speed':
             return self.effect_tier or self.tier
         return 0
@@ -139,7 +139,7 @@ def validate_spray(recipe: Recipe, spray: Spray, research: Research | None = Non
     if not isinstance(spray, Spray):
         raise ValueError("Expected a concrete Spray policy")
     if spray.mode == "extra" and not recipe.productive:
-        label = 'Accumulator charging' if recipe.kind == 'exchanger' else f'Recipe {recipe.id} ({recipe.name})'
+        label = 'Energy exchange' if recipe.kind == 'exchanger' else f'Recipe {recipe.id} ({recipe.name})'
         raise ValueError(f'{label} allows speedup only, not extra products')
     if research is None or not spray.needs_supply(recipe):
         return

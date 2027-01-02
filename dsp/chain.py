@@ -60,7 +60,13 @@ class Plan:
     def charging_mw(self) -> Fraction:
         """Energy stored per second, independent of how many chargers share it."""
         return sum((s.cycles * ACCUMULATOR_MJ / 60
-                    for s in self.stages if s.recipe.kind == 'exchanger'), Fraction(0))
+                    for s in self.stages if s.recipe.kind == 'exchanger' and 2207 in s.outputs), Fraction(0))
+
+    @property
+    def discharge_mw(self) -> Fraction:
+        """Gross power available at full scheduled draw, before auxiliary loads."""
+        return sum((s.cycles * ACCUMULATOR_MJ / 60
+                    for s in self.stages if s.recipe.kind == 'exchanger' and 2206 in s.outputs), Fraction(0))
 
 
 # Positive list: a missing, unsupported or locked recipe is NOT a raw resource.
