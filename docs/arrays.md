@@ -220,8 +220,11 @@ entire bonus with no local coating needs no spray source or self-loop.
 via elevated transverse belts, routed around the south edge for a second
 crossing. Its cap applies to the whole array, including any box extraction
 or self-feed constraint. The logistics option can reuse a matching station
-when a regular slot and clear north port are available. Otherwise it needs
-a dedicated spray hub, which counts against `--max-stations` too. External
+with a free storage slot and a clear belt approach. For example, [Energy
+Exchangers](charging.md) can feed spray from the spare upper east port
+alongside the two cargo belts. A busy port or a self-spray loop can require
+a north approach instead. An additional spray hub, when needed, counts
+against `--max-stations` too. External
 spray and distributor delivery free the cargo station's ports. Follow the
 [priming and hookup instructions](blueprint-format.md).
 

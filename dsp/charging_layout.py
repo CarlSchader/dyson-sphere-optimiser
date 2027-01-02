@@ -108,8 +108,10 @@ def _heads(r: _Request, multi: bool, tight: bool) -> Iterator[_Head]:
         args = ((-1, 0), r.items, frozenset(r.items[:1]), coated, r.station, spray,
                 belt, sorter, r.upgrades, r.warpers, (-bottom, top))
         heads = arrays._heads(*args)
-        if tight and spray and not spray.self_spray and spray.delivery in (r.station, 'box'):
-            heads += arrays._heads(*args, short=True)  # extra compact service heads, not a replacement
+        # Price the actual spray approach before choosing the bank. The
+        # later compact pass changes exchanger pitch, not station sockets.
+        if spray and (spray.delivery == r.station or (tight and spray.delivery == 'box' and not spray.self_spray)):
+            heads += arrays._heads(*args, short=True)
         for h in heads:
             if not multi and len(h.fan.arms) != 1:
                 continue

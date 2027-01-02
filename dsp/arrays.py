@@ -41,14 +41,24 @@ class _Head:
 
 
 def _corridor(port: int) -> set[Cell]:
+    if port == 11:
+        # Spare east socket beside the cargo bundle, through the turn
+        # onto the raised transverse belt at x=11.
+        return {(x, 1) for x in range(4, 12)}
     # array_spray turns the west socket outward to clear a centre depot.
     x = -2 if port == 2 else 1 - port
     return {(1 - port, 4)} | {(x, y) for y in range(4, 19)}
 
 
-def _supply(fan, station, items, inputs, coated, spray, belt, sorter, upgrades, policy):
+def _supply(fan, station, items, inputs, coated, spray, belt, sorter, upgrades, policy, *, short):
     if not spray:
         return None, None, ()
+    buses = []
+    for d in (1, -1):
+        ys = [lane.y for a in fan.arms if a.direction == d
+              for item, lane in zip(items, a.lanes) if item in coated]
+        if ys:
+            buses.append((d * 11, min(ys), max(ys)))
     # Reusing a slot takes a physical port, even if the item is also a feed.
     # A forced internal warper slot must still fit after reserving the spray.
     needed = set(items) | {spray.item}
@@ -58,18 +68,13 @@ def _supply(fan, station, items, inputs, coated, spray, belt, sorter, upgrades, 
     if (station == spray.delivery and (spray.item not in items or spray.item in inputs)
             and len(needed) <= STATION_SLOTS[station]):
         ports = (2, 1, 0) if policy == "box" and station == "ils" else (1, 2, 0)
+        if short and not spray.self_spray and buses and buses[0][0] == 11 and buses[0][2] < 1:
+            ports = (11, *ports)
         reuse = next((p for p in ports if p not in fan.ports
                       and fan.occupied.isdisjoint(_corridor(p))), None)
-    buses = []
-    for d in (1, -1):
-        ys = [lane.y for a in fan.arms if a.direction == d
-              for item, lane in zip(items, a.lanes) if item in coated]
-        if ys:
-            buses.append((d * 11, min(ys), max(ys)))
-    if spray.delivery == 'box':
-        # There is no spray station to service. Reserve the actual warper
-        # hardware first so the box can use the remaining free space.
-        return None, None, tuple(buses)
+    if short or spray.delivery == 'box':
+        # Reserve the actual warper hardware before sizing the approach.
+        return None, reuse, tuple(buses)
     source = array_spray.delivery(spray, belt, sorter, station=station, reuse_port=reuse,
                                   buses=tuple(buses), towers=tuple(a.tower for a in fan.arms),
                                   upgrades=upgrades)
@@ -139,26 +144,28 @@ def _heads(ys, items, inputs, coated, station, spray, belt, sorter, upgrades, po
            margin, *, short=False) -> tuple[_Head, ...]:
     heads = []
     for fan in fanouts(ys, spray is not None):
-        supply, reuse, buses = _supply(fan, station, items, inputs, coated, spray, belt, sorter, upgrades, policy)
+        supply, reuse, buses = _supply(fan, station, items, inputs, coated, spray, belt, sorter, upgrades, policy,
+                                       short=short)
         service = _warpers(fan, reuse, station, spray, supply, items, policy, belt, sorter)
         if service is None:
             continue
         feeds, stock = service
         arms = fan.arms
         if short:
-            # Use the folded layout's variable-height approach on a straight
-            # east bank. Reuse the same slot/port or depot, never a second hub;
-            # the warper reservation therefore remains valid for both heads.
-            if len(buses) != 1 or buses[0][0] != 11 or (reuse is None and spray.delivery != "box"):
+            if not buses or buses[0][0] != 11 or (reuse is None and spray.delivery != 'box'):
                 continue
-            # Keep the ramp beyond the top coater and fan, and any warper
-            # hardware. The shortest bend is at y=8, clear of the hub mouth.
+            # A direct outlet can continue under the hub to a second bank.
+            # Keep the short north-facing approach limited to a single strip.
+            if len(buses) > 1 and reuse != 11:
+                continue
+            # Clear the actual cargo lanes and any reserved warper bay.
             clear_y = max(5, buses[0][2] + 2, max(y for _, y in fan.occupied) + 1,
                           *(feed.top - 1 for feed in feeds))
+            turn_y = min(-5, min(y for _, y in fan.occupied) - 2, *(feed.bottom - 2 for feed in feeds))
             try:
-                supply = array_spray.delivery(spray, belt, sorter, station=station, reuse_port=reuse,
-                                              buses=buses, towers=tuple(a.tower for a in arms),
-                                              upgrades=upgrades, compact=True, clear_y=clear_y)
+                supply = array_spray.route(spray, belt, sorter, station=station, reuse_port=reuse,
+                                           buses=buses, towers=tuple(a.tower for a in arms),
+                                           upgrades=upgrades, clear_y=clear_y, turn_y=turn_y)
             except ValueError:
                 continue  # No connected power site for this shorter approach.
         elif spray and spray.delivery == "box":

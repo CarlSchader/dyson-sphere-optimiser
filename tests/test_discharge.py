@@ -212,6 +212,30 @@ class DischargeWireTests(unittest.TestCase):
                     self.assertTrue(all(not b.params[0] for m in r.modules for b in m.row.buildings if b.item == 2107))
                     self.check_stamp(r)
 
+    def test_short_spray_is_priced_before_selection_and_respects_occupied_sockets(self):
+        for mode in ('charge', 'discharge', 'balanced'):
+            with self.subTest(mode=mode):
+                r = generate(FULL if mode == 'charge' else EMPTY, 60, exchanger=mode,
+                             station='pls', proliferator=3, spray_target='outputs', latitude=40)
+                port, = [p for p in r.station_flow.hubs[0].ports if p.role == 'spray']
+                self.assertEqual(port.slot, 11)
+                self.assertEqual((r.rate, r.station_flow.returned, r.spray_rate), (60, 60, 1))
+        opts = dict(discharge_power=540, station='ils', proliferator=3, spray_delivery='ils', warpers='auto')
+        tight = generate_discharge(**opts, budget=185)
+        self.assertLessEqual(tight.buildings, 185)
+        self.check_stamp(tight)
+        for extra in (dict(self_spray=True), dict(max_stations=1, optimize='footprint')):
+            r = generate_discharge(**opts, **extra, compact='dense')
+            hub, = r.station_flow.hubs
+            spray, = [p for p in hub.ports if p.role == 'spray']
+            self.assertIn(spray.slot, (0, 1, 2))
+            if extra.get('self_spray'):
+                self.assertEqual(r.spray_rate, Fraction(60, 74))
+            else:
+                self.assertIn((11, 'ingredient'), [(p.slot, p.role) for p in hub.ports])
+            self.assertEqual(r.discharge_mw, 540)
+            self.check_stamp(r)
+
     def test_multiarm_station_and_real_overflow_detection(self):
         r = generate_discharge(discharge_power=1080, precoated_cells=3, balanced=True, station='ils',
                                max_stations=1, optimize='footprint', compact='dense', warpers='auto')
@@ -271,6 +295,35 @@ class DischargeCommandTests(unittest.TestCase):
         self.assertIn('Matched recharge capacity: 540 MW', report_text)
         self.assertNotIn('BLUEPRINT:', report_text)
         self.assertEqual(self.cli('--exchanger', 'charge', '--rate', '6'), self.cli('Accumulator (full)', '--rate', '6'))
+
+    def test_dense_discharge_runs_spray_alongside_the_two_cargo_belts(self):
+        text, report_text = self.cli('--discharge-power', '540', '--station', 'ils', '--warpers', 'auto',
+                                     '--proliferator', '3', '--dense', '--combine')
+        header, _, records = read_slice(text)
+        hub, = [p[0] for p, l, _ in records if l[0] == 2104]
+        origin, _, settings = records[hub]
+        self.assertIn(1210, settings[:30:6])
+        start, = [p[0] for p, l, s in records if l[3] == hub and s == (1143, 0)]
+        slot = records[start][1][5]
+        self.assertEqual(slot, 11)
+        self.assertEqual(settings[192 + 4 * slot], 1)
+        self.assertEqual(settings[6 * (settings[193 + 4 * slot] - 1)], 1143)
+        coater, = [p for p, l, _ in records if l[0] == 2313]
+        path = []
+        while start != -1:
+            p, links, _ = records[start]
+            self.assertEqual(links[0], 2003)
+            self.assertNotIn(p[2:5], path)
+            self.assertLessEqual(p[3], origin[3] + 1)
+            path.append(p[2:5])
+            start = links[2]
+        self.assertEqual(path[-1], (coater[2] - 1, coater[3], 1))
+        self.assertLessEqual(len(path), 12)  # previously 52, reaching 20 cells north
+        self.assertLessEqual(header[5], 10)
+        self.assertLessEqual(len(records), 185)
+        self.assertEqual(sum(l[0] == EXCHANGER and s == (-1,) for _, l, s in records), 5)
+        self.assertIn('Sustained discharge capacity: 540 MW', report_text)
+        self.assertIn('Proliferator Mk.III 1/min', report_text)
 
     def test_invalid_commands_write_no_blueprint(self):
         for args in [('--balanced', '--charge-power', '100'), ('--exchanger', 'charge', '--discharge-power', '60'),

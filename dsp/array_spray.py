@@ -144,7 +144,8 @@ def delivery(spray: Spray, belt: Machine, sorter: Machine, *, station: str,
     """Return additive hardware and half-open bounds relative to the host.
 
     Each bus is (x, lowest cargo y, highest cargo y). Reuse requires the host
-    to reserve an unobstructed north port, its demand slot and belt binding.
+    to reserve a clear north approach or the spare upper east socket,
+    its demand slot and belt binding.
     Host poles cover all production equipment including ingredient coaters.
     Compact arms all face east. clear_y includes the northernmost cargo and
     service obstacles in the approach strip; the folded banks lie east of it.
@@ -197,12 +198,15 @@ def route(spray: Spray, belt: Machine, sorter: Machine, *, station: str, reuse_p
     """Route ordered crossings for a validated array or recycle-bank head.
 
     The first bus runs south; an optional second runs north after the U at
-    turn_y. A variable head starts above clear_y, the legacy one at fixed Y.
+    turn_y. A north approach can start above clear_y or at fixed Y. An
+    east-facing outlet follows the reserved corridor directly to the ramp.
     """
     kind = spray.delivery
-    if reuse_port is not None and (kind != station or reuse_port not in (0, 1, 2)):
-        raise ValueError("array station reuse requires an available north port")
-    x, low, _ = buses[0]
+    if reuse_port is not None and (kind != station or reuse_port not in (0, 1, 2, 11)):
+        raise ValueError("array station reuse requires an available spray port")
+    x, low, high = buses[0]
+    if reuse_port == 11 and (x != 11 or high >= 1 or spray.self_spray):
+        raise ValueError('east spray port requires a clear approach above the pickups')
     d = 1 if x > 0 else -1
     dedicated = kind in _HUB and reuse_port is None
     pitch = max(STATION_PITCH.get(station, 0), STATION_PITCH.get(kind, 0))
@@ -226,6 +230,11 @@ def route(spray: Spray, belt: Machine, sorter: Machine, *, station: str, reuse_p
         port = 10 if d == 1 else 4
         path = [*mouth(source, port), (x - 10 * d, y, 0)]
         counts[_HUB[kind]] = 1
+    elif port == 11:
+        # The upper east socket already points down the spare lane. Rise
+        # alongside the cargo and turn south one cell before the first pickup.
+        y = 1
+        path = [*mouth((0, 0), port), (4, y, 0)]
     elif port is not None:
         path = [*mouth((0, 0), port), (1 - port, 4, 0)]
         # p2 bends west immediately after clearing the mouth. Keep the three
@@ -279,7 +288,9 @@ def route(spray: Spray, belt: Machine, sorter: Machine, *, station: str, reuse_p
     left = min(min(bus[0] for bus in buses) - 2, min(0, sx) - 5)
     right = max(max(bus[0] for bus in buses) + 3, max(0, sx) + pitch - 5)
     if clear_y is not None:
-        bottom = min(min(p[1] for p in path), -5)
+        # A direct outlet has no northern approach to reserve. Centre the
+        # exclusion pitch on the station instead of pushing it north.
+        bottom = min(min(p[1] for p in path), -(pitch // 2) if port == 11 else -5)
         hub_span = sy if station != "none" else 0
         top = max(max(p[1] for p in path + loop) + 2, bottom + hub_span + pitch)
         if station == "none":
